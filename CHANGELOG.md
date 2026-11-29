@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.108 (2026-11-29)
+
+- **`/update` restarts HeartCode by itself**: after installing, it starts the new version in the
+  same terminal, with every tab and conversation open again where it was (no "continue?" question).
+  If another tab is still working, it asks first.
+- **Installed in another window?** The notice and the status bar now say `/update`, which restarts
+  into the version that's already there (nothing downloaded again).
+
 ## 0.1.107 (2026-11-29)
 
 - **Enter on a model in `/select_model` asks what you meant**: on auto every model is ticked, so

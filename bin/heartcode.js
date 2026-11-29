@@ -26,7 +26,7 @@ import { trusted, trust, setupFiles, trustAll } from '../src/trust.js'
 import { HeadlessUI, runHeadless, toolNames, PERMISSION_MODES } from '../src/headless.js'
 import { findImports, installSkill } from '../src/importer.js'
 import { capabilities } from '../src/capabilities.js'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { Memory } from '../src/memory.js'
 import { Director } from '../src/director.js'
@@ -736,7 +736,7 @@ class App {
       autocompact: cfg.autoCompact === false ? c.faint('auto-compact off') : null,
       worktree: this.worktree ? c.info(`⎇ ${this.worktree.branch}`) : null,
       background: runningJobs(this.root).length ? c.info(`⚙ ${runningJobs(this.root).length} running`) + c.faint(' Alt+B') : null,
-      update: this.installed ? c.green(`⬆ ${this.installed}`) + c.faint(' restart to use it') : this.update?.newer ? c.green(`⬆ ${this.update.latest}`) + c.faint(' /update') : null,
+      update: this.installed ? c.green(`⬆ ${this.installed}`) + c.faint(' /update') : this.update?.newer ? c.green(`⬆ ${this.update.latest}`) + c.faint(' /update') : null,
       permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission],
     }
     if (strat) {
@@ -1206,6 +1206,10 @@ async function leaveWorktree(app) {
   console.log(`kept ${c.info(wt.dir)} on ${c.info(wt.branch)}\n${c.dim(`continue: heartcode --worktree=${wt.name} · merge: git merge ${wt.branch} (commit in the worktree first) · remove: git worktree remove ${wt.dir}`)}`)
 }
 
+// Restarted into a newer HeartCode (app.restart): the tabs open again without asking
+const restarted = process.env.HEART_RESTARTED === '1'
+delete process.env.HEART_RESTARTED // not passed on to the commands it runs
+
 // Which conversations are open in tabs, per folder (~/.heart/tabs.json), to offer them again.
 const TABS_FILE = path.join(HOME, 'tabs.json')
 function saveTabs(tabs) {
@@ -1226,7 +1230,7 @@ async function continueTabs(app, saved) {
   if (!open.length) return
   const many = open.length > 1
   const newest = open.map((t) => t.chat.updated).sort().at(-1)
-  const go = await ui.pick(many ? `Continue where it left off? ${open.length} tabs` : 'Continue the last session here?', [
+  const go = restarted ? { yes: true } : await ui.pick(many ? `Continue where it left off? ${open.length} tabs` : 'Continue the last session here?', [
     { label: many ? `Yes, with its ${open.length} tabs` : 'Yes', desc: `${open.map((t) => `"${t.chat.title}"`).join(', ')} · ${ago(newest)}`, yes: true },
     { label: 'No, start a new session', desc: '/resume finds it later' },
   ], { quiet: true, fixed: true })
@@ -1538,6 +1542,7 @@ async function slash(app, line, working = false) {
     case 'help':
       return ui.showText('Commands and keys', app.help())
     case 'update': {
+      if (newer(installedVersion() ?? '0', VERSION)) return void (await app.restart()) // installed while this one ran (another window, another tab): into it
       ui.spinner('asking npm for the newest HeartCode')
       const u = await checkUpdate()
       ui.stopSpin()
@@ -1557,8 +1562,10 @@ async function slash(app, line, working = false) {
       ui.stopSpin()
       if (r.code !== 0) return ui.warn(`the update failed (exit ${r.code}): ${r.output.trim().split('\n').slice(-3).join(' · ')}`)
       app.update = { ...u, newer: false }
-      ui.render?.()
-      return ui.print(`${c.green('✓')} HeartCode ${u.latest} installed ${c.dim('· restart HeartCode to use it (/exit, then heart)')}`)
+      ui.print(`${c.green('✓')} HeartCode ${u.latest} installed ${c.dim('· restarting into it')}`)
+      app.installed = u.latest
+      if (!(await app.restart())) ui.render?.()
+      return
     }
     case 'select_model':
       return app.pickModel(args, working)
@@ -1896,6 +1903,36 @@ async function repl(app, f = {}) {
     ui.close()
     process.exit(0)
   }
+  // Restart into the HeartCode installed now (after /update): this run's tabs open again in the new
+  // one (continueTabs, not asked) and it gets the terminal; this process only waits for it to end and
+  // ends with it. ponytail: each restart leaves one waiting process (a few MB) until HeartCode quits
+  app.restart = async () => {
+    const apps = app.tabs?.list.map((t) => t.app) ?? [app]
+    const busy = apps.filter((a) => a !== app && a.ui.busySince && a.ui.busyTask).length
+    if (busy) {
+      const go = await ui.pick(`Restart HeartCode? ${busy === 1 ? 'Another tab is' : `${busy} tabs are`} still working: that stops.`, [
+        { label: 'Yes, restart', desc: 'every tab opens again where it was', yes: true },
+        { label: 'No', desc: '/update restarts it later' },
+      ])
+      if (!go?.yes) return false
+    }
+    if (app.tabs) saveTabs(app.tabs)
+    for (const a of apps) a.mcp?.dispose?.(), a.ui.stopSpin()
+    ui.leaveFullscreen() // only the screen: closing the tabs would end them (and quit, or ask about their worktrees)
+    const drop = new Set(['--continue', '-c', '--resume', '-r'])
+    const args = process.argv.slice(1).filter((a, i, all) => !drop.has(a) && !/^--(resume|session)-id(=|$)/.test(a) && !/^--(resume|session)-id$/.test(all[i - 1] ?? '')) // the tabs come back instead
+    process.stdin.setRawMode?.(false)
+    process.stdin.removeAllListeners('data').removeAllListeners('keypress').pause()
+    const child = spawn(process.execPath, args, { stdio: 'inherit', env: { ...process.env, HEART_RESTARTED: '1' } })
+    process.stdout.write = process.stderr.write = () => true // nothing more from this one: the screen is the new one's
+    process.removeAllListeners('SIGINT').on('SIGINT', () => {}) // Ctrl+C reaches the new one itself
+    for (const sig of ['SIGTERM', 'SIGHUP']) process.removeAllListeners(sig).on(sig, () => child.kill(sig))
+    const exit = process.exit.bind(process)
+    process.exit = () => {} // nothing in this one ends it now: only the new one ending does
+    child.on('exit', (code) => exit(code ?? 1))
+    child.on('error', () => exit(1))
+    return new Promise(() => {}) // and this tab waits here for good
+  }
   // Alt+W, /close_tab: this tab, after asking (working: that stops too); the last one quits
   let closing = false
   app.closeTab = async (working = false) => {
@@ -1999,7 +2036,7 @@ async function repl(app, f = {}) {
     const v = installedVersion()
     if (!v || !newer(v, VERSION) || app.installed === v) return
     app.installed = v
-    ui.notice(`HeartCode ${v} is installed, but this one still runs ${VERSION} · restart it to use ${v} (/exit, then heart)`, 30000)
+    ui.notice(`HeartCode ${v} is installed, but this one still runs ${VERSION} · /update restarts into it`, 30000)
     ui.render?.()
   }, 60_000).unref()
   // this folder's own setup (a cloned repo's hooks and MCP servers run commands): used once you say so
