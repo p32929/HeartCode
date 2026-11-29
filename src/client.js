@@ -29,9 +29,16 @@ export const outage = (e) => !e.status || [408, 409, 429].includes(e.status) || 
 // access problem: the next model), or null.
 const SAYS_ERROR = /^\W{0,4}(error\s*[:\[({#-]|error \d{3}\b|api error\b|request failed\b|upstream error\b|\{\s*"error"|\[error\b|[45]\d\d( [A-Z][a-z]+){0,3}\s*($|[:.-]))/i
 const PROVIDER_ERROR = /\b(rate.?limited|rate.?limit (exceeded|reached)|too many requests|quota (exceeded|reached|used up)|exceeded your (current )?quota|insufficient (balance|credits?|quota|funds)|not enough credits|payment required|invalid (api )?key|incorrect api key|401 unauthori[sz]ed|no available (channels?|accounts?|providers?)|model (\S+ )?(not found|does not exist|is not available)|service (is )?(temporarily )?unavailable|overloaded|bad gateway|internal server error)\b/i
-export function errorReply(r) {
+// messages: the request's; what the latest message of yours already says isn't taken for an error
+// (asked about a 401, the model talking about one is answering)
+export function errorReply(r, messages = []) {
   const text = String(r?.content ?? '').trim()
-  if (!text || r.toolCalls?.length || text.length > 400 || !(SAYS_ERROR.test(text) || (text.length < 200 && PROVIDER_ERROR.test(text)))) return null
+  if (!text || r.toolCalls?.length || text.length > 400) return null
+  const hit = SAYS_ERROR.exec(text)?.[0] ?? (text.length < 200 && PROVIDER_ERROR.exec(text)?.[0])
+  if (!hit) return null
+  const asked = String(messages.findLast?.((m) => m.role === 'user' && typeof m.content === 'string')?.content ?? '').toLowerCase()
+  const words = hit.toLowerCase().replace(/^\W+/, '').trim()
+  if (words && asked.includes(words)) return null
   const status = /rate.?limit|too many|quota|overloaded|unavailable/i.test(text) ? 429 : /key|unauthori|payment|credit|balance|funds/i.test(text) ? 401 : 502
   return Object.assign(new Error(`it answered with an error instead of a reply: "${text.replace(/\s+/g, ' ').slice(0, 160)}"`), { status, saidError: true })
 }
@@ -543,7 +550,7 @@ export class Client {
       if (attempt) this.onRetry(null) // the wait is over and the retried request is starting: drop the countdown, back to the normal spinner
       try {
         const r = await this.#timed(body, { ...opts, once: true })
-        const said = errorReply(r)
+        const said = this.rotation?.list.length > 1 && errorReply(r, body.messages) // one model: nobody to hand over to, so never (a mistaken match would only fail a real answer)
         if (said) opts.onRetract?.() // what was shown of it goes
         if (said) throw said // the provider's error as its words: a failure like any other (the next model, or waited on)
         const rot = this.rotation

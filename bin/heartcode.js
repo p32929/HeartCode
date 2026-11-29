@@ -1859,7 +1859,7 @@ async function askAlerts(app, first = false) {
 function failedModels(e) {
   const all = [...(e.failures ?? [])]
   if (!all.length) return null
-  const kinds = all.map(([, f]) => (f.saidError || !f.status ? 'reach' : [401, 403].includes(f.status) ? 'key' : f.status === 429 ? 'rate' : f.status === 404 ? 'gone' : 'other'))
+  const kinds = all.map(([, f]) => (!f.status ? 'reach' : [401, 403].includes(f.status) ? 'key' : f.status === 429 ? 'rate' : f.status === 404 ? 'gone' : 'other'))
   const most = ['key', 'rate', 'reach', 'gone', 'other'].find((k) => kinds.filter((x) => x === k).length > all.length / 2) ?? 'other'
   const hint = {
     key: 'Check the API keys on /settings (Providers).',

@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.115 (2026-11-29)
+
+- **The error-reply check is more careful**: with a single model (no one to hand over to) it's off,
+  so a real answer can't be turned into a failure; and a reply about something your message asked
+  about ("what does 401 Unauthorized mean?") isn't taken for an error. When every model fails, the
+  hint follows what they said (a refused key: check the keys), not "check your connection".
+
 ## 0.1.114 (2026-11-29)
 
 - **When no model can answer, it says why and what to do**: each model tried with its reason in
