@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.117 (2026-11-29)
+
+- **Refetch a provider's model list**: Settings → Providers has a Refetch button on each provider. It
+  asks the provider for its models again, instead of using the list saved from before. Try again,
+  after a list couldn't load, now asks again too.
+
 ## 0.1.116 (2026-11-29)
 
 - **Saving a long session is about 5× faster**: what never changes once made (the conversation as it

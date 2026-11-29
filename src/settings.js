@@ -685,12 +685,12 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       save('provider')
       return state()
     },
-    'POST /api/models': async ({ name }) => {
+    'POST /api/models': async ({ name, fresh }) => {
       const p = cfg.providers[name]
       if (!p) throw new Error(`no provider "${name}"`)
       if (p.list === false) return { models: [], details: {}, off: true }
       const lists = readLists()
-      let saved = lists[name]?.baseUrl === p.baseUrl && lists[name].models?.length && lists[name].v === LIST_V ? lists[name] : null // an empty one, or one read the old way: asked again
+      let saved = lists[name]?.baseUrl === p.baseUrl && lists[name].models?.length && lists[name].v === LIST_V && !fresh ? lists[name] : null // fresh: asked again (Refetch); an empty one, or one read the old way: asked again
       if (!saved) {
         const entries = await new Client({ baseUrl: p.baseUrl, apiKey: p.apiKey }).modelEntries()
         const num = (...xs) => xs.map(Number).find((x) => x > 0)

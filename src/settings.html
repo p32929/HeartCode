@@ -1366,7 +1366,7 @@ const PART = { models: ['list', 'blue'], providers: ['server', 'blue'], general:
 const BUTTON_ICONS = [
   [/^save|^keep only/i, 'save', 'k-save'], [/^\+|^add|^new /i, 'plus', 'k-add'], [/^install/i, 'download', 'k-save'], [/^import/i, 'download', 'k-info'],
   [/^test|^send a test/i, 'play', 'k-test'], [/^request|^show the raw/i, 'eye', 'k-info'], [/^edit|^set up/i, 'pencil', 'k-edit'],
-  [/^remove|^delete|^disconnect/i, 'trash', 'k-del'], [/^stop/i, 'stop', 'k-del'], [/^refresh|^retry|^get from models|^look it up|^reset/i, 'refresh', 'k-refresh'],
+  [/^remove|^delete|^disconnect/i, 'trash', 'k-del'], [/^stop/i, 'stop', 'k-del'], [/^refresh|^refetch|^retry|^get from models|^look it up|^reset/i, 'refresh', 'k-refresh'],
   [/^provider ranking/i, 'bars', 'k-info'], [/^clear|^select none/i, 'x', 'k-info'], [/^invert/i, 'swap', 'k-info'], [/^connect|^sign in/i, 'link', 'k-test'],
   [/^models \(/i, 'list', 'k-info'], [/^order providers/i, 'bars', 'k-info'], [/^update model info/i, 'refresh', 'k-refresh'], [/^collapse|^expand/i, 'list', 'k-info'], [/^turn off/i, 'x', 'k-del'],
 ]
@@ -1854,7 +1854,7 @@ const MODELS = {} // provider → { list } | { error } | { loading }
 const filters = {}
 // the lists loading now, for the progress card: how many asked for since none was loading, and done
 const listLoads = { total: 0, done: 0, failed: 0 }
-function loadModels(name, again = false) {
+function loadModels(name, again = false, fresh = false) {
   if (MODELS[name] && !again) return
   if (MODELS[name]?.loading) return // already on its way
   MODELS[name] = { loading: true }
@@ -1864,7 +1864,7 @@ function loadModels(name, again = false) {
     ? job('lists')
     : job('lists', { where: ['catalog'], what: 'Loading model lists', done: listLoads.done, total: listLoads.total, detail: listLoads.failed ? `${listLoads.failed} couldn't be listed` : 'from each provider, kept for next time' })
   show()
-  api('/api/models', { name })
+  api('/api/models', { name, fresh })
     .then(({ models, details }) => (MODELS[name] = { list: models, details: details ?? {} }), (e) => ((MODELS[name] = { error: e.message }), listLoads.failed++))
     .then(() => (listLoads.done++, show(), redraw()))
 }
@@ -2604,6 +2604,7 @@ function buildCatalog(view, s) {
       h('form', { className: 'by-name' },
         h('input', { type: 'text', name: 'name', placeholder: 'model name(s)', 'aria-label': `add models to ${p.name} by their names`, title: `a model's exact name, or several separated by commas: added to ${p.name} (not to the list: click one to put it there), also ones ${p.name} doesn't list` }),
         h('button', { className: 'small', textContent: 'Add' })),
+      m.off || m.loading ? null : h('button', { className: 'small', type: 'button', textContent: 'Refetch', title: `ask ${p.name} for its model list again`, 'data-act': 'refetch' }),
       h('button', { className: 'small', type: 'button', textContent: 'Edit', title: 'its address and key, its model list, delete it', 'data-act': 'edit' })),
     ids.length ? h('div', { className: 'rows' }, ids.map((id) => h('div', { className: 'mwrap', 'data-model': id },
       h('input', { type: 'checkbox', className: 'pick', 'aria-label': `select ${id}` }),
@@ -2724,7 +2725,7 @@ function drawPicks(view = catView()) {
     if (e.target.closest('input, label, form, .cat-note button') && act_ !== 'reload') return // their own (change, submit)
     if (act_ === 'fold') return fold(name)
     if (act_ === 'edit') return openForm(provOf(sec))
-    if (act_ === 'reload') return loadModels(name, true)
+    if (act_ === 'reload' || act_ === 'refetch') return loadModels(name, true, true)
     if (act_ === 'test') return hello(name, id)
     if (act_ === 'toggle') return placeOf(name, id) === undefined ? addModel(name, id) : removeMine(name, id)
     if (act_ === 'forget') {
