@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.118 (2026-11-30)
+
+- Settings → Models: the List tab shows how many models are in your list, like Providers shows its count.
+
 ## 0.1.117 (2026-11-29)
 
 - **Refetch a provider's model list**: Settings → Providers has a Refetch button on each provider. It

@@ -1,0 +1,1 @@
+{ "providers": { "fakep": { "baseUrl": "http://127.0.0.1:8979/v1", "apiKey": "x" } }, "provider": "fakep", "model": "a1", "rotation": { "then": [ { "provider": "fakep", "model": "b2" } ] } }
