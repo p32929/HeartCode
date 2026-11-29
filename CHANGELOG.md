@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.112 (2026-11-29)
+
+- **Plain reasons when another model takes over**: "↻ m2 takes over · m1 hit its rate limit", "…
+  m1's key was refused", "… m1 isn't available at its provider", "… m1's provider couldn't be
+  reached", "… m1 didn't answer in time", "… m1 answered with an error", instead of the raw error.
+  When your #1 is skipped at the start of a message: "↻ glm-5.3-flash takes over from
+  claude-opus-5.5 · claude-opus-5.5 failed most of its recent tasks (/select_model to choose)".
+
 ## 0.1.111 (2026-11-29)
 
 - **A model that answers with an error is treated as failing**: a short reply that is only the

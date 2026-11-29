@@ -317,7 +317,7 @@ export class Client {
     if (r.at !== i) {
       if (i) {
         log('rotate', `${r.list[0].model} failed most of its recent work (its track record): this message starts with ${r.list[i].model}`)
-        this.onNotice?.(`↻ ${r.list[i].model} starts this message · ${r.list[0].model} failed most of its recent work here`) // your order skipped: said, not hidden in a log
+        this.onNotice?.(`↻ ${r.list[i].model} takes over from ${r.list[0].model} · ${r.list[0].model} failed most of its recent tasks (/select_model to choose)`) // your order skipped: said, not hidden in a log
       }
       this.#use(r.list[(r.at = i)])
     }

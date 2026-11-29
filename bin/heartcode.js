@@ -376,7 +376,18 @@ class App {
       const i = client.rotation.list.indexOf(t)
       const f = failed?.e
       const from = failed?.t
-      const why = f ? `${failed.t.model} ${f.status === 429 ? 'hit its rate limit' : `failed (${clip(shortError(f), 60)})`}` : i ? 'the model before it failed' : 'your first model again'
+      // why, in plain words: what kind of failure, not the raw error
+      const m = failed?.t.model
+      const why = !f ? (i ? 'the model before it failed' : 'back to your first model')
+        : f.saidError ? `${m} answered with an error`
+        : f.status === 429 ? `${m} hit its rate limit`
+        : f.status === 401 ? `${m}'s key was refused`
+        : f.status === 403 ? `${m}'s provider refused access`
+        : f.status === 404 ? `${m} isn't available at its provider`
+        : f.status >= 500 ? `${m}'s provider had an error (${f.status})`
+        : !f.status && /time|didn't start|stalled|not answering/i.test(f.message) ? `${m} didn't answer in time`
+        : !f.status ? `${m}'s provider couldn't be reached`
+        : `${m} failed (${clip(shortError(f), 60)})`
       failed = null
       switched = c.faint(`↻ ${t.model} takes over · ${why}`)
       ui.event?.({ subtype: 'model_switch', from: from ? `${from.provider}/${from.model}` : null, to: `${t.provider}/${t.model}`, reason: f ? (f.status === 429 ? 'rate-limited (429)' : shortError(f)) : null, place: i + 1 })
