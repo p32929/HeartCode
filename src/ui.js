@@ -1376,7 +1376,7 @@ export class UI {
     const live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
     const out = []
     this.log.forEach((line, i) => {
-      if (i === live) return out.push(...wrapHang(line.replace('●', spin), cols)) // not kept: it changes every frame
+      if (i === live) return out.push(...wrapHang(line.replace('●', spin), cols), ...(this.liveOut ?? []).flatMap((l) => wrapHang(l, cols))) // not kept: it changes every frame (and its output so far under it)
       const w = this.wrapped[i]
       if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(line, cols) } // at spaces, wrapped rows under the text
       out.push(...this.wrapped[i].rows)
@@ -2460,12 +2460,19 @@ export class UI {
     this.print(this.#stepLines(st)[0])
     this.liveStep = this.log[st.at] // its ● spins until its result (#rows)
   }
+  // What the running step prints so far (a command's last lines), under it while it runs, in the rows
+  // its result leaves there; not kept in the conversation. null: none.
+  liveOutput(lines) {
+    this.liveOut = lines?.length ? lines : null
+    this.render()
+  }
   // The outcome of the last step (of this helper, sub): text (a few words); ok false: it failed;
   // refused: not done (declined, held); none: found nothing (said, not a failure); n, unit: what it
   // got, summed over a group (90 lines, 12 matches); files: the files a search found them in.
   // Called again for the same step: its words are added (an edit: "formatted with prettier").
   result(text = '', { ok = true, refused = false, none = false, n, unit, files, sub = '' } = {}) {
     text = String(text ?? '').replace(/\s*[\r\n\t]+\s*/g, ' ') // one line, as the step's
+    this.liveOut = null
     const st = this.steps?.get(sub)
     const item = st?.items.at(-1)
     if (!this.full || !st || st.log !== this.log) {

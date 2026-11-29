@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.110 (2026-11-29)
+
+- **A running command shows its output as it comes**: its last three lines under its step in the
+  conversation, updated while it runs, in the same place and style as when it's done.
+
 ## 0.1.109 (2026-11-29)
 
 - **`/select_model` groups your models by provider**, each group folded to one line ("▸ cent  23 ·

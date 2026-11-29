@@ -575,7 +575,18 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const before = snapshot(s)
   const job = startJob(s.root, cmd)
   s.ui.spinner('running a command') // the command itself is the step above, in the conversation
+  // what it prints so far: its last lines under the step, as they come (as its result shows them after)
+  const indent = s.isSub ? '      ' : '    '
+  let shown = ''
+  const live = setInterval(() => {
+    const now = tailLines(job, 20).filter((x) => x.trim()).slice(-3)
+    if (now.join('\n') === shown) return
+    shown = now.join('\n')
+    s.ui.liveOutput?.(now.map((l) => `${indent}${c.faint(clip(l.trimEnd(), 120))}`))
+  }, 500)
   await waitFor(job, secs * 1000, signal)
+  clearInterval(live)
+  s.ui.liveOutput?.(null)
   s.ui.stopSpin()
   if (!job.exited) {
     if (signal?.aborted && !background) {
