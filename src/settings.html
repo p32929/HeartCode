@@ -2143,7 +2143,7 @@ async function tryModel(t) {
 }
 let testingAll = false // a run is going (on the server)
 let lookingUp = false // Update model info is going
-// while either goes, the list holds still: no filtering, sorting, dragging, selecting or changing rows
+// while either goes, the list's models hold still: no dragging, selecting or changing rows (sorting and filtering still work)
 const locked = () => testingAll || lookingUp
 // a run of tests: all your models, or the ones given
 async function tryAll(only) {
@@ -3043,7 +3043,7 @@ function drawMine(s) {
     // the sorting off in one click (the filters stay); with filters on too, Clear all turns both off
     SORT.length ? h('button', { className: 'small ghost', textContent: 'Clear sort', title: 'every sort off: the list in its own order again (the filters stay)', onclick: () => setSort([]) }) : null,
     filtering() ? h('button', { className: 'small ghost', textContent: 'Clear all', title: 'every filter and the sort off: the whole list, in order', onclick: clearView }) : null,
-    order.length > 1 ? drawHelperBar() : null)
+    order.length > 1 ? Object.assign(drawHelperBar(), { inert: busy }) : null) // a run going: sorting and filtering still work, changes wait
 
   // --- the table ---
   const all = view.length > 0 && view.every((t) => PICKED.has(keyOf(t)))
@@ -3053,7 +3053,7 @@ function drawMine(s) {
     return h('button', { type: 'button', className: (at >= 0 ? 'on ' : '') + (align || ''), 'aria-label': COLS[key].label, title: `${icon ? `${COLS[key].label}: ` : ''}sort by ${COLS[key].label.toLowerCase()} (after the ones already sorted by) · click again: reversed · again: off`, onclick: (e) => clickSort(key, e.currentTarget) },
       icon ? ic(icon) : COLS[key].label, at >= 0 ? h('span', { className: 'dir', textContent: ` ${SORT[at].dir === 'up' ? '↑' : '↓'}${SORT.length > 1 ? at + 1 : ''}` }) : '')
   }
-  const selectAll = h('input', { type: 'checkbox', checked: all, indeterminate: PICKED.size > 0 && !all, title: all ? 'select none' : 'select all shown', 'aria-label': 'select all shown', onchange: () => (all ? PICKED.clear() : view.forEach((t) => PICKED.add(keyOf(t))), (lastPicked = null), drawMine(S)) })
+  const selectAll = h('input', { type: 'checkbox', disabled: busy, checked: all, indeterminate: PICKED.size > 0 && !all, title: all ? 'select none' : 'select all shown', 'aria-label': 'select all shown', onchange: () => (all ? PICKED.clear() : view.forEach((t) => PICKED.add(keyOf(t))), (lastPicked = null), drawMine(S)) })
   // the columns' names; with models selected, what to do with them instead (the checkbox stays)
   const header = PICKED.size
     ? h('div', { className: 'mt-h mt-hpick' }, h('span'), selectAll,
@@ -3094,9 +3094,9 @@ function drawMine(s) {
     order.length ? settings : null, // the time limits count with one model too (Give up: how long it gets to start)
     order.length
       ? h('div', { className: 'mt-tools' },
-          h('div', { className: 'mt-row', inert: busy }, filterBarOf(order, results), line),
+          h('div', { className: 'mt-row' }, filterBarOf(order, results), line),
           (tableJobs ??= jobSlot('table')), // the same one every time: its Stop button isn't replaced under the mouse
-          view.length ? h('div', { className: 'mt-hwrap', inert: busy }, header) : null)
+          view.length ? h('div', { className: 'mt-hwrap', inert: busy && PICKED.size > 0 }, header) : null)
       : null,
     order.length
       ? h('div', { className: 'mt-scrollbox' },

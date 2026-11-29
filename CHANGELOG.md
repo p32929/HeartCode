@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.119 (2026-11-30)
+
+- Settings → Models: **sort, search and filter while a test is running**. Only changes to the list
+  (dragging, selecting, editing or removing a row, the helpers) still wait for the run to end.
+
 ## 0.1.118 (2026-11-30)
 
 - Settings → Models: the List tab shows how many models are in your list, like Providers shows its count.
