@@ -341,15 +341,23 @@ function fit(line, cols) {
   return wrapAnsi(line, cols)[0]
 }
 
-// The picker's rows for a filter: matching items under their group headers.
-function pickView(items, filter) {
+// The picker's rows for a filter: matching items under their group headers. pick.folded (a pick with
+// fold): the groups shown shut, their header only (▸, with how many); typing shows every match.
+function pickView(items, filter, pick = {}) {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
+  const shut = pick.folded && !words.length ? pick.folded : null
   const rows = []
   let group
   for (const it of items) {
     const text = `${it.group ?? ''} ${it.label} ${it.desc ?? ''}`.toLowerCase()
     if (!words.every((w) => text.includes(w))) continue
-    if (it.group && it.group !== group) rows.push({ header: true, value: (group = it.group) })
+    if (it.group && it.group !== group) {
+      group = it.group
+      const all = items.filter((x) => x.group === group)
+      const ticked = pick.multi ? all.filter((x) => x.checked).length : 0
+      rows.push({ header: true, group, fold: Boolean(pick.folded), value: pick.folded ? `${shut?.has(group) ? '▸' : '▾'} ${group}` : group, count: pick.folded ? `${all.length}${ticked === all.length ? ' · all ticked' : ticked ? ` · ${ticked} ticked` : ''}` : '' })
+    }
+    if (shut?.has(it.group)) continue
     rows.push({ value: it.checked === undefined ? it.label : `${it.checked ? '◉' : '○'} ${it.label}`, desc: it.desc, item: it })
   }
   return rows
@@ -935,7 +943,7 @@ export class UI {
     const own = pick?.items.some((x) => x.own) // typing goes into "Something else", not a filter
     const typingOwn = m.items[m.sel]?.item?.own && m.items[m.sel].item.text // ←/→ move in what's typed; Tab goes on
     const body = pick?.body ? String(pick.body).split('\n') : []
-    const hint = (pick?.nav ? (typingOwn ? 'Tab questions · ' : '←→ questions · ') : '') + (pick ? (pick.ctrlC ? 'Enter, Esc or Ctrl+C turn it off' : pick.fixed ? '↑↓ move · Enter choose · Esc close' : pick.multi ? `↑↓ move · Space tick · Alt+A/N all/none · Enter take · Esc cancel · ${own ? 'type an answer' : 'type to filter'}` : `↑↓ move · Enter choose · Esc cancel${own ? ' · type an answer' : cards ? '' : ' · type to filter'}`) : 'Enter send · Esc cancel')
+    const hint = (pick?.nav ? (typingOwn ? 'Tab questions · ' : '←→ questions · ') : '') + (pick ? (pick.ctrlC ? 'Enter, Esc or Ctrl+C turn it off' : pick.fixed ? '↑↓ move · Enter choose · Esc close' : pick.multi ? `↑↓ move${pick.folded && !this.rl?.line ? ' · ←→ fold' : ''} · Space tick · Alt+A/N all/none · Enter take · Esc cancel · ${own ? 'type an answer' : 'type to filter'}` : `↑↓ move${pick.folded && !this.rl?.line ? ' · ←→ fold' : ''} · Enter choose · Esc cancel${own ? ' · type an answer' : cards ? '' : ' · type to filter'}`) : 'Enter send · Esc cancel')
     const timer = this.autoLine() // on its own line, so it's seen (and not cut off with the keys)
     const long = width(title) > this.#dialogBox(cols, rows).w - 6 // too long for the border: inside instead, said once
     // at most n rows; the rest said to be there
@@ -1626,6 +1634,16 @@ export class UI {
         return
       }
       if (m.pick) {
+        // groups that fold (pick's fold): Enter or Space on a header opens or shuts it, → opens, ← shuts
+        // (← on an item: its group); not while a filter is typed (everything matching is open then)
+        const g = m.pick.folded && !rl.line && (it?.header ? it.group : key.name === 'left' && it?.item?.group)
+        if (g && (it.header ? ['return', 'space', 'left', 'right'] : ['left']).includes(key.name)) {
+          const shut = key.name === 'left' || (key.name !== 'right' && !m.pick.folded.has(g))
+          shut ? m.pick.folded.add(g) : m.pick.folded.delete(g)
+          if (!it.header) m.items = [{ header: true, group: g }] // land on its header (refreshMenu keeps a group's header chosen)
+          m.sel = it.header ? m.sel : 0
+          return this.refreshMenu()
+        }
         // an answer of their own (ask_user's "Something else"): what's typed goes into it, right there
         const own = m.pick.items.find((x) => x.own)
         const onOwn = own && it?.item === own
@@ -1989,7 +2007,7 @@ export class UI {
     const m = this.menu
     for (let i = 0, n = m.items.length; i < n; i++) {
       m.sel = (m.sel + d + n) % n
-      if (!m.items[m.sel].header) break
+      if (!m.items[m.sel].header || m.items[m.sel].fold) break
     }
     this.render()
   }
@@ -2000,14 +2018,16 @@ export class UI {
     const line = this.rl.line
     if (m.pick) {
       const was = m.items[m.sel]?.item
-      m.items = pickView(m.pick.items, line)
+      const wasGroup = m.items[m.sel]?.header && m.items[m.sel].group
+      m.items = pickView(m.pick.items, line, m.pick)
       const keep = m.items.findIndex((x) => x.item && x.item === (was ?? m.pick.items.find((i) => i.current)))
       // typing: the first whose name matches (a filter also matches descriptions: typing "no"
       // must not leave "Yes" chosen because its description says "knows")
       const words = line.toLowerCase().split(/\s+/).filter(Boolean)
       const named = words.length && line !== m.pick.typed ? m.items.findIndex((x) => x.item && words.every((w) => x.item.label.toLowerCase().includes(w))) : -1
       m.pick.typed = line
-      m.sel = named !== -1 ? named : keep !== -1 ? keep : Math.max(0, m.items.findIndex((x) => !x.header))
+      const header = wasGroup ? m.items.findIndex((x) => x.header && x.group === wasGroup) : -1 // a group folded or opened: still on its header
+      m.sel = named !== -1 ? named : header !== -1 ? header : keep !== -1 ? keep : Math.max(0, m.items.findIndex((x) => !x.header || x.fold))
       return this.render()
     }
     const items = m.off === line ? [] : (this.suggest?.(line, this.rl.cursor) ?? [])
@@ -2026,7 +2046,11 @@ export class UI {
     const pad = m.items.some((x) => x.header) ? '  ' : ''
     const w = Math.min(Math.max(0, ...shown.filter((x) => !x.header).map((x) => x.value.length)), 48)
     const lines = shown.map((x, i) => {
-      if (x.header) return c.accent(c.bold(x.value.slice(0, width)))
+      if (x.header && x.fold && first + i === m.sel) {
+        const plain = `${x.value}  ${x.count}`.slice(0, width - 2)
+        return c.select(`${c.brand('❯')} ${c.bright(c.bold(x.value))}${c.muted(plain.slice(x.value.length))}${' '.repeat(Math.max(0, width - 2 - plain.length))}`)
+      }
+      if (x.header) return (x.fold ? '  ' : '') + c.accent(c.bold(x.value.slice(0, width))) + (x.count ? c.faint(`  ${x.count}`) : '')
       const full = `${x.value.padEnd(w)}  ${x.desc ?? ''}`.trimEnd()
       const room = width - 2 - pad.length
       const plain = full.length > room ? `${full.slice(0, room - 1)}…` : full // cut: said so
@@ -2037,7 +2061,7 @@ export class UI {
     })
     const more = m.items.length - first - shown.length
     if (more > 0) lines.push(c.faint(`  … ${more} more`))
-    const how = m.pick?.multi ? '↑↓ move · Space tick · Alt+A all · Alt+N none · Enter take · Esc cancel · type to filter' : '↑↓ move · Enter choose · Esc cancel · type to filter'
+    const how = (m.pick?.multi ? '↑↓ move · Space tick · Alt+A all · Alt+N none · Enter take · Esc cancel · type to filter' : '↑↓ move · Enter choose · Esc cancel · type to filter') + (m.pick?.folded ? ' · ←→ fold' : '')
     if (m.pick) lines.unshift(c.faint(m.items.length ? how + this.autoHint() : `nothing matches "${this.rl.line}" · Esc cancel`))
     return lines
   }
@@ -2222,7 +2246,8 @@ export class UI {
   // ctrlC: Ctrl+C closes it too, like Esc (not the first half of quitting).
   // auto: { item, secs }: nobody answers for secs seconds (each key starts the wait again) → item is chosen.
   // tabs: a row of tabs above it (several questions); nav: ←/→ (Tab, Shift+Tab) close it with { nav: -1 | 1 }.
-  async pick(title, items, { filter = '', multi = false, quiet = false, fixed = false, body = '', auto = null, tabs = '', nav = false, ctrlC = false } = {}) {
+  // fold: { open: [groups] }: the groups fold, all shut but those
+  async pick(title, items, { filter = '', multi = false, quiet = false, fixed = false, body = '', auto = null, tabs = '', nav = false, ctrlC = false, fold = null } = {}) {
     if (!this.full) {
       items.forEach((it, i) => this.print(`  ${i + 1}. ${it.group ? `${it.group} · ` : ''}${it.label}${it.desc ? '  ' + c.dim(it.desc) : ''}`))
       const a = await this.ask(`${title} ${c.dim(multi ? '(numbers, like 1,3)' : '(number)')}: `)
@@ -2234,7 +2259,8 @@ export class UI {
     }
     await this.#free()
     if (multi) for (const it of items) if (!it.only) it.checked ??= false
-    this.menu.pick = { items, chosen: null, multi, quiet, fixed, body, tabs, nav, ctrlC, auto: auto && { ...auto } }
+    const folded = fold && new Set(items.map((x) => x.group).filter((g) => g && !fold.open?.includes(g)))
+    this.menu.pick = { items, chosen: null, multi, quiet, fixed, body, tabs, nav, ctrlC, folded, auto: auto && { ...auto } }
     this.autoPicked = false // chosen for the user (nobody answered in time), for the caller to say so
     if (auto) {
       this.#armAuto()

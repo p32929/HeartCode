@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.109 (2026-11-29)
+
+- **`/select_model` groups your models by provider**, each group folded to one line ("▸ cent  23 ·
+  all ticked") except the one in use. → or Enter opens a group, ← shuts it (← on a model shuts its
+  group); typing filters across all of them, open. The question on Enter names the provider too.
+
 ## 0.1.108 (2026-11-29)
 
 - **`/update` restarts HeartCode by itself**: after installing, it starts the new version in the

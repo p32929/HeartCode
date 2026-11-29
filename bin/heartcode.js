@@ -1090,11 +1090,14 @@ class App {
     }
     const key = (t) => `${t.provider}/${t.model}`
     const chosen = new Set((cfg.session ?? mine).map(key)) // pre-ticked: this session's set, or all (auto)
-    const items = mine.map((t) => ({ label: t.model, t, checked: chosen.has(key(t)), desc: this.modelDesc(t, mine.indexOf(t)) }))
+    // under their providers (in the order the list first reaches each), each folded but the one in use
+    const order = [...new Set(mine.map((t) => t.provider))]
+    const items = mine.map((t, i) => ({ label: t.model, t, group: t.provider, checked: chosen.has(key(t)), desc: this.modelDesc(t, i).replace(`${t.provider} · `, '') })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
     // first, standing alone: back to auto (Enter on it, whatever is ticked)
     const auto = { label: 'auto', only: true, auto: true, desc: `the whole list, in its order (${mine.length} model${mine.length === 1 ? '' : 's'})${cfg.session ? ' · forgets what this folder picked' : ' · in use'}` }
     const guessed = mine.some((t) => this.abilities(t).guessed) ? "\n~128k and the like: the window's size is a guess (models.dev doesn't list the model)" : ''
-    const picked = await ui.pick('Models for this session', [auto, ...items], { filter, multi: true, body: `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
+    const open = [...new Set((cfg.session ?? [mine[0]]).map((t) => t.provider))]
+    const picked = await ui.pick('Models for this session', [auto, ...items], { filter, multi: true, fold: { open }, body: `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
     if (!picked) return
     if (picked.some((it) => it.auto)) return cfg.session ? this.auto(later) : ui.print(c.dim('already on auto'))
     let list = picked.map((it) => it.t)
@@ -1102,8 +1105,8 @@ class App {
     const at = picked.cursor?.t
     if (at && !(list.length === 1 && list[0] === at)) {
       const n = list.length
-      const which = await ui.pick(`Use ${at.model}, or the ${n} ticked?`, [
-        { label: `Just ${at.model}`, desc: 'pinned to it', just: true },
+      const which = await ui.pick(`Use ${at.model} (${at.provider}), or the ${n} ticked?`, [
+        { label: `Just ${at.model}`, desc: `from ${at.provider} · pinned to it`, just: true },
         { label: n >= mine.length ? `All ${n} (auto)` : `The ${n} ticked`, desc: n >= mine.length ? 'the whole list, in its order' : 'rotating among them' },
       ], { quiet: true })
       if (!which) return
