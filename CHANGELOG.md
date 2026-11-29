@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.111 (2026-11-29)
+
+- **A model that answers with an error is treated as failing**: a short reply that is only the
+  provider's error ("Error: rate limit exceeded", {"error": …}, "401 Unauthorized", "insufficient
+  balance") is taken off the screen and the next model answers instead, as when the request itself
+  fails (a rate limit is waited on like one; a key problem goes straight to the next model).
+  Normal answers that mention errors ("fixed the error in login.js") aren't affected.
+
 ## 0.1.110 (2026-11-29)
 
 - **A running command shows its output as it comes**: its last three lines under its step in the

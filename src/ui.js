@@ -1070,11 +1070,14 @@ export class UI {
     const write = (x) => this.write(x)
     let think = null
     let text = null
+    let was = null // the conversation before this reply's first line (discard)
+    const mark = () => (was ??= this.full ? { n: this.log.length, open: this.log.at(-1), after: this.afterBlock } : null)
     return {
       think: (t) => {
         if (!t || text) return
         this.tokenAt = Date.now() // it answers: no longer "waiting for" it
         if (!think) {
+          mark()
           this.replying = true // its own text shows it's at work: no spinner line after it
           this.liveStep = null
           this.label = 'thinking'
@@ -1090,6 +1093,7 @@ export class UI {
         if (!t) return
         this.tokenAt = Date.now()
         if (!text) {
+          mark()
           this.replying = true
           this.liveStep = null
           if (this.label === 'thinking') this.label = 'answering'
@@ -1105,6 +1109,17 @@ export class UI {
         else if (think) think.end()
         this.replying = false
         this.afterBlock = Boolean(text || think)
+      },
+      // taken back off the screen (a reply that turned out to be the provider's error: the next model
+      // answers instead); full screen only, where the conversation is HeartCode's to redraw
+      discard: () => {
+        if (!was) return
+        this.log.length = was.n
+        this.log[was.n - 1] = was.open
+        this.afterBlock = was.after
+        this.replying = false
+        think = text = was = null
+        this.render()
       },
     }
   }

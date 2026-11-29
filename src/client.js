@@ -23,6 +23,19 @@ export const est = (text) => {
 // A 403 that is a web page, not the API's own (JSON) answer, comes from a gateway or proxy in
 // front of it, often for a moment (seen: the same request working a second later): an outage too.
 export const outage = (e) => !e.status || [408, 409, 429].includes(e.status) || e.status >= 500 || (e.status === 403 && e.page)
+// A reply that is only a provider's error, sent as the model's words ("Error: rate limit exceeded",
+// {"error": …}, "401 Unauthorized"): short, no tool calls, and it starts like an error or is (shorter
+// still) one of the usual provider messages. The error to treat it as (a rate limit: waited on like one; a key or
+// access problem: the next model), or null.
+const SAYS_ERROR = /^\W{0,4}(error\s*[:\[({#-]|error \d{3}\b|api error\b|request failed\b|upstream error\b|\{\s*"error"|\[error\b|[45]\d\d( [A-Z][a-z]+){0,3}\s*($|[:.-]))/i
+const PROVIDER_ERROR = /\b(rate.?limited|rate.?limit (exceeded|reached)|too many requests|quota (exceeded|reached|used up)|exceeded your (current )?quota|insufficient (balance|credits?|quota|funds)|not enough credits|payment required|invalid (api )?key|incorrect api key|401 unauthori[sz]ed|no available (channels?|accounts?|providers?)|model (\S+ )?(not found|does not exist|is not available)|service (is )?(temporarily )?unavailable|overloaded|bad gateway|internal server error)\b/i
+export function errorReply(r) {
+  const text = String(r?.content ?? '').trim()
+  if (!text || r.toolCalls?.length || text.length > 400 || !(SAYS_ERROR.test(text) || (text.length < 200 && PROVIDER_ERROR.test(text)))) return null
+  const status = /rate.?limit|too many|quota|overloaded|unavailable/i.test(text) ? 429 : /key|unauthori|payment|credit|balance|funds/i.test(text) ? 401 : 502
+  return Object.assign(new Error(`it answered with an error instead of a reply: "${text.replace(/\s+/g, ' ').slice(0, 160)}"`), { status, saidError: true })
+}
+
 // The model can't be used as it's set up (a wrong key, no access to it, no such model): waiting
 // won't help, but the next one in the list may work.
 export const unusable = (e) => [401, 403, 404].includes(e.status) && !outage(e)
@@ -517,6 +530,9 @@ export class Client {
       if (attempt) this.onRetry(null) // the wait is over and the retried request is starting: drop the countdown, back to the normal spinner
       try {
         const r = await this.#timed(body, { ...opts, once: true })
+        const said = errorReply(r)
+        if (said) opts.onRetract?.() // what was shown of it goes
+        if (said) throw said // the provider's error as its words: a failure like any other (the next model, or waited on)
         const rot = this.rotation
         if (rot && rot.good !== rot.list[rot.at]) this.onSwitch?.((rot.good = rot.list[rot.at]))
         return r
