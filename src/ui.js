@@ -1654,6 +1654,7 @@ export class UI {
         if (key.name === 'escape' || (key.name === 'return' && it)) {
           const ticked = m.pick.items.filter((x) => x.checked)
           m.pick.chosen = key.name !== 'return' ? null : m.pick.multi ? (ticked.length && !it.item.only ? ticked : [it.item]) : it.item // only: an entry that stands alone (Enter on it takes just it)
+          if (m.pick.chosen && m.pick.multi) m.pick.chosen.cursor = it.item // the line Enter was pressed on (the caller may ask: just it, or the ticked ones)
           rl.line = ''
           rl.cursor = 0
           return write('\r', { name: 'return' })

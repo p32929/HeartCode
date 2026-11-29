@@ -1097,7 +1097,18 @@ class App {
     const picked = await ui.pick('Models for this session', [auto, ...items], { filter, multi: true, body: `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
     if (!picked) return
     if (picked.some((it) => it.auto)) return cfg.session ? this.auto(later) : ui.print(c.dim('already on auto'))
-    const list = picked.map((it) => it.t)
+    let list = picked.map((it) => it.t)
+    // Enter on a model while others are ticked (all of them, on auto): just that one, or the ticked ones?
+    const at = picked.cursor?.t
+    if (at && !(list.length === 1 && list[0] === at)) {
+      const n = list.length
+      const which = await ui.pick(`Use ${at.model}, or the ${n} ticked?`, [
+        { label: `Just ${at.model}`, desc: 'pinned to it', just: true },
+        { label: n >= mine.length ? `All ${n} (auto)` : `The ${n} ticked`, desc: n >= mine.length ? 'the whole list, in its order' : 'rotating among them' },
+      ], { quiet: true })
+      if (!which) return
+      if (which.just) list = [at]
+    }
     return list.length >= mine.length ? this.auto(later) : this.setSession(list, later)
   }
 

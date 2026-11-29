@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.107 (2026-11-29)
+
+- **Enter on a model in `/select_model` asks what you meant**: on auto every model is ticked, so
+  Enter on one used to take them all, which is auto again. Now, when other models are ticked, it
+  asks: just that model, or the ticked ones.
+
 ## 0.1.106 (2026-11-28)
 
 - **Updated while it was open? HeartCode says to restart.** A HeartCode keeps running the code it
