@@ -85,7 +85,7 @@ has none, so there's nothing for anyone to poison.
   replace HeartCode's entirely (`--system-prompt`), and choose the run's logs (`--logs`).
 9. **`heartcode page index.html`** checks a web page in a real browser (errors, blank page, faint
   text, missing icons) and saves desktop and phone screenshots.
-10. **`/context`** shows what fills the context window. `/update` installs a newer version.
+10. **`/context`** shows what fills the context window. `/update` installs a newer version and restarts into it, with your tabs open again.
 
 ## What happens when you ask it to make something
 

@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.114 (2026-11-29)
+
+- **When no model can answer, it says why and what to do**: each model tried with its reason in
+  plain words (key refused, rate-limited, couldn't reach its provider, not available…), then one
+  hint: check the keys on /settings, wait or add a provider, check the connection. Before, the last
+  raw error with its URL.
+
 ## 0.1.113 (2026-11-29)
 
 - **Guided mode (small models) no longer waits forever for an answer**: its question is asked like

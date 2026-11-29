@@ -36,6 +36,18 @@ export function errorReply(r) {
   return Object.assign(new Error(`it answered with an error instead of a reply: "${text.replace(/\s+/g, ' ').slice(0, 160)}"`), { status, saidError: true })
 }
 
+// What went wrong with a model, in a few plain words (not the raw error)
+export function failReason(e) {
+  if (e.saidError) return 'answered with an error'
+  if (e.status === 429) return 'rate-limited'
+  if (e.status === 401) return 'key refused (401)'
+  if (e.status === 403) return 'no access (403)'
+  if (e.status === 404) return 'not available at its provider (404)'
+  if (e.status >= 500) return `its provider had an error (${e.status})`
+  if (e.status) return `refused the request (${e.status})`
+  return /time|didn't start|stalled|not answering/i.test(e.message) ? "didn't answer in time" : "couldn't reach its provider"
+}
+
 // The model can't be used as it's set up (a wrong key, no access to it, no such model): waiting
 // won't help, but the next one in the list may work.
 export const unusable = (e) => [401, 403, 404].includes(e.status) && !outage(e)
@@ -520,6 +532,7 @@ export class Client {
     const tried = new Set() // places in the model list tried for this request
     const down = new Set() // providers that answered it with an error (400 or above): their other models are skipped
     const blamed = new Set() // models already given a "no-answer" for this request
+    const failures = new Map() // "provider/model" → its last failure, for this request (carried by the error thrown: e.failures)
     for (let attempt = 0; ; attempt++) {
       // The list moved on to a model whose window can't hold this request (a smaller one): not sent
       // to it as it is; the caller compacts the conversation for that model, then sends it (fit: the
@@ -539,6 +552,8 @@ export class Client {
       } catch (e) {
         if (e.name === 'AbortError' || opts.signal?.aborted) throw e
         this.onFail?.(e, { provider: this.provider, model: this.model }) // what it says is learned (a stated limit)
+        failures.set(`${this.provider}/${this.model}`, e)
+        e.failures = failures
         // its track record: refused the key, no such model, a bad request… once per request; an outage
         // (no connection, a timeout, a server error, a rate limit) isn't the model's doing
         const who = `${this.provider}/${this.model}`

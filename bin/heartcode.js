@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { Client, limitSaid, estMessages } from '../src/client.js'
+import { Client, limitSaid, estMessages, failReason } from '../src/client.js'
 import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track } from '../src/config.js'
 import { loadProfile, strategy, describe, profilePath, profileFrom } from '../src/probe.js'
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from '../src/context.js'
@@ -1854,6 +1854,24 @@ async function askAlerts(app, first = false) {
   if (pick.sound && first) playSound('done') // what it sounds like
 }
 
+// Every model failed this request (client.js e.failures): which, why in plain words, and what to do,
+// by the kind of failure most of them had. null: not that kind of error.
+function failedModels(e) {
+  const all = [...(e.failures ?? [])]
+  if (!all.length) return null
+  const kinds = all.map(([, f]) => (f.saidError || !f.status ? 'reach' : [401, 403].includes(f.status) ? 'key' : f.status === 429 ? 'rate' : f.status === 404 ? 'gone' : 'other'))
+  const most = ['key', 'rate', 'reach', 'gone', 'other'].find((k) => kinds.filter((x) => x === k).length > all.length / 2) ?? 'other'
+  const hint = {
+    key: 'Check the API keys on /settings (Providers).',
+    rate: "They're rate-limited: wait a little, or add another provider on /settings.",
+    reach: 'Check your internet connection, or whether the provider is up (Test on /settings).',
+    gone: 'These models are gone from their providers: choose others on /settings or with /select_model.',
+    other: 'See each provider on /settings (Test shows what it says).',
+  }[most]
+  const head = all.length === 1 ? `✗ ${all[0][0].split('/').slice(1).join('/')} couldn't answer` : `✗ None of the ${all.length} models tried could answer`
+  return { head, lines: all.map(([who, f]) => `${who} · ${failReason(f)}`), hint }
+}
+
 async function runTask(app, task, ctl) {
   const { ui } = app
   try {
@@ -1871,8 +1889,9 @@ async function runTask(app, task, ctl) {
     log('error', e.name === 'AbortError' || ctl?.signal.aborted ? 'task interrupted by the user' : e.stack)
     if (e.name === 'AbortError' || ctl?.signal.aborted) ui.print(c.muted('\n⏹ stopped'))
     else {
-      ui.print(c.red(`\nerror: ${e.message}`))
-      notify(app.cfg, 'failed', `❌ Failed · ${path.basename(app.root)}\n${clip(task.split('\n')[0], 200)}\n\n${clip(e.message, 1500)}`)
+      const said = failedModels(e)
+      ui.print(said ? `\n${c.red(said.head)}\n${said.lines.map((l) => c.faint(`  ${l}`)).join('\n')}\n${c.muted(said.hint)}` : c.red(`\nerror: ${e.message}`))
+      notify(app.cfg, 'failed', `❌ Failed · ${path.basename(app.root)}\n${clip(task.split('\n')[0], 200)}\n\n${clip(said ? [said.head, ...said.lines, said.hint].join('\n') : e.message, 1500)}`)
     }
     return false
   }
