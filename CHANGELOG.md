@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.120 (2026-11-30)
+
+- Settings → Models: **Move to top / Move to bottom** for the selected models. They go to the top or
+  bottom of the list as it's sorted now, and the rest keep that order. Saved at once; the sort is cleared,
+  since the list is now in your own order.
+
 ## 0.1.119 (2026-11-30)
 
 - Settings → Models: **sort, search and filter while a test is running**. Only changes to the list

@@ -1368,7 +1368,7 @@ const BUTTON_ICONS = [
   [/^test|^send a test/i, 'play', 'k-test'], [/^request|^show the raw/i, 'eye', 'k-info'], [/^edit|^set up/i, 'pencil', 'k-edit'],
   [/^remove|^delete|^disconnect/i, 'trash', 'k-del'], [/^stop/i, 'stop', 'k-del'], [/^refresh|^refetch|^retry|^get from models|^look it up|^reset/i, 'refresh', 'k-refresh'],
   [/^provider ranking/i, 'bars', 'k-info'], [/^clear|^select none/i, 'x', 'k-info'], [/^invert/i, 'swap', 'k-info'], [/^connect|^sign in/i, 'link', 'k-test'],
-  [/^models \(/i, 'list', 'k-info'], [/^order providers/i, 'bars', 'k-info'], [/^update model info/i, 'refresh', 'k-refresh'], [/^collapse|^expand/i, 'list', 'k-info'], [/^turn off/i, 'x', 'k-del'],
+  [/^move to top/i, 'upload', 'k-info'], [/^move to bottom/i, 'download', 'k-info'], [/^models \(/i, 'list', 'k-info'], [/^order providers/i, 'bars', 'k-info'], [/^update model info/i, 'refresh', 'k-refresh'], [/^collapse|^expand/i, 'list', 'k-info'], [/^turn off/i, 'x', 'k-del'],
 ]
 // card titles: their icon and color
 const TITLE_ICONS = [
@@ -2975,6 +2975,13 @@ function drawMine(s) {
     saveOrder(withOff(rest), `${k} removed${rest.length ? '' : ': no model chosen now'}`)
   }
   const pickedList = order.filter((t) => PICKED.has(keyOf(t)))
+  // the selected ones to the top or the bottom of the list as it's sorted now (the sort goes, its order kept)
+  const movePicked = (top) => {
+    const all = sorted(order)
+    const mine = all.filter((t) => PICKED.has(keyOf(t)))
+    const rest = all.filter((t) => !PICKED.has(keyOf(t)))
+    return keep(top ? [...mine, ...rest] : [...rest, ...mine], true)
+  }
 
   // --- the page's header: how a model is picked (left), what's known about the models (right) ---
   $('mt-lead').textContent = 'The models HeartCode uses: #1 answers; when a model fails, another takes over (the best-ranked one not tried yet). Hover a setting to see what it does.'
@@ -3060,6 +3067,8 @@ function drawMine(s) {
         h('div', { className: 'mt-pickbar' },
           h('b', { textContent: `${n(PICKED.size)} selected` }),
           h('button', { className: 'small', textContent: 'Test', disabled: testingAll, title: 'send each a short message to see that it really answers', onclick: () => tryAll(pickedList) }),
+          h('button', { className: 'small', textContent: 'Move to top', title: 'put them at the top of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(true) }),
+          h('button', { className: 'small', textContent: 'Move to bottom', title: 'put them at the bottom of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(false) }),
           h('button', { className: 'small danger', textContent: 'Remove', onclick: removePicked }),
           h('button', { className: 'small ghost', textContent: 'Invert', title: "select the ones shown that aren't selected, unselect the ones that are", onclick: () => (view.forEach((t) => (PICKED.has(keyOf(t)) ? PICKED.delete(keyOf(t)) : PICKED.add(keyOf(t)))), (lastPicked = null), drawMine(S)) }),
           h('button', { className: 'small ghost', textContent: 'Select none', onclick: () => (PICKED.clear(), drawMine(S)) })))
