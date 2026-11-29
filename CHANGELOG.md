@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.116 (2026-11-29)
+
+- **Saving a long session is about 5× faster**: what never changes once made (the conversation as it
+  was before each compaction, and files as they were before a change, kept for /rewind) is written
+  once, to its own file beside the session (`<id>.parts/`), instead of again at every step. On a real
+  31 MB session: each step's save from 105–150 ms to 21–26 ms, the session's file from 31 MB to 7 MB,
+  listing sessions twice as fast. Nothing is lost: the model's conversation, /rewind and /tree work
+  as before, and older session files still open.
+
 ## 0.1.115 (2026-11-29)
 
 - **The error-reply check is more careful**: with a single model (no one to hand over to) it's off,

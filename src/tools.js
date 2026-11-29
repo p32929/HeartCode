@@ -26,6 +26,7 @@ import { parsePatch, applyChunks } from './patch.js'
 import { formatFile } from './format.js'
 import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
+import { readChatFile } from './sessions.js'
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
 
@@ -418,7 +419,7 @@ export function fileVersions(s, want) {
   }
   for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.json')) : []) {
     try {
-      for (const t of JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).turns ?? []) take(t)
+      for (const t of readChatFile(path.join(dir, f), { snapshots: false })?.turns ?? []) take(t)
     } catch {}
   }
   for (const t of s.chat?.turns ?? []) take(t)

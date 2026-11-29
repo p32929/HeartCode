@@ -4,6 +4,7 @@
 // secrets). Sessions from before (~/.heart/sessions) still list, and move over when next saved.
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { HOME, projectDir, readJson, writeJson } from './config.js'
 
 const LEGACY = path.join(HOME, 'sessions') // where they all were; also where one goes if its project folder can't be written
@@ -30,6 +31,93 @@ export function newChat(root) {
   return { id, root, created: now.toISOString(), updated: now.toISOString(), title: '', messages: null, history: [], turns: [], log: [] }
 }
 
+// The big parts that never change once made (the conversation as it was before each compaction, and
+// files as they were before a message changed them, kept for /rewind) each go in a file of their own
+// beside the session (<id>.parts/<hash>.json), written once; the session's file has { $part: hash }
+// in their place. A save then writes what changes, not the whole history again at every step.
+const PART_MIN = 4096 // a file copy smaller than this stays in the session's file
+const known = new WeakMap() // what's already a part: a snapshot → its hash; a turn's files → Map(rel → { len, hash })
+const partsOf = (file) => file.replace(/\.json$/, '.parts')
+
+function putPart(dir, value, used) {
+  const text = JSON.stringify(value)
+  const hash = crypto.createHash('sha1').update(text).digest('hex').slice(0, 24)
+  const f = path.join(dir, `${hash}.json`)
+  if (!fs.existsSync(f)) {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(`${f}.tmp`, text)
+    fs.renameSync(`${f}.tmp`, f)
+  }
+  used.add(hash)
+  return hash
+}
+
+// the session as written: its parts out (each once), { $part } in their place
+function pack(chat, dir, used) {
+  const snap = (x) => {
+    if (!x || x.$part) return x
+    let hash = known.get(x)
+    if (hash) used.add(hash)
+    else known.set(x, (hash = putPart(dir, x, used)))
+    return { $part: hash }
+  }
+  const files = (fl) => {
+    if (!fl) return fl
+    const seen = known.get(fl) ?? new Map()
+    known.set(fl, seen)
+    const out = {}
+    for (const [rel, v] of Object.entries(fl)) {
+      if (typeof v !== 'string' || v.length < PART_MIN) {
+        out[rel] = v
+        continue
+      }
+      let k = seen.get(rel)
+      if (k?.len === v.length) used.add(k.hash)
+      else seen.set(rel, (k = { len: v.length, hash: putPart(dir, v, used) }))
+      out[rel] = { $part: k.hash }
+    }
+    return out
+  }
+  const turns = (ts) => ts?.map((t) => (t.files ? { ...t, files: files(t.files) } : t))
+  const state = (st) => st && { ...st, snapshots: st.snapshots?.map(snap), turns: turns(st.turns) }
+  return { ...state(chat), branches: chat.branches?.map((b) => ({ ...b, state: state(b.state), turns: turns(b.turns) })) }
+}
+
+// the parts read back in (and remembered as parts, so the next save doesn't write them again)
+function unpack(chat, dir, { snapshots = true } = {}) {
+  const read = (hash) => JSON.parse(fs.readFileSync(path.join(dir, `${hash}.json`), 'utf8'))
+  const snap = (x) => {
+    if (!x?.$part || !snapshots) return x
+    const v = read(x.$part)
+    known.set(v, x.$part)
+    return v
+  }
+  const files = (fl) => {
+    if (!fl) return
+    const seen = new Map()
+    for (const [rel, v] of Object.entries(fl)) if (v?.$part) seen.set(rel, { len: (fl[rel] = read(v.$part)).length, hash: v.$part })
+    known.set(fl, seen)
+  }
+  const state = (st) => {
+    if (!st) return
+    if (st.snapshots) st.snapshots = st.snapshots.map(snap)
+    for (const t of st.turns ?? []) files(t.files)
+  }
+  state(chat)
+  for (const b of chat.branches ?? []) state(b.state), b.turns?.forEach((t) => files(t.files))
+  return chat
+}
+
+// A session file read whole (its parts in), or null. snapshots: false leaves those out (not needed
+// to list it or to find a file's versions).
+export function readChatFile(file, opts) {
+  try {
+    return unpack(JSON.parse(fs.readFileSync(file, 'utf8')), partsOf(file), opts)
+  } catch {
+    return null
+  }
+}
+
 export function saveChat(chat) {
   const legacy = path.join(LEGACY, `${chat.id}.json`)
   let dir = LEGACY
@@ -41,15 +129,25 @@ export function saveChat(chat) {
   if (!first) {
     fs.rmSync(path.join(HOME, 'outputs', chat.id), { recursive: true, force: true }) // its saved tool output goes with it
     fs.rmSync(legacy, { force: true })
+    fs.rmSync(partsOf(file), { recursive: true, force: true })
     return fs.rmSync(file, { force: true }) // nothing (left) worth keeping
   }
   chat.updated = new Date().toISOString()
   chat.title = chat.name || first.task.split('\n')[0].slice(0, 80) // its name (/rename), else the first message, even after a rewind
+  const write = (to) => {
+    const used = new Set()
+    const text = JSON.stringify(pack(chat, partsOf(to), used))
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.writeFileSync(`${to}.tmp`, text, { mode: 0o600 })
+    fs.renameSync(`${to}.tmp`, to) // whole or not at all: a crash mid-write leaves the last save
+    // parts nothing points to any more (rewound past, a branch let go): gone
+    for (const f of fs.existsSync(partsOf(to)) ? fs.readdirSync(partsOf(to)) : []) if (!used.has(f.replace(/\.json(\.tmp)?$/, ''))) fs.rmSync(path.join(partsOf(to), f), { force: true })
+  }
   try {
-    writeJson(file, chat)
+    write(file)
   } catch {
     dir = LEGACY
-    writeJson(legacy, chat)
+    write(legacy)
   }
   if (dir !== LEGACY) fs.rmSync(legacy, { force: true }) // an older session, now moved into its project
   const index = readJson(INDEX, {})
@@ -128,7 +226,7 @@ export function loadChat(id, root = process.cwd()) {
   if (!/^[\w.-]+$/.test(id)) return null
   const here = projectDir(projectOf(root), 'sessions')
   for (const dir of new Set([here, readJson(INDEX, {})[id], LEGACY].filter(Boolean))) {
-    const chat = readJson(path.join(dir, `${id}.json`), null)
+    const chat = fs.existsSync(path.join(dir, `${id}.json`)) && readChatFile(path.join(dir, `${id}.json`))
     if (chat) return chat
   }
   return null
