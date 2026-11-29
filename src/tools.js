@@ -1092,7 +1092,7 @@ function copyProject(root) {
 // ask_user: questions for the user mid-task, each with choices (and their own answer); several are
 // tabs in one dialog (←/→ between them, then Send). Nobody answers for ASK_WAIT seconds (each key
 // starts the wait again): the recommended ones, the first of each, are taken for what's unanswered.
-const ASK_WAIT = 30
+export const ASK_WAIT = 30
 const listOf = (v) => {
   if (typeof v !== 'string') return [v ?? []].flat()
   try {

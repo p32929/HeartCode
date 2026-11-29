@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.113 (2026-11-29)
+
+- **Guided mode (small models) no longer waits forever for an answer**: its question is asked like
+  the other mode's, with "Decide yourself" or "Something else" (type an answer there); unanswered
+  for 30 seconds, the model decides and says what it assumed.
+
 ## 0.1.112 (2026-11-29)
 
 - **Plain reasons when another model takes over**: "↻ m2 takes over · m1 hit its rate limit", "…

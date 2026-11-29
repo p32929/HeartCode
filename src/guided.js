@@ -8,7 +8,7 @@ import { prompt, userInstructions } from './prompts.js'
 import path from 'node:path'
 import { est } from './client.js'
 import { applyEdit, parseBlocks, cleanCode, lostNames, reindent } from './edit.js'
-import { listFiles, namedFiles, readFileTool, searchFiles, numberLines, proposeWrite, runConfirmed, suggestCommands, resolveIn, writeResult, clip, allowed } from './tools.js'
+import { listFiles, namedFiles, readFileTool, searchFiles, numberLines, proposeWrite, runConfirmed, suggestCommands, resolveIn, writeResult, clip, allowed, ASK_WAIT } from './tools.js'
 import { runHooks } from './hooks.js'
 import { record } from './record.js'
 import { foldersOf } from './agent.js'
@@ -637,7 +637,15 @@ class Guided {
   async ask() {
     const res = await this.query(prompt('guided/ask-user'), { room: 120 })
     const q = res.content.trim()
-    const out = await this.tool('ask_user', { question: q }, async () => `The user answered: ${(await this.ui.ask(`${c.cyan('heartcode asks:')} ${q}\n${c.magenta('> ')}`)) ?? '(no answer)'}`)
+    // as the other mode's questions: an answer typed in its row, or after ASK_WAIT seconds unanswered
+    // the model decides (nobody may be watching: it doesn't wait for good)
+    const own = { label: 'Something else', desc: 'type an answer', own: true }
+    const decide = { label: 'Decide yourself', desc: 'it picks what seems best and says what it assumed' }
+    const out = await this.tool('ask_user', { question: q }, async () => {
+      const got = await this.ui.pick(q, [decide, own], { auto: { item: decide, secs: ASK_WAIT, say: 'it decides itself' } })
+      const said = got === own ? own.text?.trim() : ''
+      return said ? `The user answered: ${said}` : `The user ${got ? 'left it to you' : "didn't answer"}: decide yourself, and say in your answer what you assumed.`
+    })
     this.note(null, `you asked the user: ${q}`, out)
     return `ask:${q}`
   }
