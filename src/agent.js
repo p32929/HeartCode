@@ -1243,12 +1243,13 @@ async function runNative(s, task, images, signal) {
       const afterAsk = s.undeclaredSent // the answer after "is every part done?": the final one, checked like any
       s.undeclaredSent = Boolean(undeclared) // answering that again with nothing done isn't a handover
       if (undeclared) log('task', 'stopped without a Result block; asked whether it is finished')
-      const more = (sinceNudge || afterAsk) && (undeclared ?? (s.saidDone?.waiting ? null : (await notDone(s, signal, nudged > 0, res.content)) ?? (await review(s, task, res.content, signal))))
+      // only the block, after "is every part done?" or a review: the answer it finishes is the one before
+      // (checked and reviewed with it: the files it names, what it says it did)
+      const answer = block && !block.before && before ? `${resultBlock(before)?.before ?? before.trim()}\n\n${res.content.trim()}` : res.content
+      const more = (sinceNudge || afterAsk) && (undeclared ?? (s.saidDone?.waiting ? null : (await notDone(s, signal, nudged > 0, answer)) ?? (await review(s, task, answer, signal))))
       if (!((afterAsk || (!sinceNudge && nudged > 0)) && same(res.content, before))) showHeld(res.content) // after the review's line; the same answer again: not twice
       if (!more) {
         if (!s.isSub && worked(s) && !s.saidDone?.waiting && (s.saidDone || !askDone() || afterAsk)) record(client, s.proofFails > 0 ? 'not-proven' : s.saidDone?.failed ? 'failed' : 'done') // work done (not a chat answer): its track record (record.js)
-        // only the block, after "is every part done?" or a review: the answer it finishes is the one before
-        const answer = block && !block.before && before ? `${resultBlock(before)?.before ?? before.trim()}\n\n${res.content.trim()}` : res.content
         s.wrapUpLater?.(task, answer) // after the answer, beside what comes next
         return answer
       }

@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.125 (2026-12-01)
+
+- A reply that's only the Result block (after "is every part done?" or a review) is checked and
+  reviewed together with the answer before it: a file that answer names, and that isn't there, is
+  still caught.
+
 ## 0.1.124 (2026-12-01)
 
 - **A finished answer ends with a `### Result` block**, as in Nibedita: one line per part of your
