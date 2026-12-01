@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.126 (2026-12-01)
+
+- Two test files committed by mistake in 0.1.118 (`tab.mjs`, `home3/config.json`: a settings-page
+  check and its made-up config) are gone.
+
 ## 0.1.125 (2026-12-01)
 
 - A reply that's only the Result block (after "is every part done?" or a review) is checked and
