@@ -2,6 +2,21 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.124 (2026-12-01)
+
+- **A finished answer ends with a `### Result` block**, as in Nibedita: one line per part of your
+  request, each starting with its state: ✅ done and checked, ☑️ done but not checked, 🟡 partly,
+  ❌ failed, ⛔ blocked, ❓ a question for you. It replaces the done tool, which small models forgot
+  to call (then HeartCode had to ask, a request each time). HeartCode's own checks, the browser
+  check and the review still run when the block comes: a ✅ doesn't get past them.
+  - No block after working on the task: asked whether every part is done and checked; it answers
+    with only the block, which is added to its answer before (for the notification, the wrap-up).
+  - ❓ or ⛔: it stops and waits for you, and the notification says "⏳ Waiting for you".
+  - ❌ or 🟡: taken as stuck (find the cause, try another way, the next model), as its words were
+    before; ❌ as the final answer: "❌ Failed" in the notification and in the model's track record.
+  - `heart -p` and another program's own system prompt (Nibedita): unchanged.
+  - A Result block is never taken for a provider's error text, even when a ❌ line names a 401.
+
 ## 0.1.123 (2026-12-01)
 
 - **↑/↓ go through your earlier messages while HeartCode is answering too**, as at the prompt: what you

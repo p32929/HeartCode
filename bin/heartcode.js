@@ -1884,7 +1884,10 @@ async function runTask(app, task, ctl) {
     } finally {
       app.save()
     }
-    notify(app.cfg, 'done', `✅ Done · ${path.basename(app.root)} · ${duration(ui.worked())}\n${clip(task.split('\n')[0], 200)}\n\n${clip(String(answer ?? '').trim(), 3500)}`)
+    // how it ended, by the answer's Result block: ❓ ⛔ waits for you, ❌ failed; else done
+    const block = s.saidDone
+    const head = block?.waiting ? `⏳ Waiting for you · ${path.basename(app.root)}` : block?.failed ? `❌ Failed · ${path.basename(app.root)}` : `✅ Done · ${path.basename(app.root)} · ${duration(ui.worked())}`
+    notify(app.cfg, block?.waiting ? 'waiting' : block?.failed ? 'failed' : 'done', `${head}\n${clip(task.split('\n')[0], 200)}\n\n${clip(String(answer ?? '').trim(), 3500)}`)
   } catch (e) {
     ui.stopSpin()
     log('error', e.name === 'AbortError' || ctl?.signal.aborted ? 'task interrupted by the user' : e.stack)

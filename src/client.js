@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { log, logRequest, requestLog } from './log.js'
 import { loadRankings, scoreOf } from './rankings.js'
 import { byRecord, unreliable, record } from './record.js'
+import { resultBlock } from './result.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { cliOf, cliModels, cliChat } from './clis.js'
 
@@ -34,6 +35,7 @@ const PROVIDER_ERROR = /\b(rate.?limited|rate.?limit (exceeded|reached)|too many
 export function errorReply(r, messages = []) {
   const text = String(r?.content ?? '').trim()
   if (!text || r.toolCalls?.length || text.length > 400) return null
+  if (resultBlock(text)) return null // an answer's Result block, a ❌ line in it naming a 401 or a rate limit: what it found, not its own error
   const hit = SAYS_ERROR.exec(text)?.[0] ?? (text.length < 200 && PROVIDER_ERROR.exec(text)?.[0])
   if (!hit) return null
   const asked = String(messages.findLast?.((m) => m.role === 'user' && typeof m.content === 'string')?.content ?? '').toLowerCase()

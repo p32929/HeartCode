@@ -10,6 +10,7 @@ import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family } from './cli
 import { scoreOf, rankIn, loadRankings } from './rankings.js'
 import { record, byRecord, recordOf, unreliable, records } from './record.js'
 import { pageCheck } from './check.js'
+import { resultBlock } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
 import { TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote } from './tools.js'
@@ -512,7 +513,8 @@ export class Session {
     // next task like this starts knowing it. Solved: what got it out; not: what to know or try first
     // What it learns from: how it ended (the answer, the review's points), not the excuses given on the
     // way ("I can't browse" would teach giving up); the steps it said it was stuck on, with why.
-    const unsolved = Boolean(at.stuckLeft || at.review?.verdict === 'no' || SAYS_FAILED.test(String(answer ?? '').slice(0, 400)))
+    const block = resultBlock(answer)
+    const unsolved = Boolean(at.stuckLeft || at.review?.verdict === 'no' || (block ? block.failed || block.partly : SAYS_FAILED.test(String(answer ?? '').slice(0, 400))))
     if (at.troubles?.length && (unsolved || !at.unstuckLearned)) { // solved, and what got it out learned already: not again
       const steps = [...new Set(at.troubles.filter((t) => t.step !== 'the task' && t.step !== 'handed over').map((t) => `${t.step}: ${t.why}`))].slice(-2)
       const what = [`${unsolved ? 'Not done' : `Done by ${at.model} after other tries failed`}. Its answer: ${clip(String(answer ?? '').replace(/\s+/g, ' '), 400)}`, at.review?.verdict === 'no' && `The review said: ${clip(at.review.issues.replace(/\s+/g, ' '), 300)}`, steps.length && `Stuck on: ${steps.join(' / ')}`].filter(Boolean).join('\n')
@@ -629,7 +631,7 @@ const SYSTEM = (s) => {
   if (s.ownSystem) return [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n') // --system-prompt: only the program's
   const instructions = userInstructions(s.root)
   return [
-    prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, doneFirst: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' ? 'call done, then ' : '' }), // the done tool's there (askDone) // models that can see often say they can't: told they can
+    prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' }), // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     instructions && prompt('agent/instructions', { instructions }),
     ...[...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill), // skills that say how to work (use: always), with the files they bring
     !s.isSub && teamPrompt(s),
@@ -943,11 +945,12 @@ async function runNative(s, task, images, signal) {
   if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
   // one that can't call tools; plan mode may be left mid-message)
-  const toolList = () => [...TOOL_DEFS, ...extraTools(s)].filter((f) => allowed(s, f.name) && !(ui.permission === 'plan' && PLAN_HIDDEN.has(f.name)) && !(f.name === 'ask_user' && (ui.noUser || s.isSub)) && !(f.name === 'done' && !askDone())).map((f) => ({ type: 'function', function: f })) // ask_user: not headless, nor a helper (it reports to the main agent, which asks)
-  // done (the model says it's finished): the interactive CLI's main conversation only, not -p (its caller
-  // checks), a helper (it reports), plan mode (the plan's approval ends it) or another program's system prompt
+  const toolList = () => [...TOOL_DEFS, ...extraTools(s)].filter((f) => allowed(s, f.name) && !(ui.permission === 'plan' && PLAN_HIDDEN.has(f.name)) && !(f.name === 'ask_user' && (ui.noUser || s.isSub))).map((f) => ({ type: 'function', function: f })) // ask_user: not headless, nor a helper (it reports to the main agent, which asks)
+  // finished, said by the model: its answer ends with the Result block (result.js). The interactive CLI's
+  // main conversation only, not -p (its caller checks), a helper (it reports), plan mode (the plan's
+  // approval ends it) or another program's system prompt
   const askDone = () => !s.isSub && !ui.noUser && !s.ownSystem && ui.permission !== 'plan'
-  s.saidDone = null // called done this message (tools.js): { checked, waiting }
+  s.saidDone = null // this message's last answer's Result block: { items, waiting, failed, partly }
   const guard = newGuard() // calls made again with nothing changed: the earlier result instead
   let lastCall = '' // the last call (tool and arguments), and how many times in a row
   let inRow = 0
@@ -1186,6 +1189,12 @@ async function runNative(s, task, images, signal) {
       showHeld(res.content)
       return res.content
     }
+    // its answer's Result block (askDone): finished, and how each part went; a reply without one isn't
+    // said to be finished (each final answer carries its own, also after a review's no)
+    const block = !res.toolCalls.length && askDone() ? resultBlock(res.content) : null
+    if (!res.toolCalls.length) s.saidDone = block
+    // it says it didn't manage: its ❌ and 🟡 lines when it wrote the block (❓ ⛔: the user's turn), else its words
+    const saysFailed = (text) => (block ? !block.waiting && (block.failed || block.partly) : SAYS_FAILED.test(text.slice(0, 400)))
     if (!res.toolCalls.length && !s.acted && !s.isSub && CANT.test(res.content)) {
       log('task', `${client.model} said it can't, without trying a tool (${++refusedCan})`)
       if (refusedCan === 1) {
@@ -1203,7 +1212,7 @@ async function runNative(s, task, images, signal) {
     // it's stuck: told to change approach, then a second opinion, then the next model (stuckSaid);
     // after two models took over, its plain account of what blocks it is the answer
     const sameAfterNo = s.lastReview?.verdict === 'no' && lastFinal && res.content.replace(/\s+/g, ' ').trim().slice(0, 300) === lastFinal.replace(/\s+/g, ' ').trim().slice(0, 300) // a review said no, and it gives the same answer again
-    if (!res.toolCalls.length && s.acted && !s.isSub && !s.toldLast && (sameAfterNo || SAYS_FAILED.test(res.content.slice(0, 400)))) { // told to say plainly what blocks it: that answer is the answer
+    if (!res.toolCalls.length && s.acted && !s.isSub && !s.toldLast && (sameAfterNo || saysFailed(res.content))) { // told to say plainly what blocks it: that answer is the answer
       const why = clip(res.content.replace(/\s+/g, ' ').trim(), 200)
       s.messages.push({ role: 'user', content: await stuckSaid(s, 'the task', why, signal, undefined, true) })
       if (s.stuckSelf) {
@@ -1216,7 +1225,7 @@ async function runNative(s, task, images, signal) {
     // told it isn't done (open todos, a review's no, its own "couldn't"), and it answers again without
     // doing anything: the same answer, or one that only promises: the next of your models takes the task
     const same = (a, b) => a && b && a.replace(/\s+/g, ' ').trim().slice(0, 300) === b.replace(/\s+/g, ' ').trim().slice(0, 300)
-    if (!res.toolCalls.length && !sinceNudge && nudged && !s.undeclaredSent && !s.isSub && client.rotation && (s.stuckHandovers ?? 0) < 2 && (same(res.content, lastFinal) || PROMISED_MORE.test(res.content) || SAYS_FAILED.test(res.content.slice(0, 400)) || s.proofFails > 0)) {
+    if (!res.toolCalls.length && !sinceNudge && nudged && !s.undeclaredSent && !s.isSub && client.rotation && (s.stuckHandovers ?? 0) < 2 && (same(res.content, lastFinal) || PROMISED_MORE.test(res.content) || saysFailed(res.content) || s.proofFails > 0)) {
       handOver(s.proofFails > 0 ? `was told its page doesn't work when HeartCode opens it, and said it's done without changing anything` : `was told it isn't done and answered again without doing anything`)
       s.stuckHandovers++
       sinceNudge = true
@@ -1228,23 +1237,25 @@ async function runNative(s, task, images, signal) {
     if (!res.toolCalls.length && !sinceNudge && s.proofFails > 0 && !s.isSub) ui.warn(`HeartCode's own check: the page still doesn't work (errors, or nothing shown or drawn); this answer isn't proven`)
     if (!res.toolCalls.length) {
       // worked on the task (changed or ran something) and stopped without saying it's finished: asked
-      // whether every part is done and checked, with the request. No cap: it ends when it calls done,
+      // whether every part is done and checked, with the request. No cap: it ends when it writes the block,
       // or answers again without doing anything (sinceNudge), or Esc
       const undeclared = sinceNudge && askDone() && !s.saidDone && worked(s) ? prompt('agent/not-done', { undeclared: true, request: clip(task, 3000) }) : null
       const afterAsk = s.undeclaredSent // the answer after "is every part done?": the final one, checked like any
       s.undeclaredSent = Boolean(undeclared) // answering that again with nothing done isn't a handover
-      if (undeclared) log('task', 'stopped without calling done; asked whether it is finished')
+      if (undeclared) log('task', 'stopped without a Result block; asked whether it is finished')
       const more = (sinceNudge || afterAsk) && (undeclared ?? (s.saidDone?.waiting ? null : (await notDone(s, signal, nudged > 0, res.content)) ?? (await review(s, task, res.content, signal))))
       if (!((afterAsk || (!sinceNudge && nudged > 0)) && same(res.content, before))) showHeld(res.content) // after the review's line; the same answer again: not twice
       if (!more) {
-        if (!s.isSub && worked(s) && !s.saidDone?.waiting && (s.saidDone || !askDone() || afterAsk)) record(client, s.proofFails > 0 ? 'not-proven' : 'done') // work done (not a chat answer): its track record (record.js)
-        s.wrapUpLater?.(task, res.content) // after the answer, beside what comes next
-        return res.content
+        if (!s.isSub && worked(s) && !s.saidDone?.waiting && (s.saidDone || !askDone() || afterAsk)) record(client, s.proofFails > 0 ? 'not-proven' : s.saidDone?.failed ? 'failed' : 'done') // work done (not a chat answer): its track record (record.js)
+        // only the block, after "is every part done?" or a review: the answer it finishes is the one before
+        const answer = block && !block.before && before ? `${resultBlock(before)?.before ?? before.trim()}\n\n${res.content.trim()}` : res.content
+        s.wrapUpLater?.(task, answer) // after the answer, beside what comes next
+        return answer
       }
       if (!s.isSub) ui.print(c.faint(c.italic(`✻ ${undeclared ? 'HeartCode asked whether every part is done and checked' : 'not finished yet: HeartCode asked it to go on'}`))) // the next answer isn't a mystery
       nudged++
       sinceNudge = false
-      // sent back: what it said with done stands (it isn't asked to call done again, only to finish)
+      // sent back: its next answer ends with the block again (s.saidDone is that answer's)
       s.messages.push({ role: 'user', content: more })
       // said done twice and its page is still broken in HeartCode's own check: the best-ranked model takes over
       if (s.proofFails >= 2 && !s.isSub && client.rotation) {
@@ -1308,9 +1319,7 @@ async function runNative(s, task, images, signal) {
               ? [args.action, args.kind, args.name, args.id && `#${args.id}`].filter(Boolean).join(' ')
               : name === 'agent'
                 ? ''
-                : name === 'done'
-                  ? `${args.waiting ? 'waiting for you: ' : ''}${String(args.checked ?? '').split('\n').find((l) => l.trim()) ?? ''}`
-                  : name === 'todo' || name === 'ask_user'
+                : name === 'todo' || name === 'ask_user'
                   ? ''
                   : name === 'search'
                     ? `"${clip(String(args.query ?? ''), 50)}"${args.path ? ` in ${args.path}` : ''}`

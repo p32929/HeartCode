@@ -10,7 +10,7 @@ import { log } from './log.js'
 
 const FILE = path.join(HOME, 'records.json')
 // what each event adds: [good, bad]
-const WEIGHT = { done: [1, 0], helped: [1, 0], 'review-no': [0, 1], handover: [0, 1], 'helper-failed': [0, 1], 'bad-reply': [0, 0.5], 'not-proven': [0, 1], 'no-answer': [0, 1] }
+const WEIGHT = { done: [1, 0], helped: [1, 0], 'review-no': [0, 1], handover: [0, 1], 'helper-failed': [0, 1], 'bad-reply': [0, 0.5], 'not-proven': [0, 1], 'no-answer': [0, 1], failed: [0, 1] }
 export const records = { on: true }
 export const useRecords = (cfg) => (records.on = cfg.trackRecord !== false)
 const key = (t) => `${t.provider}/${t.model}`

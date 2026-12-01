@@ -76,9 +76,11 @@ has none, so there's nothing for anyone to poison.
 5. **Notifications** when a task finishes, fails or waits for you: a sound (HeartCode's own heartbeat), a
   desktop notification and/or a Telegram message. Asked once at the first start; `/notifications`
   changes it any time (or `/settings` → Notifications, each event on its own).
-6. **"Done" said, not guessed**: when the model changed or ran something, it says it's finished (and
-  what it checked) before it answers; one that stops without saying so is asked whether every part
-  is done and checked. In the terminal, not in `heart -p`.
+6. **"Done" said, not guessed**: when the model changed or ran something, its answer ends with a
+  `### Result` block, one line per part of your request: ✅ done and checked, ☑️ done but not
+  checked, 🟡 partly, ❌ failed, ⛔ blocked, ❓ a question for you. One that stops without it is asked
+  whether every part is done and checked. ❓ or ⛔ notifies you as waiting, ❌ as failed. In the
+  terminal, not in `heart -p`.
 7. **Logs** of exactly what you choose (seven kinds, all off by default), readable on the settings page.
 8. **`heart -p`** runs one task without the screen, for other tools and AI agents, like `claude -p`
   (see [SKILL.md](SKILL.md)). A program can add its own instructions (`--append-system-prompt`) or
