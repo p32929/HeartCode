@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.123 (2026-12-01)
+
+- **↑/↓ go through your earlier messages while HeartCode is answering too**, as at the prompt: what you
+  were typing comes back with ↓, and a queued message still comes back first with ↑ in an empty box.
+  Still going through them when the answer ends: you keep your place.
+
 ## 0.1.122 (2026-12-01)
 
 - The keys show where you need them: scrolled up, the "↓ lines below" row now also says

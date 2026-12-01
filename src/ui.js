@@ -1821,6 +1821,12 @@ export class UI {
       m.sel = (m.sel + (key.name === 'up' ? m.items.length - 1 : 1)) % m.items.length
       return this.render()
     }
+    // ↑/↓: between the lines of what's typed, then through earlier messages, as at the prompt
+    if ((key.name === 'up' || key.name === 'down') && !key.ctrl && !key.meta) {
+      if (!this.#moveLine(key.name === 'up' ? -1 : 1)) this.#browse(key.name === 'up' ? 1 : -1), (m.off = rl.line), (m.items = []) // a recalled "/command" doesn't open the menu
+      return this.render()
+    }
+    if (key.name !== 'up' && key.name !== 'down') this.histAt = -1 // typing ends the browsing
     if (m.on && key.name === 'tab') {
       if (it) (this.#accept(it), (m.off = rl.line))
       return this.#suggestWhileWorking()
@@ -2246,8 +2252,7 @@ export class UI {
     if (this.busySince && this.busyTask && !history && !ownAsk.getStore()) this.onWaiting?.(prompt) // asked mid-task: you may be away (a notification, Telegram); a command you just ran (rewind's list…): you're right here
     this.menu.on = Boolean(suggest && (this.suggest || this.menu.pick) && this.full)
     this.histOn = history
-    this.histAt = -1
-    this.draft = ''
+    if (!(history && rl.line && this.histAt >= 0)) (this.histAt = -1), (this.draft = '') // going through them while it worked: still there, what you'd typed too
     if (this.full) {
       this.asking = true
       this.askedAt = Date.now()
