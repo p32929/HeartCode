@@ -182,6 +182,7 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     [[forAct('scroll_up'), forAct('scroll_down')].filter(Boolean).join(' / '), 'scroll the conversation a page'],
     [[forAct('scroll_top'), forAct('scroll_bottom')].filter(Boolean).join(' / '), 'to the top / bottom of the conversation (scrolled up, it stays put while the answer comes in)'],
     [[forAct('scroll_line_up'), forAct('scroll_line_down')].filter(Boolean).join(' / '), 'scroll a few lines'],
+    [[forAct('prev_message'), forAct('next_message')].filter(Boolean).join(' / '), 'to the message you sent before / after (past your last one: the bottom)'],
     ['Ctrl+C', 'twice stops · then again quits HeartCode'],
     [mouse ? 'Drag' : '', 'select and copy: the conversation, a dialog, the folder, the input, the status bar'],
     [mouse ? 'Double-click' : '', 'copy the word under it (an address, a path, a model)'],

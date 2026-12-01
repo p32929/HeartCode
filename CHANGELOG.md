@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.121 (2026-12-01)
+
+- **Alt+, and Alt+. jump between your own messages** in the conversation: Alt+, goes to the
+  message you sent before, Alt+. to the one after. Each lands on the top row, lit for a moment, with
+  "Your message 3 of 12" below. Past your last message you're back at the bottom. It works from
+  wherever you've scrolled to, also while HeartCode is working, and only moves the view. (Alt+[ and
+  Alt+] would clash with the terminal's own key codes.) In /help; keybindings.json can move them
+  (prev_message, next_message).
+
 ## 0.1.120 (2026-11-30)
 
 - Settings → Models: **Move to top / Move to bottom** for the selected models. They go to the top or

@@ -109,7 +109,7 @@ setTheme()
 
 // keybindings.json: { "alt+g": "cycle_permissions", "alt+r": "/rewind", "shift+tab": "none" }.
 // Actions: stop, send_first, send_all, queue_mode, cycle_permissions, newline, clear_input, scroll_up, scroll_down (a page),
-// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, voice, show_plan, background_log, new_tab,
+// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, voice, show_plan, background_log, new_tab,
 // close_tab, next_tab, prev_tab, tab_1…tab_9, none (turns a
 // built-in key off); anything else is sent as typed (a /command or a message). Ctrl+C stays Ctrl+C.
 // A key as people read it ("alt+shift+down" → "Alt+Shift+↓")
@@ -132,7 +132,7 @@ export function planPick(todos, n = 3) {
   return { shown: todos.filter((_, i) => keep.has(i)), hidden: todos.length - keep.size }
 }
 export const prettyKey = (k) => k.split('+').map((p) => KEY_NAMES[p] ?? (p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))).join('+')
-const CONTROL_KEYS = { '\x1c': 'ctrl+\\', '\x1d': 'ctrl+]', '\x1e': 'ctrl+^', '\x1f': 'ctrl+_' } // no name from readline
+const CONTROL_KEYS = { '\x1c': 'ctrl+\\', '\x1d': 'ctrl+]', '\x1e': 'ctrl+^', '\x1f': 'ctrl+_', '\x1b,': 'alt+,', '\x1b.': 'alt+.' } // no name from readline
 export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ctrl && 'ctrl', key.meta && 'alt', key.shift && 'shift', key.name ?? s].filter(Boolean).join('+').toLowerCase()
 // The built-in keys use Alt/Option, never Ctrl (the user's rule; Ctrl keys also clash with the shell and
 // readline: Ctrl+N/P history, Ctrl+T transpose, Ctrl+Q flow-control, Ctrl+\ quit). Only Ctrl+C (stop)
@@ -142,10 +142,11 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // Alt+A all of them (as one message); Alt+M switches what goes when an answer is done (all or the
 // next one). /voice records (Space in an empty box, or a key in keybindings.json); Alt+T, Alt+W,
 // Alt+N/P, Alt+1…9: tabs; Shift+↑↓ and Alt+↑↓ scroll the conversation (as PgUp/PgDn and the mouse
-// wheel do), Alt+Shift+↑↓ to its top and bottom; Alt+O: all of the model's thinking, or its last lines;
+// wheel do), Alt+Shift+↑↓ to its top and bottom, Alt+, and Alt+. to the message you sent before or after
+// (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -1325,6 +1326,31 @@ export class UI {
     this.scroll = Math.max(0, this.scroll + n) // Infinity: the top (render keeps it in range)
     this.render()
   }
+  // Alt+, and Alt+.: the message you sent before (up) or after the top row shown, at the top of the
+  // screen, lit a moment; past your last one: the bottom again
+  jumpMessage(dir) {
+    if (!this.full || this.out.hidden || !this.viewAt) return
+    const { top, avail } = this.viewAt
+    this.#rows(this.out.columns || 80)
+    const rows = this.sentRows
+    if (!rows.length) return this.notice('No message of yours here yet', 2000)
+    // from the one gone to last, while it's on screen (near the end it can't be the top row); else
+    // from the top row; at the bottom, up: your last message first (even when it's on screen)
+    const j = this.jumpedTo
+    const at = j != null && j >= top && j < top + avail ? j : null
+    const r = dir < 0 ? (!this.scroll && at == null ? rows.at(-1) : rows.findLast((x) => x < (at ?? top))) : rows.find((x) => x > (at ?? top))
+    if (r === undefined) {
+      if (dir > 0) return (this.jumpedTo = null), this.scrollBy(-Infinity), this.notice('', 0)
+      return this.notice(`Your first message · ${this.keyFor('next_message')} the next`, 2500)
+    }
+    this.jumpedTo = r
+    this.landTop = r // the scroll is set when it's drawn (the notice below takes a row)
+    this.scroll ||= 1 // and so does "↓ … lines below": in that same frame, not one later (that moved it off the top)
+    this.landed = r
+    clearTimeout(this.landedTimer)
+    this.landedTimer = setTimeout(() => ((this.landed = null), this.render()), 700).unref?.()
+    this.notice(`Your message ${rows.indexOf(r) + 1} of ${rows.length} · ${this.keyFor('prev_message')} before · ${this.keyFor('next_message')} after`, 3000)
+  }
   // The wheel: a line per event when they come in a stream (a trackpad, a wheel spun fast), three for a
   // lone notch; the screen drawn once a frame however many come (each its own drawing was jerky)
   #wheel(dir) {
@@ -1390,10 +1416,12 @@ export class UI {
     while (last >= 0 && !this.log[last]) last--
     const live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
     const out = []
+    this.sentRows = [] // the rows your messages start on (Alt+, and Alt+.)
     this.log.forEach((line, i) => {
       if (i === live) return out.push(...wrapHang(line.replace('●', spin), cols), ...(this.liveOut ?? []).flatMap((l) => wrapHang(l, cols))) // not kept: it changes every frame (and its output so far under it)
       const w = this.wrapped[i]
-      if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(line, cols) } // at spaces, wrapped rows under the text
+      if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(line, cols), sent: /^♥ \S/.test(plainOf(line)) } // at spaces, wrapped rows under the text
+      if (this.wrapped[i].sent) this.sentRows.push(out.length)
       out.push(...this.wrapped[i].rows)
     })
     return out
@@ -1440,7 +1468,8 @@ export class UI {
       const room = Math.max(10, cols - 3 - width(tail) - (tail ? 3 : 0))
       bottom.push(...Array(rows >= 24 ? 3 : 1).fill(''), fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: three empty rows (one on a short screen)
     }
-    if (this.scroll) bottom.push(c.dim(`  ↓ ${Number.isFinite(this.scroll) ? this.scroll : 'more'} lines below · held here for reading${this.keyFor('scroll_bottom') ? ` · ${this.keyFor('scroll_bottom')} to the bottom` : ''}`))
+    const held = () => c.dim(`  ↓ ${Number.isFinite(this.scroll) ? this.scroll : 'more'} lines below · held here for reading${this.keyFor('scroll_bottom') ? ` · ${this.keyFor('scroll_bottom')} to the bottom` : ''}`)
+    const belowAt = this.scroll ? bottom.push(held()) - 1 : -1 // its number once the scroll is known (below)
     if (this.ahead.length) {
       const key = (k, d) => `${c.muted(k)} ${c.faint(d)}`
       const sep = c.ghost(' · ')
@@ -1469,10 +1498,13 @@ export class UI {
     // scrolled up: what you're reading stays put while new lines come in below (back at the bottom: it follows again)
     if (this.scroll && this.rowsWere && this.rowsCols === cols && all.length > this.rowsWere) this.scroll += all.length - this.rowsWere
     ;[this.rowsWere, this.rowsCols] = [all.length, cols]
+    if (this.landTop != null) (this.scroll = Math.max(0, all.length - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
     this.scroll = Math.min(this.scroll, Math.max(0, all.length - avail))
+    if (belowAt >= 0 && this.scroll) bottom[belowAt] = held()
     const top = Math.max(0, all.length - avail - this.scroll)
     const view = all.slice(top, top + avail)
     this.viewAt = { top, first: head.length, avail, count: view.length } // where the conversation is, for the mouse
+    if (this.landed != null && view[this.landed - top] !== undefined) view[this.landed - top] = highlight(view[this.landed - top], 0, Infinity) // the message Alt+, or Alt+. went to
     if (this.sel) {
       const [s, e] = this.#selRange()
       for (let i = Math.max(0, s.row - top); i <= Math.min(view.length - 1, e.row - top); i++) view[i] = highlight(view[i], top + i === s.row ? s.col : 0, top + i === e.row ? e.col + 1 : Infinity)
@@ -1868,6 +1900,9 @@ export class UI {
       case 'scroll_top':
       case 'scroll_bottom':
         return this.scrollBy(what === 'scroll_top' ? Infinity : -Infinity)
+      case 'prev_message':
+      case 'next_message':
+        return this.jumpMessage(what === 'prev_message' ? -1 : 1)
     }
     if (!this.asking) {
       if (!this.onNow?.(what)) this.ahead.push(what) // a command that can run beside the task runs now, as typed would
