@@ -1468,7 +1468,16 @@ export class UI {
       const room = Math.max(10, cols - 3 - width(tail) - (tail ? 3 : 0))
       bottom.push(...Array(rows >= 24 ? 3 : 1).fill(''), fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: three empty rows (one on a short screen)
     }
-    const held = () => c.dim(`  ↓ ${Number.isFinite(this.scroll) ? this.scroll : 'more'} lines below · held here for reading${this.keyFor('scroll_bottom') ? ` · ${this.keyFor('scroll_bottom')} to the bottom` : ''}`)
+    // scrolled up: how far, and the keys for getting around (what doesn't fit goes: the words, then the last key)
+    const held = () => {
+      const keys = [[this.keyFor('scroll_bottom'), 'to the bottom'], [[this.keyFor('prev_message'), this.keyFor('next_message')].filter(Boolean).join(' '), 'your messages']].filter(([k]) => k)
+      const below = `  ↓ ${Number.isFinite(this.scroll) ? this.scroll : 'more'} lines below`
+      const tries = [[below + ' · held here for reading', keys.length], [below, keys.length], ...keys.map((_, i) => [below, keys.length - 1 - i])] // the words go before a key does
+      for (const [head, n] of tries) {
+        const line = [c.dim(head), ...keys.slice(0, n).map(([k, d]) => `${c.muted(k)} ${c.faint(d)}`)].join(c.ghost(' · '))
+        if (!n || width(plainOf(line)) <= cols - 1) return line
+      }
+    }
     const belowAt = this.scroll ? bottom.push(held()) - 1 : -1 // its number once the scroll is known (below)
     if (this.ahead.length) {
       const key = (k, d) => `${c.muted(k)} ${c.faint(d)}`

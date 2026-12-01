@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.122 (2026-12-01)
+
+- The keys show where you need them: scrolled up, the "↓ lines below" row now also says
+  "Alt+, Alt+. your messages" (on a narrow screen, "held here for reading" makes room first).
+
 ## 0.1.121 (2026-12-01)
 
 - **Alt+, and Alt+. jump between your own messages** in the conversation: Alt+, goes to the
