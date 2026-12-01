@@ -109,7 +109,7 @@ setTheme()
 
 // keybindings.json: { "alt+g": "cycle_permissions", "alt+r": "/rewind", "shift+tab": "none" }.
 // Actions: stop, send_first, send_all, queue_mode, cycle_permissions, newline, clear_input, scroll_up, scroll_down (a page),
-// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, voice, show_plan, background_log, new_tab,
+// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, voice, show_plan, background_log, new_tab,
 // close_tab, next_tab, prev_tab, tab_1…tab_9, none (turns a
 // built-in key off); anything else is sent as typed (a /command or a message). Ctrl+C stays Ctrl+C.
 // A key as people read it ("alt+shift+down" → "Alt+Shift+↓")
@@ -146,7 +146,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -1231,6 +1231,10 @@ export class UI {
       const d = this.dialogAt
       if (modal && d && (x < d.x || y < d.y || x > d.x + d.W + 1 || y > d.y + d.H + 1)) return this.dialog ? this.setDialog(null) : this.render() // outside a dialog: closed (a question stays)
       if (!modal && y <= (this.tabBar?.(this.out.columns || 80)?.length ?? 0) && this.onTabClick) return this.onTabClick(x - 1) // the tab bar's rows (none with one tab)
+      // the queued messages: the line opens them; one of them open: picked (again: back into the box)
+      const q = modal ? undefined : this.queueAt?.get(y)
+      if (q === 'open') return (this.qSel = this.ahead.length - 1), this.render()
+      if (q !== undefined) return q === this.qSel ? (this.#queueKey({ name: 'return' }), this.render()) : ((this.qSel = q), this.render())
       if (modal || this.regions?.has(y)) {
         // a dialog, the header, the input, the status bar: a screen selection (a click without a drag: the dialog's own)
         this.ssel = { a: { x, y }, b: { x, y }, moved: false, rows: this.regions, inDialog: modal }
@@ -1479,21 +1483,43 @@ export class UI {
       }
     }
     const belowAt = this.scroll ? bottom.push(held()) - 1 : -1 // its number once the scroll is known (below)
+    // Messages queued while it works: one line, the latest and how many more (↑ or a click opens them);
+    // open (qSel: the one picked), a few around the picked one, and the keys for them
+    const queueRows = [] // [row in bottom, what a click there does: 'open' or a message's place]
+    if (this.qSel != null && this.qSel >= this.ahead.length) this.qSel = this.ahead.length ? this.ahead.length - 1 : null
     if (this.ahead.length) {
       const key = (k, d) => `${c.muted(k)} ${c.faint(d)}`
       const sep = c.ghost(' · ')
-      const all = [['↑', 'edit'], [this.keyFor('send_first'), 'send now'], [this.keyFor('queue_mode'), this.queueMode === 'one' ? 'one by one' : 'all together']].filter(([k]) => k)
-      const said = `${c.faint(this.ahead.length > 3 ? `${this.ahead.length} queued` : 'queued')}`
-      // the keys that fit (never one cut in half); the message itself gives way first
-      let keys = all.map(([k, d]) => key(k, d)).join(sep)
-      for (let n = all.length; n > 1 && width(plainOf(`  ↳ x${sep}${said}${sep}${keys}`)) > cols - 10; n--) keys = all.slice(0, n - 1).map(([k, d]) => key(k, d)).join(sep)
-      const end = `${sep}${said}${sep}${keys}`
-      const shown = this.ahead.slice(-3)
-      for (const [i, l] of shown.entries()) {
-        const tail = i === shown.length - 1 ? end : ''
-        const room = Math.max(8, cols - 4 - width(plainOf(tail)))
+      // the keys that fit (never one cut in half)
+      const keysFit = (all, room) => {
+        for (let n = all.length; n > 0; n--) {
+          const keys = all.slice(0, n).map(([k, d]) => key(k, d)).join(sep)
+          if (n === 1 || width(plainOf(keys)) <= room) return keys
+        }
+        return ''
+      }
+      const line = (l, picked) => {
         const msg = l.replace(/\s+/g, ' ')
+        const room = Math.max(8, cols - 6)
+        const text = width(msg) > room ? `${fit(msg, room - 1)}…` : msg
+        return fit(picked ? `${c.brand('❯')} ${c.accent('↳')} ${c.bright(text)}` : `  ${c.accent('↳')} ${c.muted(text)}`, cols)
+      }
+      const n = this.ahead.length
+      if (this.qSel == null) {
+        const said = c.faint(n > 1 ? `+${n - 1} more queued` : 'queued')
+        const all = [['↑', n > 1 ? 'see all, edit, remove' : 'edit or remove'], [this.keyFor('send_first'), 'send now'], [this.keyFor('queue_mode'), this.queueMode === 'one' ? 'one by one' : 'all together']].filter(([k]) => k)
+        const tail = `${sep}${said}${sep}${keysFit(all, Math.max(10, cols - 30 - width(plainOf(said))))}`
+        const room = Math.max(8, cols - 4 - width(plainOf(tail)))
+        const msg = this.ahead.at(-1).replace(/\s+/g, ' ')
+        queueRows.push([bottom.length, 'open'])
         bottom.push(fit(`  ${c.accent('↳')} ${c.muted(width(msg) > room ? `${fit(msg, room - 1)}…` : msg)}${tail}`, cols))
+      } else {
+        const from = Math.max(0, Math.min(this.qSel - 2, n - 5)) // five at most, the picked one among them
+        if (from > 0) bottom.push(c.faint(`    ↑ ${from} more`))
+        for (let i = from; i < Math.min(n, from + 5); i++) queueRows.push([bottom.length, i]), bottom.push(line(this.ahead[i], i === this.qSel))
+        if (n > from + 5) bottom.push(c.faint(`    ↓ ${n - from - 5} more`))
+        const all = [['↑↓', 'pick'], ['Del', 'remove'], ['Enter', 'edit'], [this.keyFor('clear_queue'), 'remove all'], ['Esc', 'done']].filter(([k]) => k)
+        bottom.push(fit(`  ${c.faint(`${n} queued`)}${sep}${keysFit(all, cols - 16)}`, cols))
       }
     }
     if (this.noticeText) bottom.push(fit(this.noticeMark ? `${c.warn(this.noticeMark)} ${c.muted(this.noticeText)}` : `  ${c.muted(this.noticeText)}`, cols))
@@ -1513,6 +1539,7 @@ export class UI {
     const top = Math.max(0, all.length - avail - this.scroll)
     const view = all.slice(top, top + avail)
     this.viewAt = { top, first: head.length, avail, count: view.length } // where the conversation is, for the mouse
+    this.queueAt = new Map(queueRows.map(([k, what]) => [head.length + avail + k + 1, what])) // the queue's rows on screen, for a click
     if (this.landed != null && view[this.landed - top] !== undefined) view[this.landed - top] = highlight(view[this.landed - top], 0, Infinity) // the message Alt+, or Alt+. went to
     if (this.sel) {
       const [s, e] = this.#selRange()
@@ -1794,20 +1821,43 @@ export class UI {
     this.escArm = 0
     this.render()
   }
+  // The queued messages open (qSel): ↑↓ pick, Delete/Backspace remove, Enter back into the box to
+  // change, Esc closes them. True when the key was theirs; any other key closes them and types as usual.
+  #queueKey(key) {
+    const n = this.ahead.length
+    if (key.name === 'escape') return (this.qSel = null), true
+    if (key.name === 'up') return (this.qSel = Math.max(0, this.qSel - 1)), true
+    if (key.name === 'down') return (this.qSel = this.qSel + 1 < n ? this.qSel + 1 : null), true // past the last: back in the box
+    if (key.name === 'delete' || key.name === 'backspace') {
+      this.ahead.splice(this.qSel, 1)
+      this.qSel = this.ahead.length ? Math.min(this.qSel, this.ahead.length - 1) : null
+      this.notice(this.ahead.length ? `Removed · ${this.ahead.length} still queued` : 'Removed · nothing queued now', 2000)
+      return true
+    }
+    if (key.name === 'return' && !key.meta) {
+      const [msg] = this.ahead.splice(this.qSel, 1)
+      this.qSel = null
+      this.#unqueue([msg])
+      return true
+    }
+    this.qSel = null
+    return false
+  }
   #typeAhead(s, key, write) {
     const rl = this.rl
     const m = this.menu
     const it = m.on && m.items[m.sel] // a suggestion is highlighted (commands/@files show while working too)
     // Ctrl+D: readline would close on it (the keyboard dead, the screen left as it is); quitting is /exit
     if (key.ctrl && key.name === 'd') return rl.line ? write(s, key) : this.notice('Esc twice stops the task · /exit quits HeartCode', 2500)
+    if (this.qSel != null && this.#queueKey(key)) return this.render() // the queued messages open: their keys first (Esc closes them, it doesn't stop)
     // Esc while it works: stop it (twice, so a stray tap doesn't); the suggestions open: closes them first.
-    // What's typed and what's queued stay (↑ brings a queued one back into the box)
+    // What's typed and what's queued stay (↑ goes onto the queued ones)
     if (key.name === 'escape') {
       if (m.on) return (m.off = rl.line), this.#suggestWhileWorking()
       return this.escStop()
     }
-    // ↑ in an empty box: the last queued message back into it, to change or drop
-    if (key.name === 'up' && !rl.line && this.ahead.length && !it) return this.#unqueue([this.ahead.pop()])
+    // ↑ in an empty box: onto the queued messages, the latest picked
+    if (key.name === 'up' && !rl.line && this.ahead.length && !it) return (this.qSel = this.ahead.length - 1), this.render()
     if (key.name === 'tab' && key.shift) return this.cyclePermission()
     // Shift+Enter, Option+Enter: a new line in the box, as at the prompt (readline would send the line)
     if (key.name === 'enter' || (key.name === 'return' && key.meta)) {
@@ -1915,6 +1965,13 @@ export class UI {
       case 'scroll_top':
       case 'scroll_bottom':
         return this.scrollBy(what === 'scroll_top' ? Infinity : -Infinity)
+      case 'clear_queue': {
+        const n = this.ahead.length
+        if (!n) return this.notice('Nothing queued', 2000)
+        this.ahead.length = 0
+        this.qSel = null
+        return this.notice(`${n === 1 ? 'The queued message' : `All ${n} queued messages`} removed`, 2500)
+      }
       case 'prev_message':
       case 'next_message':
         return this.jumpMessage(what === 'prev_message' ? -1 : 1)

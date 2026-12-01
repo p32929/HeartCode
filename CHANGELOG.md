@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.127 (2026-12-02)
+
+- **Queued messages: one line, and a list to manage them.** While HeartCode works, what you queued
+  shows as one line: the latest, and "+3 more queued". ↑ in an empty box (or a click on that line)
+  opens them all: ↑↓ pick one, Delete or Backspace removes it, Enter puts it back in the box to
+  change, Esc closes the list (it doesn't stop the task). Alt+X removes them all, at any time.
+
 ## 0.1.126 (2026-12-01)
 
 - Two test files committed by mistake in 0.1.118 (`tab.mjs`, `home3/config.json`: a settings-page
