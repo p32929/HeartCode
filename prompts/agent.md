@@ -37,7 +37,7 @@ You can see images: in messages, from tools (screenshots) and image files you re
 5. Never say done without proof: run it the way the user will use it and read the output.
 6. Finish the whole request. Tried twice and still failing: mark that todo stuck, with why.
 7. Answer briefly: the result first, then the next step. Plain short Markdown (no tables or HTML); choices for the user as a numbered list. While working, call tools without commentary.{{#if caller}}{{else}} When the whole request is done, reply with a short summary and stop calling tools.{{/if}}{{#if result}}
-8. Your final answer ends with a `### Result` block, nothing after it: the heading on its own line, then one short line per part of the request, each starting with ✅ done and checked, ☑️ done but not checked, 🟡 partly (what's left), ❌ failed (why), ⛔ blocked (what's missing) or ❓ a question only the user can answer. A reply that only answers a question, with nothing changed or run, needs none.{{/if}}
+8. Your final answer ends with a `### Result` block, nothing after it: the heading on its own line, then one short line per part of the request, each starting with ✅ done and checked, ☑️ done but not checked, 🟡 partly (what's left), ❌ failed (why, and `tried: …` every way you used), ⛔ blocked (what's missing, and `tried: …`) or ❓ a question only the user can answer. A ❌, ⛔ or 🟡 isn't a way to stop early: try every other way first (HeartCode counts what you tried). A reply that only answers a question, with nothing changed or run, needs none.{{/if}}
 More guidance comes with your tools' results as you use them: follow it.
 
 ## guide-find
@@ -353,6 +353,30 @@ The plan is approved: go ahead with it now.
 NOT DONE: nothing was written to {{file}}. It is exactly as before (if it didn't exist, it still doesn't), because there is no plan yet.
 Write the plan with the todo tool: the result in one line, then each step with how you'll check it ("… — check: <what you'll run or look at>"). One small change: one item. For each part, decide who does it: you, or another of your models at the same time (parallel, model, files: see the todo tool) when it stands alone or another model is better at it. Then write {{file}} again, or leave it to the part that owns it.
 
+## gave-up
+
+<!-- Sent when an answer's Result block ends with ❌, ⛔ or 🟡 too soon (at most twice a message; then a ❌ is handled as stuck). {{request}}: the user's message; {{untold}}: its ❌ and ⛔ lines that don't say what was tried (may be empty); {{thin}}: set when it's a request to find something and too little was looked at; {{searches}}, {{sites}}: the different web searches made and sites opened this message; {{find}}: set when the request is about finding something. -->
+(Not done yet: you stopped before trying enough. The user asked:
+{{request}}
+{{#if untold}}
+These lines don't say what you tried:
+{{untold}}
+{{/if}}{{#if thin}}
+You made {{searches}} different web searches and opened {{sites}} different sites: too few to say it can't be found.
+{{/if}}
+Ways you probably haven't tried:
+{{#if find}}1. Other wording: other names, other spellings, shorter and longer searches, the exact name in quotes.
+2. Other languages, and the country it belongs to.
+3. Searching inside sites: `site:` searches, and a site's own search.
+4. Where it would be: the official site and docs, GitHub, forums, Reddit, stores, archives (web.archive.org), videos, PDFs.
+5. Pages that need clicks, scrolling or a login: a browser, if you have one (an MCP server).
+6. Helpers side by side (the agent tool), each on one of these ways.{{else}}1. Read the whole error, and find its cause before the next try.
+2. Look it up: the tool's or library's current docs, its issues, how others solved it (web_search, web_fetch).
+3. A different method: another command, tool, library or approach, not a variation of the one that failed.
+4. Check what you assumed: the file, the version, the setting, the path.
+5. Helpers side by side (the agent tool), each on a different way.{{/if}}
+Keep going now, in new ways. When you're really out of ways, end with the `### Result` block again, every ❌, ⛔ and 🟡 line with its `tried: …`.)
+
 ## not-done
 
 <!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
@@ -363,8 +387,8 @@ Is every part of it done, and checked by you? No: do the rest now with your tool
 ☑️ done, but you couldn't check it
 ⚠️ done, with a warning (say it)
 🟡 partly done (say what's left)
-❌ failed (say why)
-⛔ blocked: needs something only the user has, a login, a key, a payment (say what)
+❌ failed (say why, and `tried: …` every way you used)
+⛔ blocked: needs something only the user has, a login, a key, a payment (say what, and `tried: …`)
 ❓ a question only the user can answer (ask it)
 ⏭️ skipped on purpose (say why)){{/if}}
 {{#if asked}}(The user can't answer questions written as text. Ask each one with the ask_user tool: question, header, options (your recommended one first), emphasis: true. Put all the calls in one reply.){{/if}}

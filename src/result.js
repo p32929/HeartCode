@@ -39,6 +39,36 @@ export function resultBlock(text) {
 }
 
 
+// Giving up too soon (Nibedita's check, internal/result/effort.go there): how much a message really looked
+// (different web searches, different sites, helpers started), and the least a request to find something
+// does before it may say ❌, ⛔ or 🟡. MAX_PUSHES: how often one message is sent back for it.
+export const MIN_SEARCHES = 3
+export const MIN_SITES = 2
+export const MAX_PUSHES = 2
+export const FIND = /\b(find|search|look (for|up|into)|research|locate|where (can|is|are|do)|get me|download|links?|sources?|compare)\b|খুঁজ/i
+export function effortOf(messages) {
+  const searches = new Set()
+  const sites = new Set()
+  let helpers = 0
+  for (const m of messages) {
+    for (const call of m.tool_calls ?? []) {
+      let a = {}
+      try {
+        a = JSON.parse(call.function.arguments || '{}')
+      } catch {}
+      const name = call.function.name
+      if (name === 'agent') helpers++
+      // a web search: HeartCode's, or an MCP server's (its tool named for it); not the code search
+      if (name === 'web_search' || (name === 'mcp' && /search/i.test(String(a.tool ?? a.name ?? '')))) searches.add(JSON.stringify(a.query ?? a.args ?? a).toLowerCase())
+      if (name === 'search' || name === 'read_file' || name === 'list_files') continue // the project's files: not sites
+      for (const [, h] of JSON.stringify(a).matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) {
+        const host = h.toLowerCase().replace(/^www\./, '')
+        if (host !== 'localhost' && !/^127\./.test(host)) sites.add(host)
+      }
+    }
+  }
+  return { searches: searches.size, sites: sites.size, helpers }
+}
 // ponytail: a self-check, `node src/result.js`
 if (import.meta.url === `file://${process.argv[1]}`) {
   const assert = (await import('node:assert')).default
@@ -56,5 +86,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   assert.equal(resultBlock('### Result\nnothing marked'), null)
   assert.equal(resultBlock('### Result\n✅ old\n\nmore text\n### Result\n❌ new').items[0].state, 'failed') // the last one
   assert.ok(resultBlock('### Result\n✅ a\n⛔ needs a key').waiting)
+  const e = effortOf([
+    { role: 'assistant', tool_calls: [{ function: { name: 'web_search', arguments: '{"query":"a b"}' } }, { function: { name: 'web_search', arguments: '{"query":"A B"}' } }, { function: { name: 'web_fetch', arguments: '{"url":"https://www.example.com/x"}' } }] },
+    { role: 'assistant', tool_calls: [{ function: { name: 'search', arguments: '{"query":"todo"}' } }, { function: { name: 'web_fetch', arguments: '{"url":"http://localhost:3000"}' } }, { function: { name: 'agent', arguments: '{}' } }] },
+  ])
+  assert.deepEqual(e, { searches: 1, sites: 1, helpers: 1 }) // the same search twice is one; the code search and localhost don't count
+  assert.ok(FIND.test('find the cheapest flight') && !FIND.test('fix the build'))
   console.log('result.js: ok')
 }

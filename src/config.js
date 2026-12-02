@@ -11,6 +11,17 @@ export const TEMP = process.env.HEART_TEMP === '1'
 
 // The project's .heartcode/<what> (research, memory). In a --temp run, a copy in the throwaway
 // folder instead: what the project has is read, what the run adds goes with the folder.
+// A name kept out of git by the .gitignore in dir (added once; the file made when there's none)
+export function outOfGit(dir, name) {
+  const file = path.join(dir, '.gitignore')
+  try {
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    if (text.split(/\r?\n/).includes(name)) return
+    fs.mkdirSync(dir, { recursive: true })
+    fs.appendFileSync(file, `${text && !text.endsWith('\n') ? '\n' : ''}${name}\n`)
+  } catch {} // read-only: it shows in git status, nothing worse
+}
+
 export function projectDir(root, what) {
   const real = path.join(root, '.heartcode', what)
   if (!TEMP) return real

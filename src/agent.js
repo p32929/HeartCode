@@ -10,7 +10,7 @@ import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family } from './cli
 import { scoreOf, rankIn, loadRankings } from './rankings.js'
 import { record, byRecord, recordOf, unreliable, records } from './record.js'
 import { pageCheck } from './check.js'
-import { resultBlock } from './result.js'
+import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
 import { TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote } from './tools.js'
@@ -941,6 +941,7 @@ async function runNative(s, task, images, signal) {
   const said = ui.permission === 'plan' && !s.isSub ? `${text}\n\n${prompt('agent/plan-mode')}` : text
   const content = images.length ? [{ type: 'text', text: said }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] : said
   s.messages.push({ role: 'user', content })
+  const askedAt = s.messages.length // this message's steps start here (what it tried: effortOf)
   s.domainGuides = detect(s.root, task) // the guides for this kind of work, added once it starts on it (guidesFor)
   if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
@@ -973,7 +974,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [] })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0 })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let lastFinal = '' // the last answer it gave (a next one the same, after being told it isn't done: it's stuck)
@@ -1195,6 +1196,24 @@ async function runNative(s, task, images, signal) {
     if (!res.toolCalls.length) s.saidDone = block
     // it says it didn't manage: its ❌ and 🟡 lines when it wrote the block (❓ ⛔: the user's turn), else its words
     const saysFailed = (text) => (block ? !block.waiting && (block.failed || block.partly) : SAYS_FAILED.test(text.slice(0, 400)))
+    // gave up too soon (as Nibedita weighs it): a ❌ ⛔ or 🟡 whose ❌ ⛔ lines don't say what was tried, or a
+    // request to find something answered after too little looking (counted from its steps, not its words).
+    // Sent back with the ways not tried yet, at most MAX_PUSHES times a message (what isn't there isn't
+    // chased for good); after that, a ❌ is "stuck" as before (another approach, another model)
+    if (block && !s.isSub && s.pushes < MAX_PUSHES && (block.failed || block.partly || block.items.some((x) => x.state === 'blocked'))) {
+      const effort = effortOf(s.messages.slice(Math.min(askedAt, s.messages.length)))
+      const untold = block.items.filter((x) => ['failed', 'blocked'].includes(x.state) && !/\btried\b/i.test(x.text)).map((x) => `${x.state === 'failed' ? '❌' : '⛔'} ${x.text}`)
+      const thin = FIND.test(task) && !effort.helpers && (effort.searches < MIN_SEARCHES || effort.sites < MIN_SITES)
+      if (untold.length || thin) {
+        s.pushes++
+        log('task', `gave up too soon (${s.pushes}): ${untold.length ? `${untold.length} line(s) without what was tried` : ''}${untold.length && thin ? '; ' : ''}${thin ? `${effort.searches} searches, ${effort.sites} sites` : ''}`)
+        s.messages.push({ role: 'user', content: prompt('agent/gave-up', { request: clip(task, 3000), untold: untold.join('\n'), thin, find: FIND.test(task), searches: String(effort.searches), sites: String(effort.sites) }) })
+        if (!s.isSub) ui.print(c.faint(c.italic(`✻ it stopped before trying enough: HeartCode sent it back to try other ways`)))
+        nudged++
+        sinceNudge = false
+        continue
+      }
+    }
     if (!res.toolCalls.length && !s.acted && !s.isSub && CANT.test(res.content)) {
       log('task', `${client.model} said it can't, without trying a tool (${++refusedCan})`)
       if (refusedCan === 1) {

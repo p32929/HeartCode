@@ -502,7 +502,7 @@
   .mtable .grip { color: var(--faint); touch-action: none; }
   .mtable:not(.drag) .grip { visibility: hidden; }
   .mtable .n { font-weight: 650; color: var(--faint); }
-  .mtable li:first-child .n { color: var(--accent); }
+  .mtable .n.first { color: var(--accent); } /* #1: the one HeartCode uses, wherever the sort puts it */
   .mtable .m { font-family: var(--mono); font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mtable .p { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .picon { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; color: var(--faint); }
@@ -3284,7 +3284,7 @@ function tableRow(t, at, pick, row = at) {
   return h('li', { className: 'in' + (picked ? ' picked' : '') + (isOff(t.provider) ? ' off' : ''), 'data-key': `${t.provider}/${t.model}`, title: isOff(t.provider) ? `${t.provider} is switched off: HeartCode skips this model until it's on` : '' },
     h('span', { className: 'grip', textContent: '⋮⋮', 'aria-hidden': 'true' }),
     h('input', { type: 'checkbox', checked: picked, disabled: busy, 'aria-label': `select ${t.model}`, title: 'select (Shift: and every row up to the last one selected)', onclick: (e) => (e.preventDefault(), pick(e)) }),
-    h('span', { className: 'n', textContent: `#${row + 1}`, title: row !== at ? `#${at + 1} in the list HeartCode uses (Save list to use the order shown)` : '' }),
+    h('span', { className: at === 0 ? 'n first' : 'n', textContent: `#${at + 1}`, title: row !== at ? `#${at + 1} in the list HeartCode uses; row ${row + 1} as sorted here (Save this order to make it #${row + 1})` : `#${at + 1} in the list HeartCode uses` }), // its real place, whatever the sort
     h('span', { className: 'm' }, h('span', { className: 'name', textContent: t.model, title: t.model + (t.record ? `\nTrack record (recent work): ${t.record.done} done, ${t.record.failed} failed` : '') }), tag,
       t.record?.poor ? h('span', { className: 'tag warn', textContent: '⚠', 'aria-label': 'failing', title: `Failing: it failed most of its recent work (${t.record.failed} failed, ${t.record.done} done: handed over, reviews that said no, broken replies). HeartCode picks it last and doesn't start a message with it while another can. Turn off "Learn from each model's track record" in Settings to use your order only.` }) : null),
     h('span', { className: 'p', title: t.provider }, provIcon(t.provider), isOff(t.provider) ? `${t.provider} · off` : t.provider),

@@ -17,6 +17,10 @@ node_modules/
 .DS_Store
 .gitignore
 
+# tools' own folders
+.claude/
+.githooks/
+
 # local files
 *.log
 *.tgz

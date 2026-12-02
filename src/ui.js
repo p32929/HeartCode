@@ -931,11 +931,15 @@ export class UI {
     const m = this.menu
     const plain = (t) => String(t ?? '').replace(/\x1b\[[0-9;]*m/g, '')
     const title = plain(rl._prompt).replace(/\s*›?\s*$/, '').replace(/:\s*$/, '').trim()
+    const lines = (k) => `${k} more line${k === 1 ? '' : 's'}`
+    // what's typed, as the input box shows it: wrapped, at most INPUT_ROWS rows, the ones around the
+    // cursor (more: the first go); rows, and the cursor's row in them and column
     const field = (w) => {
-      const pre = '› '
-      const room = w - pre.length - 1
-      const from = Math.max(0, rl.cursor - room)
-      return { text: c.brand(pre) + c.bright(rl.line.slice(from, from + room)), col: pre.length + rl.cursor - from }
+      const { rows: all, cur } = layoutInput(c.brand('› '), rl.line, rl.cursor, w - 1)
+      const first = Math.max(0, Math.min(cur.row - INPUT_ROWS + 1, all.length - INPUT_ROWS))
+      const below = all.length - first - INPUT_ROWS
+      const up = first ? [c.faint(`↑ ${lines(first)}`)] : [] // what's hidden, said, as the input box says it
+      return { rows: [...up, ...all.slice(first, first + INPUT_ROWS), ...(below > 0 ? [c.faint(`↓ ${lines(below)}`)] : [])], row: cur.row - first + up.length, col: cur.col }
     }
     const padTo = (t, n) => t + ' '.repeat(Math.max(0, n - width(plain(t))))
     const pick = m.pick
@@ -954,6 +958,12 @@ export class UI {
       const r = wrapWords(t, w)
       return r.length <= n ? r : [...r.slice(0, n - 1), `${fit(r[n - 1], w - 1)}…`]
     }
+    // what's being typed in a choice ("Something else"): its last n rows, as the input box shows it
+    // (more than fit: the first go, "…" says so), so the newest text and the cursor stay in sight
+    const typedRows = (t, w, n) => {
+      const r = wrapWords(t, w - 2)
+      return r.length <= n ? r : [`↑ ${lines(r.length - n)}`, ...r.slice(-n)] // what's hidden, said, as the input box says it
+    }
     // a picker's text longer than its room (the whole changelog on /update): a window of it, which
     // PgUp/PgDn and the wheel move (↑↓ still choose), and where it is under it
     const scrolled = (lines, n) => {
@@ -969,7 +979,7 @@ export class UI {
     let at = 0
     return {
       title: long || title.length > 200 ? '' : title,
-      cursor: (w) => (pick?.fixed || (cards && pick) || own ? null : { row: at, col: field(w).col }),
+      cursor: (w) => (pick?.fixed || (cards && pick) || own ? null : ((f) => ({ row: at + f.row, col: f.col }))(field(w))),
       lines: (w, h) => {
         const rule = c.ghost('─'.repeat(w))
         const head = long ? [...wrapWords(c.bright(c.bold(title.slice(0, 1000))), w), ''] : []
@@ -981,9 +991,9 @@ export class UI {
           const recent = this.askAbout ? this.#recent(w, Math.min(8, h - shown.length - 4 - keys.length), title) : []
           const top = [...recent, ...(recent.length ? [rule, ''] : []), ...shown]
           at = top.length
-          return [...top, field(w).text, '', ...keys]
+          return [...top, ...field(w).rows, '', ...keys]
         }
-        const filter = pick.fixed || cards || own ? [] : [field(w).text, rule]
+        const filter = pick.fixed || cards || own ? [] : [...field(w).rows, rule]
         const tail = ['', ...(timer ? wrapParts(timer, w).map((r) => c.warn(r)) : []), ...keys]
         // the cards: each its rows (a long name on two, a description on up to three), a gap between
         const blocks = !cards
@@ -991,7 +1001,7 @@ export class UI {
           : choices.map((x, i) => {
               const on = m.items[m.sel] === x
               const name = rowsOf(x.item.label, w - 2, 2).map((r, k) => (k ? '  ' : on ? `${c.brand('❯')} ` : '  ') + (on ? c.bright(c.bold(r)) : c.text(r)))
-              const desc = x.item.desc ? rowsOf(String(x.item.desc), w - 2, 3).map((r) => `  ${on ? c.muted(r) : c.faint(r)}`) : []
+              const desc = x.item.desc ? (x.item.own && x.item.text ? typedRows : rowsOf)(String(x.item.desc), w - 2, 3).map((r) => `  ${on ? c.muted(r) : c.faint(r)}`) : []
               const rows = [...name, ...desc].map((r) => (on ? c.select(padTo(r, w)) : r))
               return i < choices.length - 1 && choices.some((y) => y.item.desc) ? [...rows, ''] : rows
             })
@@ -1893,6 +1903,13 @@ export class UI {
       if (it && rl.line.slice(it.start, it.end) !== it.value) this.#accept(it) // complete first, then send on the next Enter
       if (it && rl.line.slice(it.start, it.end) !== it.value + (it.space ? ' ' : '')) return
       const line = rl.line.trim()
+      // the message being answered, again (Enter pressed twice, or ↑ Enter while it seemed stuck): said,
+      // not queued to be answered twice; Enter again queues it
+      if (line && line === this.history().at(-1) && this.dupWarned !== line && !this.ahead.includes(line) && !this.isCommand?.(line)) {
+        this.dupWarned = line
+        return this.notice('That is the message being answered now · Enter again to send it once more', 4000)
+      }
+      if (this.dupWarned) (this.dupWarned = null), this.notice('') // sent once more, as asked: the warning's done
       rl.line = ''
       rl.cursor = 0
       m.items = []
@@ -2189,8 +2206,10 @@ export class UI {
         return c.select(`${c.brand('❯')} ${c.bright(c.bold(x.value))}${c.muted(plain.slice(x.value.length))}${' '.repeat(Math.max(0, width - 2 - plain.length))}`)
       }
       if (x.header) return (x.fold ? '  ' : '') + c.accent(c.bold(x.value.slice(0, width))) + (x.count ? c.faint(`  ${x.count}`) : '')
-      const full = `${x.value.padEnd(w)}  ${x.desc ?? ''}`.trimEnd()
       const room = width - 2 - pad.length
+      // what's typed in a choice: its end, when it doesn't fit (the newest text and the cursor in sight)
+      const typed = x.item?.own && x.item.text && w + 2 + String(x.desc).length > room
+      const full = `${x.value.padEnd(w)}  ${typed ? `…${String(x.desc).slice(-(room - w - 3))}` : (x.desc ?? '')}`.trimEnd()
       const plain = full.length > room ? `${full.slice(0, room - 1)}…` : full // cut: said so
       const name = plain.slice(0, w)
       if (first + i !== m.sel) return `${pad}  ${c.text(name)}${c.faint(plain.slice(w))}`

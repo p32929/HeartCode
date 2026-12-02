@@ -10,7 +10,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn, execFileSync } from 'node:child_process'
 import { applyEdit, closest, trimBlank } from './edit.js'
-import { readJson, HOME } from './config.js'
+import { readJson, HOME, outOfGit } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
 import { pageCheck } from './check.js'
 import { killTree } from './spawn.js'
@@ -439,6 +439,7 @@ function versionsOf(s, args) {
   if (!v) return `error: no version ${args.version}; there are ${list.length}`
   const out = path.join(s.root, '.heartcode', 'versions', `${v.rel.replace(/[\\/]/g, '__')}@${args.version}`)
   fs.mkdirSync(path.dirname(out), { recursive: true })
+  outOfGit(path.dirname(out), '*') // copies to read, not the project's files
   fs.writeFileSync(out, v.text)
   const abs = path.join(s.root, v.rel)
   const now = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : ''

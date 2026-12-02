@@ -266,9 +266,11 @@ step three times with nothing changed, also with other steps in between) hands t
 model in the list. The model can't write HeartCode's own files in `.heartcode/` (`sessions`,
 `outputs`, `worktrees`, `models.json`), and its file lists leave them out.
 
-Only in the terminal, not with `-p`: the model's `done` tool (it says it's finished; one that stops
-without saying so is asked again) and notifications (a sound, a desktop notification, Telegram).
-Your program decides when a `-p` run's work is done, and tells the user itself. These requests are in `usage` and `modelUsage` too.
+Only in the terminal, not with `-p`: the `### Result` block a finished answer ends with (one line per
+part: ✅ ☑️ 🟡 ❌ ⛔ ❓; one that stops without it is asked again; a ❌ or ⛔ without `tried: …`, or a
+search answered after too little looking, is sent back, at most twice) and notifications (a sound, a
+desktop notification, Telegram). Your program decides when a `-p` run's work is done, and tells the
+user itself. These requests are in `usage` and `modelUsage` too.
 
 ## Long tasks: a stream of events
 

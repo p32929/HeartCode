@@ -2,6 +2,26 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.130 (2026-12-03)
+
+- **A finished reply is finished**: at `[DONE]`, or 3 seconds after a reply said why it ended, even when
+  its provider keeps the connection open. It was read on until the stall limit: a reply already on screen
+  then counted as stalled, and the next model answered the same message again (the answer twice); with
+  one model it was waited on for good.
+- The message being answered, sent again while it works (Enter twice, or ↑ Enter): said ("That is the
+  message being answered now"), not queued; Enter again sends it once more.
+- **It doesn't give up early**: an answer ending with ❌, ⛔ or 🟡 is weighed against what the model
+  really did this message: a ❌ or ⛔ line without `tried: …`, or, for a request to find something, fewer
+  than 3 different web searches and 2 different sites (unless helpers looked), sends it back with the ways
+  it probably hasn't tried, at most twice a message; after that a ❌ is "stuck" as before. The terminal.
+- Typing in a question works like the input box: past its rows the newest stay in sight, with the cursor,
+  and "↑ 3 more lines" says what's scrolled out.
+- Settings → Models: the `#` column is each model's place in the list HeartCode uses, whatever the sort,
+  and the real #1 is the green one.
+- What HeartCode keeps in a project for itself stays out of git: `.heartcode/models.json` and
+  `.heartcode/versions/`. This repo: `.claude/` in `.gitignore`; the npm package no longer carries
+  `.claude/` and `.githooks/`. SKILL.md describes the `### Result` block (not the old `done` tool).
+
 ## 0.1.129 (2026-12-02)
 
 - Less empty space above the input: at most two empty lines under the conversation, and one above

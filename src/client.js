@@ -744,6 +744,7 @@ export class Client {
     let usage
     let finishReason
     let sawDone = false
+    let grace = null // a reply said it's finished: what's left of the stream (its token counts) for a moment, then done
     const calls = []
     let raw = '' // the stream as it came (its start), kept for a reply that turns out empty
     // A reply going round (a small model repeating itself, which could fill the window): checked
@@ -782,7 +783,7 @@ export class Client {
         const payload = line.slice(5).trim()
         if (payload === '[DONE]') {
           sawDone = true
-          continue
+          break
         }
         let chunk
         try {
@@ -805,6 +806,9 @@ export class Client {
         const ch = chunk.choices?.[0]
         if (!ch) continue
         if (ch.finish_reason) finishReason = ch.finish_reason
+        // finished, and the connection kept open (some providers, some proxies): not waited on until it
+        // counts as stalled (the answer then went to the next model too); the usage often comes just after
+        if (ch.finish_reason && !grace) grace = setTimeout(() => reader.cancel().catch(() => {}), 3000)
         const d = ch.delta ?? ch.message ?? {} // some proxies send the whole message in a chunk
         // it answers: words, thinking, a tool call or the end (a first chunk with only its role, sent
         // before it queues the request, isn't an answer yet; nor a keep-alive)
@@ -843,8 +847,13 @@ export class Client {
         await reader.cancel().catch(() => {}) // the server stops generating
         break
       }
+      if (sawDone) {
+        reader.cancel().catch(() => {}) // [DONE]: the reply is over, whether the connection is or not
+        break
+      }
       if (end) break
     }
+    clearTimeout(grace)
     // closed with neither [DONE] nor a reason it ended: the connection ended early, the reply may be cut
     if (!looped && !sawDone && !finishReason) {
       finishReason = 'incomplete'
