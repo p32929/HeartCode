@@ -109,7 +109,7 @@ setTheme()
 
 // keybindings.json: { "alt+g": "cycle_permissions", "alt+r": "/rewind", "shift+tab": "none" }.
 // Actions: stop, send_first, send_all, queue_mode, cycle_permissions, newline, clear_input, scroll_up, scroll_down (a page),
-// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, voice, show_plan, background_log, new_tab,
+// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, join_queue, voice, show_plan, background_log, new_tab,
 // close_tab, next_tab, prev_tab, tab_1…tab_9, none (turns a
 // built-in key off); anything else is sent as typed (a /command or a message). Ctrl+C stays Ctrl+C.
 // A key as people read it ("alt+shift+down" → "Alt+Shift+↓")
@@ -146,7 +146,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -1505,9 +1505,10 @@ export class UI {
         return fit(picked ? `${c.brand('❯')} ${c.accent('↳')} ${c.bright(text)}` : `  ${c.accent('↳')} ${c.muted(text)}`, cols)
       }
       const n = this.ahead.length
+      const joinable = this.ahead.filter((x) => !this.isCommand?.(x)).length > 1 // Alt+J: two messages or more (commands stay apart)
       if (this.qSel == null) {
         const said = c.faint(n > 1 ? `+${n - 1} more queued` : 'queued')
-        const all = [['↑', n > 1 ? 'see all, edit, remove' : 'edit or remove'], [this.keyFor('send_first'), 'send now'], [this.keyFor('queue_mode'), this.queueMode === 'one' ? 'one by one' : 'all together']].filter(([k]) => k)
+        const all = [['↑', n > 1 ? 'see all, edit, remove' : 'edit or remove'], [this.keyFor('send_first'), 'send now'], joinable && [this.keyFor('join_queue'), 'join'], [this.keyFor('queue_mode'), this.queueMode === 'one' ? 'one by one' : 'all together']].filter((x) => x && x[0])
         const tail = `${sep}${said}${sep}${keysFit(all, Math.max(10, cols - 30 - width(plainOf(said))))}`
         const room = Math.max(8, cols - 4 - width(plainOf(tail)))
         const msg = this.ahead.at(-1).replace(/\s+/g, ' ')
@@ -1518,7 +1519,7 @@ export class UI {
         if (from > 0) bottom.push(c.faint(`    ↑ ${from} more`))
         for (let i = from; i < Math.min(n, from + 5); i++) queueRows.push([bottom.length, i]), bottom.push(line(this.ahead[i], i === this.qSel))
         if (n > from + 5) bottom.push(c.faint(`    ↓ ${n - from - 5} more`))
-        const all = [['↑↓', 'pick'], ['Del', 'remove'], ['Enter', 'edit'], [this.keyFor('clear_queue'), 'remove all'], ['Esc', 'done']].filter(([k]) => k)
+        const all = [['↑↓', 'pick'], ['Del', 'remove'], ['Enter', 'edit'], joinable && [this.keyFor('join_queue'), 'join all'], [this.keyFor('clear_queue'), 'remove all'], ['Esc', 'done']].filter((x) => x && x[0])
         bottom.push(fit(`  ${c.faint(`${n} queued`)}${sep}${keysFit(all, cols - 16)}`, cols))
       }
     }
@@ -1965,6 +1966,14 @@ export class UI {
       case 'scroll_top':
       case 'scroll_bottom':
         return this.scrollBy(what === 'scroll_top' ? Infinity : -Infinity)
+      // the queued messages as one (commands stay apart, run after it, as when they're sent together)
+      case 'join_queue': {
+        const msgs = this.ahead.filter((x) => !this.isCommand?.(x))
+        if (msgs.length < 2) return this.notice(msgs.length ? 'Only one message queued' : 'Nothing queued', 2000)
+        this.ahead = [msgs.join('\n\n'), ...this.ahead.filter((x) => this.isCommand?.(x))]
+        this.qSel = this.qSel == null ? null : 0
+        return this.notice(`${msgs.length} queued messages joined into one`, 2500)
+      }
       case 'clear_queue': {
         const n = this.ahead.length
         if (!n) return this.notice('Nothing queued', 2000)

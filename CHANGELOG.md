@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.128 (2026-12-02)
+
+- **Alt+J joins the queued messages into one**, to see and change them as one message (Enter in the
+  list puts it in the box). Commands stay apart and run after it. The queue line and the list show the
+  key when there are two messages or more. (By default, queued messages already go together when the
+  answer is done; Alt+M switches that.)
+
 ## 0.1.127 (2026-12-02)
 
 - **Queued messages: one line, and a list to manage them.** While HeartCode works, what you queued

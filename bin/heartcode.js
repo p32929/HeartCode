@@ -180,6 +180,7 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     [forAct('send_all'), 'queue: send all now'],
     [forAct('queue_mode'), 'queue: one by one, or all together'],
     ['↑', 'queue: (box empty) open the queued messages: ↑↓ pick, Del remove, Enter edit, Esc close'],
+    [forAct('join_queue'), 'queue: join the queued messages into one (to see and edit as one)'],
     [forAct('clear_queue'), 'queue: remove all queued messages'],
     [[forAct('scroll_up'), forAct('scroll_down')].filter(Boolean).join(' / '), 'scroll the conversation a page'],
     [[forAct('scroll_top'), forAct('scroll_bottom')].filter(Boolean).join(' / '), 'to the top / bottom of the conversation (scrolled up, it stays put while the answer comes in)'],
