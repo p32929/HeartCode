@@ -1470,7 +1470,7 @@ export class UI {
       const what = plainOf(status).split(' › ')[0]
       const tail = [...extra, timer].filter(Boolean).join(' · ')
       const room = Math.max(10, cols - 3 - width(tail) - (tail ? 3 : 0))
-      bottom.push(...Array(rows >= 24 ? 3 : 1).fill(''), fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: three empty rows (one on a short screen)
+      bottom.push(fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: one empty row (below)
     }
     // scrolled up: how far, and the keys for getting around (what doesn't fit goes: the words, then the last key)
     const held = () => {
@@ -1529,18 +1529,25 @@ export class UI {
     for (let i = 0; i < bottom.length; i++) bottom[i] = bottom[i].replace(/[\r\n\t]/g, ' ') // a row is one row: a break in a label (a helper's, a command's) would be written on a row the screen doesn't track
     const head = [...(this.tabBar?.(cols) ?? []), ...(this.header?.(cols) ?? [])].map((l) => fit(l, cols))
     const inputTop = rows - below.length - inputRows + 1 // first row of the input
-    const avail = Math.max(0, inputTop - 1 - bottom.length - head.length)
+    // between the conversation and what's under it: the conversation's own empty rows at its end, two at
+    // most; one while it works (above the spinner)
     const all = this.#rows(cols)
+    let blank = 0
+    while (blank < all.length && !plainOf(all[all.length - 1 - blank]).trim()) blank++
+    all.length -= blank
+    const gap = this.timer && !this.asking ? 1 : Math.min(blank, 2)
+    bottom.unshift(...Array(gap).fill('')) // (the rows counted in bottom before this move down by gap)
+    const avail = Math.max(0, inputTop - 1 - bottom.length - head.length)
     // scrolled up: what you're reading stays put while new lines come in below (back at the bottom: it follows again)
     if (this.scroll && this.rowsWere && this.rowsCols === cols && all.length > this.rowsWere) this.scroll += all.length - this.rowsWere
     ;[this.rowsWere, this.rowsCols] = [all.length, cols]
     if (this.landTop != null) (this.scroll = Math.max(0, all.length - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
     this.scroll = Math.min(this.scroll, Math.max(0, all.length - avail))
-    if (belowAt >= 0 && this.scroll) bottom[belowAt] = held()
+    if (belowAt >= 0 && this.scroll) bottom[belowAt + gap] = held()
     const top = Math.max(0, all.length - avail - this.scroll)
     const view = all.slice(top, top + avail)
     this.viewAt = { top, first: head.length, avail, count: view.length } // where the conversation is, for the mouse
-    this.queueAt = new Map(queueRows.map(([k, what]) => [head.length + avail + k + 1, what])) // the queue's rows on screen, for a click
+    this.queueAt = new Map(queueRows.map(([k, what]) => [head.length + avail + gap + k + 1, what])) // the queue's rows on screen, for a click
     if (this.landed != null && view[this.landed - top] !== undefined) view[this.landed - top] = highlight(view[this.landed - top], 0, Infinity) // the message Alt+, or Alt+. went to
     if (this.sel) {
       const [s, e] = this.#selRange()

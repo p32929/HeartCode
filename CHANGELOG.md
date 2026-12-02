@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.129 (2026-12-02)
+
+- Less empty space above the input: at most two empty lines under the conversation, and one above
+  "thinking" while HeartCode works (it was three, plus the conversation's own: four in all).
+
 ## 0.1.128 (2026-12-02)
 
 - **Alt+J joins the queued messages into one**, to see and change them as one message (Enter in the
