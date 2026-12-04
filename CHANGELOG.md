@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.131 (2026-12-04)
+
+- **A reply that breaks off goes to the next model**: a stream that ends with neither a reason it ended
+  (`finish_reason`) nor `[DONE]` is its provider failing, as an error would be: with other models, the next
+  one takes over and goes on from what came (the answer is the pieces together). It was the same model,
+  asked to go on, three times. A reply that ran out of room (`length`) still goes on with the same model.
+- **An empty reply goes to the next model at once** (it was four in a row first). One model alone: asked
+  again, as before.
+
 ## 0.1.130 (2026-12-03)
 
 - **A finished reply is finished**: at `[DONE]`, or 3 seconds after a reply said why it ended, even when

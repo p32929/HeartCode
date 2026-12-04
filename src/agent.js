@@ -1157,27 +1157,33 @@ async function runNative(s, task, images, signal) {
     if (!res.toolCalls.length && res.content?.trim() && (res.finishReason === 'length' || res.finishReason === 'incomplete') && cuts < 3) {
       cuts++
       cut += res.content
-      log('task', `${client.model}: reply cut off (${res.finishReason}); asking it to go on`)
+      // the connection ended early (no reason it ended, no [DONE]): its provider failed, as an error would; with
+      // other models, the next one goes on from what came (out of room, 'length': the same model goes on)
+      const was = client.model
+      if (res.finishReason === 'incomplete' && (client.rotation?.list.length ?? 1) > 1 && client.moveOn?.(`${was}: its reply broke off (the connection ended early)`)) ui.handover(client.model, `${was}'s reply broke off (the connection ended early)`)
+      log('task', `${was}: reply cut off (${res.finishReason}); asking ${client.model === was ? 'it' : client.model} to go on`)
       s.messages.push({ role: 'user', content: prompt('agent/cut-off') })
       continue
     }
     if (cut && !res.toolCalls.length) res.content = cut + res.content
     if (!res.toolCalls.length || res.finishReason !== 'length') [cut, cuts] = ['', 0]
     if (!res.toolCalls.length && !res.content?.trim()) {
-      // Nothing at all (seen after a failed tool call): not an answer. The same request again
-      // first (often fine the second time), then asked to go on; after four in a row the next model goes on.
+      // Nothing at all (seen after a failed tool call): not an answer. With other models, the next one
+      // goes on at once; one model alone: the same request again (often fine the second time), then asked
+      // to go on, four times in a row at most.
       s.messages.pop() // some APIs reject an empty assistant message
-      if (empty++ < 3) {
+      const alone = (client.rotation?.list.length ?? 1) < 2
+      if (empty++ < 3 && alone) {
         log('task', `empty reply ${empty}; ${empty === 1 ? 'asking again' : 'asking the model to continue'}`)
         if (empty > 1 && s.messages.at(-1)?.content !== prompt('agent/empty-reply')) s.messages.push({ role: 'user', content: prompt('agent/empty-reply') })
         continue
       }
       // still nothing: the next model in your list carries on (each one once), before giving up
       const was = client.model
-      if (movedOn < (client.rotation?.list.length ?? 1) - 1 && client.moveOn(`${was}: ${empty} empty replies in a row`)) {
+      if (movedOn < (client.rotation?.list.length ?? 1) - 1 && client.moveOn(`${was}: ${empty === 1 ? 'an empty reply' : `${empty} empty replies in a row`}`)) {
         movedOn++
         empty = 0
-        ui.handover(client.model, `${was} keeps replying with nothing`)
+        ui.handover(client.model, `${was} replied with nothing`)
         continue
       }
       return finalAnswer(s, signal)
