@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.132 (2026-12-04)
+
+- **A reply its provider's filter stopped goes to the next model**: `finish_reason` `content_filter`,
+  `content-filter`, `SAFETY`, `refusal`, `blocked`… (the reply then is the provider's words, "The request
+  was rejected because it was considered high risk", taken for the model's answer). With other models it's
+  a failed request: what was shown of it goes, the next model answers (its provider's other models wait
+  their turn, as after any error), and it doesn't count against the model's track record. One model alone:
+  as before.
+
 ## 0.1.131 (2026-12-04)
 
 - **A reply that breaks off goes to the next model**: a stream that ends with neither a reason it ended

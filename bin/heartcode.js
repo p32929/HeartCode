@@ -384,6 +384,7 @@ class App {
       const m = failed?.t.model
       const why = !f ? (i ? 'the model before it failed' : 'back to your first model')
         : f.saidError ? `${m} answered with an error`
+        : f.filtered ? `${m}'s provider filtered its reply`
         : f.status === 429 ? `${m} hit its rate limit`
         : f.status === 401 ? `${m}'s key was refused`
         : f.status === 403 ? `${m}'s provider refused access`

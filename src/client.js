@@ -46,7 +46,10 @@ export function errorReply(r, messages = []) {
 }
 
 // What went wrong with a model, in a few plain words (not the raw error)
+// a finish_reason saying the provider's filter stopped the reply, however it spells it
+export const FILTERED = /content[-_ ]?filter|safety|refusal|blocked|prohibited/i
 export function failReason(e) {
+  if (e.filtered) return "its provider's content filter blocked it"
   if (e.saidError) return 'answered with an error'
   if (e.status === 429) return 'rate-limited'
   if (e.status === 401) return 'key refused (401)'
@@ -555,6 +558,12 @@ export class Client {
         const said = this.rotation?.list.length > 1 && errorReply(r, body.messages) // one model: nobody to hand over to, so never (a mistaken match would only fail a real answer)
         if (said) opts.onRetract?.() // what was shown of it goes
         if (said) throw said // the provider's error as its words: a failure like any other (the next model, or waited on)
+        // stopped by its provider's filter (content_filter, content-filter, SAFETY, refusal…: what it wrote is
+        // its words, "The request was rejected…"): with other models, a failed request too; the next one answers
+        if (this.rotation?.list.length > 1 && FILTERED.test(String(r.finishReason ?? ''))) {
+          opts.onRetract?.()
+          throw Object.assign(new Error(`its provider's content filter stopped the reply (finish_reason: ${r.finishReason})`), { status: 400, filtered: true })
+        }
         const rot = this.rotation
         if (rot && rot.good !== rot.list[rot.at]) this.onSwitch?.((rot.good = rot.list[rot.at]))
         return r
@@ -566,7 +575,7 @@ export class Client {
         // its track record: refused the key, no such model, a bad request… once per request; an outage
         // (no connection, a timeout, a server error, a rate limit) isn't the model's doing
         const who = `${this.provider}/${this.model}`
-        if (!outage(e) && !blamed.has(who)) blamed.add(who), record({ provider: this.provider, model: this.model }, 'no-answer')
+        if (!outage(e) && !e.filtered && !blamed.has(who)) blamed.add(who), record({ provider: this.provider, model: this.model }, 'no-answer') // (a filter is its provider's rule, not how the model does)
         // With a list of models, any failure makes way for the next one (another provider's first).
         // Without one, only what waiting can fix is tried again.
         if (!(this.rotation?.list.length > 1) && !outage(e)) throw e
