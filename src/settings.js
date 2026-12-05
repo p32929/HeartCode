@@ -151,7 +151,7 @@ const skillsDir = () => path.join(HOME, 'skills')
 // what the provider said (names, sizes, prices; not what's known from models.dev or tests, which
 // changes). Asked for again when its list is switched on or off, or the provider is changed.
 const LISTS = path.join(HOME, 'model-lists.json')
-const LIST_V = 2 // how a saved list was read (2: airforce's cents, Cloudflare's prices); another: read again
+const LIST_V = 3 // how a saved list was read (2: airforce's cents, Cloudflare's prices; 3: a CLI's free and paid marks); another: read again
 // The page's own choices (sorts, folded providers, the provider ranking): kept here, not in the
 // browser, whose storage is per address (a new port each time)
 const PREFS = path.join(HOME, 'settings-page.json')
@@ -701,6 +701,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
           created: num(m.created) && Number(m.created) > 946684800 ? Number(m.created) * 1000 : undefined, // seconds; 2000 or later
           description: m.description ? String(m.description).slice(0, 400) : undefined,
           price: listedPrice(m),
+          paid: m.paid === true || undefined, // a CLI that says the model costs, with no price
         }])) }
         writeJson(LISTS, { ...readLists(), [name]: saved })
       }

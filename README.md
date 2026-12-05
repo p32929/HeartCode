@@ -148,10 +148,15 @@ computer. Only that link works: it has a secret key. A running HeartCode picks u
 On **Models → Providers**:
 
 1. **+ Add a provider**: its name, base URL and API key. A preset fills in the URL.
-   Coding CLIs on this machine (Claude Code, Codex, opencode, Junie, Kilo Code, Cline, GitHub
-   Copilot, Cursor, Qwen Code and more): **+ Add CLIs**, tick the ones you want, **Add**. One that
-   isn't installed installs from there; no key, each uses its own sign-in. Its models are listed and tested like any provider's, and a message
-   answered by one is worked on by that CLI with its own tools, its steps shown in HeartCode.
+   Coding CLIs on this machine (Claude Code, CCode, Codex, opencode, Kilo Code, SparrowCodes, GitHub
+   Copilot, Cursor, Antigravity, Kiro, CodeBuddy, Qoder, Mistral Vibe, and the free ones: free-code,
+   Neuron, Omi and Clixad): **+ Add CLIs**, tick the ones you want, **Add**. One that isn't installed
+   installs from there (npm or uv first); no key, each uses its own sign-in. Its models are listed, marked
+   free or paid as the CLI says, and tested like any provider's, and a message answered by one is worked
+   on by that CLI with its own tools and your MCP servers, its steps shown in HeartCode. Clixad runs as
+   [Clixad-pow](https://github.com/p32929/Clixad-pow), a fork with a headless mode
+   (`npm install -g https://github.com/p32929/Clixad-pow/archive/refs/heads/main.tar.gz`, then
+   `clixad-pow login`).
 2. **Pick models.** I take all of them: tick the box at the top (*select every model shown*), then
    **Add N to the list**. Or click a model to add just that one.
 3. Do the same for every provider you have.

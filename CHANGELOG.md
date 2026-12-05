@@ -2,6 +2,26 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.133 (2026-12-05)
+
+- **The CLIs Nibedita runs, run the same way here**: added CCode, SparrowCodes, and the free ones run
+  once per message, free-code, Neuron, Omi and Clixad (as `clixad-pow`, the
+  [Clixad-pow](https://github.com/p32929/Clixad-pow) fork with a headless mode; it has full permission
+  always, so only with "do everything"). Removed Junie, Cline, Qwen Code and AlphaCode.
+- **Your MCP servers go to the CLI** that answers a message, for that run only (its own config is never
+  changed): over ACP, Claude Code's `--mcp-config`, Codex's `-c mcp_servers`, opencode's inline config,
+  Copilot's `--additional-mcp-config` (it refuses programs over ACP), a config folder of the run's own for
+  CCode, Neuron and Omi, and free-code's loader. Their tools show by their names, `server__tool`, however
+  the CLI calls them (Antigravity's "Run mcp_x_y").
+- **Models marked free or paid** as each CLI says (Kilo's and opencode's prices, Clixad's free turns,
+  credits, a plan's models), with a **paid** tag beside the free one; Vibe's models that need a higher
+  Mistral plan are listed too. Lists are read again once.
+- **No asking**: Cursor runs with `--yolo --approve-mcps --trust` on "do everything".
+- **A failure is a failure**: Codex reconnecting on the way no longer fails a turn that then completed;
+  an answer that's only the CLI refusing ("Error: … model not available", "Upgrade your plan to
+  continue") moves your list on; out of credits or tokens isn't called "not signed in".
+- Install routes: npm first for Claude Code, opencode is `@opencode/cli` (2.x).
+
 ## 0.1.132 (2026-12-04)
 
 - **A reply its provider's filter stopped goes to the next model**: `finish_reason` `content_filter`,

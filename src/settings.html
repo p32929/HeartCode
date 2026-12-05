@@ -2611,6 +2611,7 @@ function buildCatalog(view, s) {
       h('button', { className: 'mrow', type: 'button', 'data-act': 'toggle' },
         h('span', { className: 'id', title: id }, id, canCell(m.details?.[id], S.order[placeOf(p.name, id)])),
         isFree(m.details?.[id]) ? h('span', { className: 'tag ok', textContent: 'free', title: `${p.name}'s model list says $0` }) : null,
+        m.details?.[id]?.paid ? h('span', { className: 'tag', textContent: 'paid', title: `${p.name} says this model costs: credits, or a paid plan` }) : null,
         own.has(id) ? h('span', { className: 'tag', textContent: 'not in its list' }) : p.added.includes(id) ? h('span', { className: 'tag', textContent: 'added by name' }) : null,
         h('span', { className: 'tail' })),
       h('button', { className: 'small try', type: 'button', textContent: 'Test', title: `send ${id} "Hello" and see what was sent and what came back`, 'data-act': 'test' }),
