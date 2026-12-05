@@ -1063,8 +1063,9 @@ async function runNative(s, task, images, signal) {
     let res
     try {
       // a coding CLI (clis.js) works on the message itself: its steps shown as they come, each after the words before it
-      const cliStep = (name, detail) => (live && (live.end(), (live = null)), ui.step(name, detail, '', {}))
-      res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: out.text, onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => ui.result('failed', { ok: false }) })
+      // a coding CLI's step (clis.js): on the screen, and to a program reading the output (headless)
+      const cliStep = (name, detail) => (live && (live.end(), (live = null)), ui.step(name, detail, '', {}), ui.cliStep?.(name, detail))
+      res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: out.text, onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => (ui.result('failed', { ok: false }), ui.cliStepFailed?.()) })
     } catch (e) {
       if (!e.tooBig) {
         ui.stopSpin()

@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.134 (2026-12-05)
+
+- **A CLI's steps in `--output-format stream-json`**: each as a `tool_use` (an MCP tool as
+  `mcp__server__tool`), one that failed with an error `tool_result`, as Claude Code sends its own; they
+  were only on the screen.
+
 ## 0.1.133 (2026-12-05)
 
 - **The CLIs Nibedita runs, run the same way here**: added CCode, SparrowCodes, and the free ones run

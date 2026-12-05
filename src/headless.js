@@ -202,6 +202,15 @@ export async function runHeadless(app, opts) {
     if (opts.partial) app.ui.partial = (event) => emit({ type: 'stream_event', event, session_id, parent_tool_use_id: null }) // the replies as they come (--include-partial-messages)
     app.ui.event = (e) => emit({ type: 'system', ...e, session_id })
     app.ui.waitingFor = () => `${s.client.provider}/${s.client.model}` // the model at work now, on status events // the plan, helpers, reviews, model switches, warnings, retries, status
+    // A coding CLI's steps (clis.js), as Claude Code sends its tool calls: each a tool_use (what it did, in
+    // its words: the CLI gives no output to show; an MCP tool as mcp__server__tool), and one that failed a
+    // tool_result with is_error
+    let cliStepId = null
+    app.ui.cliStep = (name, detail) => {
+      cliStepId = `cli_${crypto.randomUUID()}`
+      emit({ type: 'assistant', message: { role: 'assistant', model: `${s.client.provider}/${s.client.model}`, content: [{ type: 'tool_use', id: cliStepId, name: app.mcp.names.some((n) => name.startsWith(`${n}__`)) ? `mcp__${name}` : name, input: detail ? { description: detail } : {} }], stop_reason: 'tool_use' }, parent_tool_use_id: null, session_id })
+    }
+    app.ui.cliStepFailed = () => cliStepId && emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: cliStepId, content: 'failed', is_error: true }] }, parent_tool_use_id: null, session_id })
     s.onEvent = (e) => {
       if (e.type === 'assistant') {
         const content = [
