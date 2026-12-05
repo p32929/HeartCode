@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.135 (2026-12-05)
+
+- **CCode lists only models it has a key for**: its list had Anthropic's and OpenAI's built-in models
+  with no key ("No credentials configured for provider anthropic" when used).
+
 ## 0.1.134 (2026-12-05)
 
 - **A CLI's steps in `--output-format stream-json`**: each as a `tool_use` (an MCP tool as

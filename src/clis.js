@@ -222,11 +222,16 @@ async function claudeModels(k) {
 }
 
 // `ccode models`: "  anthropic/claude-opus-5   1M ctx / 128k out  [builtin]  $5/$25 per Mtok". Its plan's
-// models show once an account is connected in it.
+// models show once an account is connected in it. Built-in providers' models with no key for them ("No
+// credentials configured for provider "anthropic"") are left out: a key in its credentials.json (what
+// Connect provider saves), or CCODE_<PROVIDER>_API_KEY / <PROVIDER>_API_KEY; that file unread, all stay.
 async function ccodeModels() {
   const { code, out, err } = await run('ccode', ['models'])
   if (code !== 0) throw new Error(signedIn('ccode', err || out))
-  return out.split('\n').map((l) => /^\s+(\S+\/\S+)\s{2,}(.*)$/.exec(l)).filter(Boolean).map(([, id, rest]) => ({ id, description: rest.replace(/\[builtin(, default)?\]/g, '').replace(/ ctx\b/g, ' context').replace(/\s+/g, ' ').trim() }))
+  const saved = readJson(path.join(homeOf('CCODE_HOME', '.ccode'), 'credentials.json'))?.providers
+  const env = (p) => `${p.toUpperCase().replace(/[-.]/g, '_')}_API_KEY`
+  const has = (id) => { const p = id.split('/')[0]; return !saved || p in saved || Boolean(process.env[`CCODE_${env(p)}`] || process.env[env(p)]) }
+  return out.split('\n').map((l) => /^\s+(\S+\/\S+)\s{2,}(.*)$/.exec(l)).filter((m) => m && has(m[1])).map(([, id, rest]) => ({ id, description: rest.replace(/\[builtin(, default)?\]/g, '').replace(/ ctx\b/g, ' context').replace(/\s+/g, ' ').trim() }))
 }
 
 // opencode's own list, by its server: every model it can run now, with its price ($0 in and out: free)
