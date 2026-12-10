@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.140 (2026-12-10)
+
+- **A big paste shows as `[Pasted ~985 lines]`** in the input (more than 10 lines, or 2000 characters),
+  highlighted, as opencode does; the text itself goes to the model when you send. A second, different one
+  is `[Pasted #2 …]`; Backspace right after one removes it whole.
+
 ## 0.1.139 (2026-12-10)
 
 - **No "Pasting… KB" note**: a big paste shows from the clipboard in about a second and nothing more is

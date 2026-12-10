@@ -1174,6 +1174,7 @@ export class UI {
     // Our own line queue, so piped input isn't lost between questions.
     this.rl.on('line', (l) => {
       if (this.sent !== undefined) [l, this.sent] = [this.sent, undefined] // readline mangles multi-line text
+      l = this.unpaste(l)
       const w = this.waiters.shift()
       w ? w(l) : this.queue.push(l)
     })
@@ -1616,7 +1617,8 @@ export class UI {
       put(r + 1, i < 0 ? head[r] : i < avail ? (view[i] ?? '') : bottom[i - avail])
     }
     // the input and what's under it, every time: readline clears from the cursor down on its own (Enter)
-    box.forEach((line, i) => put(inputTop + i, line, true))
+    const marked = (line) => (this.pastes?.size ? [...this.pastes.keys()].reduce((l, k) => l.split(k).join(c.select(k)), line) : line) // a paste's label stands out
+    box.forEach((line, i) => put(inputTop + i, marked(line), true))
     below.forEach((line, i) => put(inputTop + inputRows + i, line, true))
     ;[this.frame0, this.frameOverlay, this.frameSize] = [frame, overlay, `${rows}x${cols}`]
     drewLast = this
@@ -1690,6 +1692,15 @@ export class UI {
         return this.dialog.key?.(key, s), this.render()
       }
       if (this.recording) return this.recording.key(key, bound) // voice: Space, Enter, Esc; the rest waits
+      if (key.name === 'backspace' && !key.meta && !this.pasting && !this.menu.pick && this.pastes?.size) {
+        const before = rl.line.slice(0, rl.cursor)
+        const label = [...this.pastes.keys()].find((l) => before.endsWith(l))
+        if (label) {
+          rl.line = before.slice(0, -label.length) + rl.line.slice(rl.cursor)
+          rl.cursor -= label.length
+          return this.asking ? this.render() : this.#suggestWhileWorking()
+        }
+      }
       // A paste arrives as one keypress per character: kept up and put in the text once, at its end (a
       // render and a menu lookup per character took minutes for a big paste)
       if (this.pasting && !this.menu.pick && !(key.ctrl && key.name === 'c')) {
@@ -1970,7 +1981,7 @@ export class UI {
       rl.cursor = 0
       m.items = []
       m.off = null
-      if (line && !this.onNow?.(line)) this.ahead.push(line) // a command that leaves the conversation alone runs now, beside the task (onNow); the rest when it's done (the queue)
+      if (line && !this.onNow?.(line)) this.ahead.push(this.unpaste(line)) // a command that leaves the conversation alone runs now, beside the task (onNow); the rest when it's done (the queue)
       return this.render()
     }
     if (['up', 'down', 'tab'].includes(key.name) || key.name === 'paste-start' || key.name === 'paste-end') {
@@ -1987,6 +1998,7 @@ export class UI {
   // Pasted text into the box at the cursor (a paste's end, or the clipboard read straight): one redraw.
   #pasted(text) {
     const rl = this.rl
+    text = this.#pasteLabel(text)
     if (text) {
       rl.line = rl.line.slice(0, rl.cursor) + text + rl.line.slice(rl.cursor)
       rl.cursor += text.length
@@ -1995,6 +2007,24 @@ export class UI {
     if (!this.asking) return this.#suggestWhileWorking()
     this.menu.items = []
     return this.menu.on ? this.refreshMenu() : this.render()
+  }
+
+  // A big paste (over INPUT_ROWS lines, or 2000 characters) shows in the box as "[Pasted ~985 lines]";
+  // the text itself goes in its place when it's sent (unpaste). Backspace right after one takes it whole.
+  #pasteLabel(text) {
+    const n = text.split('\n').length
+    if (n <= INPUT_ROWS && text.length <= 2000) return text
+    this.pastes ??= new Map()
+    const base = n > 1 ? `~${n} lines` : `~${text.length} characters`
+    let label = `[Pasted ${base}]`
+    for (let k = 2; this.pastes.has(label) && this.pastes.get(label) !== text; k++) label = `[Pasted #${k} ${base}]`
+    this.pastes.set(label, text)
+    return label
+  }
+  unpaste(line) {
+    if (!this.pastes?.size || typeof line !== 'string') return line
+    for (const [label, text] of this.pastes) line = line.split(label).join(text)
+    return line
   }
 
   // Commands and @files suggested while the model works (type-ahead), the same menu as at the prompt.
