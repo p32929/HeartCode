@@ -1697,35 +1697,24 @@ export class UI {
           const text = this.pasteClip == null ? (this.pasteBuf ?? []).join('') : '' // from the clipboard: in already
           this.pasteBuf = this.pasteClip = null
           this.pasting = false
-          this.pasteSince = this.pasteTried = null
-          if (this.pasteNoted) (this.pasteNoted = 0), this.notice('')
+          this.pasteTried = null
           return this.#pasted(text)
         }
         if (key.name !== 'paste-start') {
           const ch = key.name === 'return' || key.name === 'enter' ? '\n' : key.name === 'tab' ? '\t' : key.ctrl || key.meta ? '' : s ?? ''
-          if (this.pasteClip != null) this.pasteGot += ch.length
-          else (this.pasteBuf ??= []).push(ch)
+          if (this.pasteClip == null) (this.pasteBuf ??= []).push(ch)
           // A big one: macOS Terminal feeds a paste about 10 KB a second (a minute for 500 KB). The
           // clipboard, read straight, holds the same: in at once when it starts as the paste does; the
-          // rest of the feed only counted. (Over SSH, or a paste that isn't the clipboard: as it comes.)
+          // rest of the feed let go (keys you press come after it: the terminal holds them). (Over SSH, or a paste that isn't the clipboard: as it comes.)
           if (this.pasteBuf?.length === 2048 && !this.pasteTried) {
             this.pasteTried = true
             const got = this.pasteBuf.join('')
             const clip = clipboardText()
             if (clip?.length > got.length && clip.startsWith(got)) {
               this.pasteClip = clip
-              this.pasteGot = got.length
               this.pasteBuf = null
               this.#pasted(clip)
             }
-          }
-          // how far the terminal is, now and then, so it doesn't look stuck (keys pressed meanwhile come after it)
-          const now = Date.now()
-          this.pasteSince ??= now
-          if (now - this.pasteSince > 400 && now - (this.pasteNoted || 0) > 250) {
-            this.pasteNoted = now
-            const kb = (n) => Math.round(n / 1024)
-            this.notice(this.pasteClip != null ? `Pasted · the terminal is still passing it on (${kb(this.pasteGot)} of ${kb(this.pasteClip.length)} KB); keys you press come after it` : `Pasting… ${kb(this.pasteBuf.length)} KB so far`, 60000)
           }
           return
         }

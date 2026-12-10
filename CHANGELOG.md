@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.139 (2026-12-10)
+
+- **No "Pasting… KB" note**: a big paste shows from the clipboard in about a second and nothing more is
+  said while macOS Terminal finishes passing it on (it holds keys pressed meanwhile until then, for any
+  program: Claude Code and opencode wait the same).
+
 ## 0.1.138 (2026-12-10)
 
 - **A big Cmd+V / Ctrl+V paste shows at once**, no separate key: macOS Terminal feeds a paste about 10 KB
