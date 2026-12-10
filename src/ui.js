@@ -758,7 +758,8 @@ export function markdownRows(lines) {
 }
 
 const MENU_ROWS = 8
-const INPUT_ROWS = 3 // the input box shows at most this many rows; the rules say what's hidden
+const INPUT_ROWS = 10 // the input box shows at most this many rows; the rules say what's hidden
+const FIELD_ROWS = 3 // what's typed inside a question's dialog (a filter, an answer): the dialog's room is small
 
 // Best matches first: the exact name, then names starting with it, then a word of the name
 // starting with it (/mcp → /login_mcp), then anywhere in it, then starts of its words in order
@@ -932,14 +933,14 @@ export class UI {
     const plain = (t) => String(t ?? '').replace(/\x1b\[[0-9;]*m/g, '')
     const title = plain(rl._prompt).replace(/\s*›?\s*$/, '').replace(/:\s*$/, '').trim()
     const lines = (k) => `${k} more line${k === 1 ? '' : 's'}`
-    // what's typed, as the input box shows it: wrapped, at most INPUT_ROWS rows, the ones around the
+    // what's typed, as the input box shows it: wrapped, at most FIELD_ROWS rows, the ones around the
     // cursor (more: the first go); rows, and the cursor's row in them and column
     const field = (w) => {
       const { rows: all, cur } = layoutInput(c.brand('› '), rl.line, rl.cursor, w - 1)
-      const first = Math.max(0, Math.min(cur.row - INPUT_ROWS + 1, all.length - INPUT_ROWS))
-      const below = all.length - first - INPUT_ROWS
+      const first = Math.max(0, Math.min(cur.row - FIELD_ROWS + 1, all.length - FIELD_ROWS))
+      const below = all.length - first - FIELD_ROWS
       const up = first ? [c.faint(`↑ ${lines(first)}`)] : [] // what's hidden, said, as the input box says it
-      return { rows: [...up, ...all.slice(first, first + INPUT_ROWS), ...(below > 0 ? [c.faint(`↓ ${lines(below)}`)] : [])], row: cur.row - first + up.length, col: cur.col }
+      return { rows: [...up, ...all.slice(first, first + FIELD_ROWS), ...(below > 0 ? [c.faint(`↓ ${lines(below)}`)] : [])], row: cur.row - first + up.length, col: cur.col }
     }
     const padTo = (t, n) => t + ' '.repeat(Math.max(0, n - width(plain(t))))
     const pick = m.pick
@@ -1666,6 +1667,28 @@ export class UI {
         return this.dialog.key?.(key, s), this.render()
       }
       if (this.recording) return this.recording.key(key, bound) // voice: Space, Enter, Esc; the rest waits
+      // A paste arrives as one keypress per character: kept up and put in the text once, at its end (a
+      // render and a menu lookup per character took minutes for a big paste)
+      if (this.pasting && !this.menu.pick && !(key.ctrl && key.name === 'c')) {
+        if (key.name === 'paste-end') {
+          const text = (this.pasteBuf ?? []).join('')
+          this.pasteBuf = null
+          this.pasting = false
+          if (text) {
+            rl.line = rl.line.slice(0, rl.cursor) + text + rl.line.slice(rl.cursor)
+            rl.cursor += text.length
+            this.histAt = -1
+          }
+          if (!this.asking) return this.#suggestWhileWorking()
+          this.menu.items = []
+          return this.menu.on ? this.refreshMenu() : this.render()
+        }
+        if (key.name !== 'paste-start') {
+          const ch = key.name === 'return' || key.name === 'enter' ? '\n' : key.name === 'tab' ? '\t' : key.ctrl || key.meta ? '' : s ?? ''
+          ;(this.pasteBuf ??= []).push(ch)
+          return
+        }
+      }
       if (this.menu.pick?.ctrlC && key.ctrl && key.name === 'c') return this.cancelAsk()
       // a fixed dialog (pick(…, { fixed })): only its keys, nothing typed and no shortcuts
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
@@ -1900,8 +1923,11 @@ export class UI {
       return this.#suggestWhileWorking()
     }
     if (key.name === 'return' && !key.meta && !this.pasting) {
-      if (it && rl.line.slice(it.start, it.end) !== it.value) this.#accept(it) // complete first, then send on the next Enter
-      if (it && rl.line.slice(it.start, it.end) !== it.value + (it.space ? ' ' : '')) return
+      if (it && rl.line.slice(it.start, it.end) !== it.value) {
+        this.#accept(it) // complete first, then send on the next Enter
+        if (it.insertOnly) return // a file goes into the text; the message isn't done
+      }
+      if (it && rl.line.slice(it.start, it.end) !== it.value + (it.space && !it.insertOnly ? ' ' : '')) return
       const line = rl.line.trim()
       // the message being answered, again (Enter pressed twice, or ↑ Enter while it seemed stuck): said,
       // not queued to be answered twice; Enter again queues it
@@ -2150,9 +2176,10 @@ export class UI {
 
   #accept(it) {
     const rl = this.rl
-    const v = it.value + (it.space ? ' ' : '')
+    const gap = it.space && !/^\s/.test(rl.line.slice(it.end)) // a space already follows: no second one
+    const v = it.value + (gap ? ' ' : '')
     rl.line = rl.line.slice(0, it.start) + v + rl.line.slice(it.end)
-    rl.cursor = it.start + v.length
+    rl.cursor = it.start + v.length + (it.space && !gap ? 1 : 0)
     rl._refreshLine()
     this.refreshMenu()
   }

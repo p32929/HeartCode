@@ -704,7 +704,7 @@ class App {
     if (m) {
       if (!this.files || Date.now() - this.filesAt > 5000) [this.files, this.filesAt] = [listFiles(this.root), Date.now()]
       const start = cursor - m[1].length
-      return rank(this.files.map((f) => ({ value: f, start, end, insertOnly: true })), m[1]).slice(0, 50)
+      return rank(this.files.map((f) => ({ value: f, start, end, space: true, insertOnly: true })), m[1]).slice(0, 50)
     }
     return []
   }

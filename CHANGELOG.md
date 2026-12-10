@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.136 (2026-12-10)
+
+- **A big paste shows at once**: each pasted character was a key press that redrew the box and looked up
+  the suggestions, so the time grew with the square of the size (61 KB took 80 s). The paste is now put
+  in the text once, when it ends (500 KB: under 0.2 s).
+- **The input box shows up to 10 lines** (was 3), pasted or typed; the rules above and below say how many
+  more lines are hidden. A question's own answer box stays at 3.
+- **An `@file` you pick is followed by a space** (Tab or Enter), so you go on typing; a space already
+  there isn't doubled.
+
 ## 0.1.135 (2026-12-05)
 
 - **CCode lists only models it has a key for**: its list had Anthropic's and OpenAI's built-in models
