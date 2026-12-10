@@ -109,7 +109,7 @@ setTheme()
 
 // keybindings.json: { "alt+g": "cycle_permissions", "alt+r": "/rewind", "shift+tab": "none" }.
 // Actions: stop, send_first, send_all, queue_mode, cycle_permissions, newline, clear_input, scroll_up, scroll_down (a page),
-// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, join_queue, paste, voice, show_plan, background_log, new_tab,
+// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, join_queue, voice, show_plan, background_log, new_tab,
 // close_tab, next_tab, prev_tab, tab_1…tab_9, none (turns a
 // built-in key off); anything else is sent as typed (a /command or a message). Ctrl+C stays Ctrl+C.
 // A key as people read it ("alt+shift+down" → "Alt+Shift+↓")
@@ -146,7 +146,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+v': 'paste', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -1694,23 +1694,38 @@ export class UI {
       // render and a menu lookup per character took minutes for a big paste)
       if (this.pasting && !this.menu.pick && !(key.ctrl && key.name === 'c')) {
         if (key.name === 'paste-end') {
-          const text = (this.pasteBuf ?? []).join('')
-          this.pasteBuf = null
+          const text = this.pasteClip == null ? (this.pasteBuf ?? []).join('') : '' // from the clipboard: in already
+          this.pasteBuf = this.pasteClip = null
           this.pasting = false
-          this.pasteSince = null
+          this.pasteSince = this.pasteTried = null
           if (this.pasteNoted) (this.pasteNoted = 0), this.notice('')
           return this.#pasted(text)
         }
         if (key.name !== 'paste-start') {
           const ch = key.name === 'return' || key.name === 'enter' ? '\n' : key.name === 'tab' ? '\t' : key.ctrl || key.meta ? '' : s ?? ''
-          ;(this.pasteBuf ??= []).push(ch)
-          // a slow one (the terminal feeds it bit by bit): how far it is, now and then, so it doesn't look stuck
+          if (this.pasteClip != null) this.pasteGot += ch.length
+          else (this.pasteBuf ??= []).push(ch)
+          // A big one: macOS Terminal feeds a paste about 10 KB a second (a minute for 500 KB). The
+          // clipboard, read straight, holds the same: in at once when it starts as the paste does; the
+          // rest of the feed only counted. (Over SSH, or a paste that isn't the clipboard: as it comes.)
+          if (this.pasteBuf?.length === 2048 && !this.pasteTried) {
+            this.pasteTried = true
+            const got = this.pasteBuf.join('')
+            const clip = clipboardText()
+            if (clip?.length > got.length && clip.startsWith(got)) {
+              this.pasteClip = clip
+              this.pasteGot = got.length
+              this.pasteBuf = null
+              this.#pasted(clip)
+            }
+          }
+          // how far the terminal is, now and then, so it doesn't look stuck (keys pressed meanwhile come after it)
           const now = Date.now()
           this.pasteSince ??= now
           if (now - this.pasteSince > 400 && now - (this.pasteNoted || 0) > 250) {
             this.pasteNoted = now
-            const fast = this.keyFor('paste')
-            this.notice(`Pasting… ${Math.round(this.pasteBuf.length / 1024)} KB so far${fast ? ` · next time ${fast} pastes it at once` : ''}`, 60000)
+            const kb = (n) => Math.round(n / 1024)
+            this.notice(this.pasteClip != null ? `Pasted · the terminal is still passing it on (${kb(this.pasteGot)} of ${kb(this.pasteClip.length)} KB); keys you press come after it` : `Pasting… ${kb(this.pasteBuf.length)} KB so far`, 60000)
           }
           return
         }
@@ -2073,12 +2088,6 @@ export class UI {
       case 'prev_message':
       case 'next_message':
         return this.jumpMessage(what === 'prev_message' ? -1 : 1)
-      case 'paste': {
-        if (m.pick) return
-        const text = clipboardText()
-        if (text == null) return this.notice(overSsh ? "Over SSH there's no clipboard to read: paste with your terminal's own key" : "Couldn't read the clipboard", 3000)
-        return this.#pasted(text)
-      }
     }
     if (!this.asking) {
       if (!this.onNow?.(what)) this.ahead.push(what) // a command that can run beside the task runs now, as typed would

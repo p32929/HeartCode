@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.138 (2026-12-10)
+
+- **A big Cmd+V / Ctrl+V paste shows at once**, no separate key: macOS Terminal feeds a paste about 10 KB
+  a second, so HeartCode reads the clipboard itself once a paste passes 2 KB and starts as the clipboard
+  does, puts all of it in, and lets the rest of the feed go by (137 KB: on screen in about a second, was
+  13 s). A paste that isn't the clipboard (over SSH, …) comes in as it arrives. Alt+V (0.1.137) is gone.
+
 ## 0.1.137 (2026-12-10)
 
 - **Alt+V pastes the clipboard at once**: macOS Terminal feeds a paste to any program at about 10 KB a
