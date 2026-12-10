@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.142 (2026-12-10)
+
+- **A big paste in macOS Terminal should come in fast, as in opencode**: Terminal sends a paste in 1 KB
+  pieces and waits about 100 ms before the next one unless the program writes something back; HeartCode
+  wrote nothing until the paste was in (10 KB a second: seconds of waiting). Now it answers each piece
+  with an invisible save/restore of the cursor.
+
 ## 0.1.141 (2026-12-10)
 
 - **A big paste shows when it's really in, as opencode's does**: since 0.1.138 it showed from the clipboard

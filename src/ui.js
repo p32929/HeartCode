@@ -250,7 +250,8 @@ export function legacyKeys(text) {
 
 // The terminal's input, passed through legacyKeys (holding back a sequence split across reads).
 // Mouse reports (SGR, full screen turns them on) are taken out, to onMouse(button, x, y, released).
-function keyStream(input, onMouse) {
+// onPaste(): a piece of a marked paste came (see below).
+function keyStream(input, onMouse, onPaste) {
   const proxy = new PassThrough()
   proxy.isTTY = true
   proxy.setRawMode = (on) => input.setRawMode?.(on)
@@ -270,6 +271,9 @@ function keyStream(input, onMouse) {
     // which froze it), and each line sent on its Enter. Several characters at once, no control key
     // among them, are a paste; a typed line with its Enter (a script typing) stays as it is.
     else if (!marked && text.length > 1 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text) && !/^[^\r\n]*\r$/.test(text)) text = `\x1b[200~${text}\x1b[201~`
+    // a big paste comes in pieces, and macOS Terminal sends the next one about 100 ms later unless the
+    // program writes something back meanwhile (opencode redraws): something to read, each piece
+    if (marked) onPaste?.()
     proxy.write(text)
   }
   // bound to where it was made: a tab's keys are logged in that tab's log (src/log.js)
@@ -1150,7 +1154,7 @@ export class UI {
   #rl() {
     if (this.rl) return this.rl
     const terminal = Boolean(this.input.isTTY && this.out.isTTY)
-    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a)) : this.input
+    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a), () => this.full && this.out.write('\x1b7\x1b8')) : this.input
     // escapeCodeTimeout: how long a lone Esc waits to be the start of a key's sequence. Readline's
     // 500ms made Esc Esc and a letter typed right after one Alt+letter: the letter was lost and the
     // input not cleared. Sequences come in one piece (and keyStream holds a split one for 50ms).
