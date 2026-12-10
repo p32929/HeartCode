@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.144 (2026-12-10)
+
+- **A paste of more than 5 lines is saved to a file**: `~/.heart/outputs/pastes/paste-2026-12-10-23-13-59.txt`,
+  and the box shows `[Pasted 1001 lines: ~/.heart/outputs/pastes/paste-….txt]`. That goes in the message
+  as it is and the model reads the file (no asking: it's one of HeartCode's saved outputs). Backspace right
+  after one removes it whole; 5 lines or fewer go in as text.
+
 ## 0.1.143 (2026-12-10)
 
 - **A big paste shows as `[Pasting ~N lines…]` from its first piece**, counting up, and `[Pasted ~N lines]`

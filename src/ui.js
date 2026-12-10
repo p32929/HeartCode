@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import os from 'node:os'
 import { log } from './log.js'
 import { HOME } from './config.js'
 import { listen, transcribePcm, voiceProblem, engineOf } from './voice.js'
@@ -1162,7 +1163,6 @@ export class UI {
     // Our own line queue, so piped input isn't lost between questions.
     this.rl.on('line', (l) => {
       if (this.sent !== undefined) [l, this.sent] = [this.sent, undefined] // readline mangles multi-line text
-      l = this.unpaste(l)
       const w = this.waiters.shift()
       w ? w(l) : this.queue.push(l)
     })
@@ -1606,7 +1606,7 @@ export class UI {
       put(r + 1, i < 0 ? head[r] : i < avail ? (view[i] ?? '') : bottom[i - avail])
     }
     // the input and what's under it, every time: readline clears from the cursor down on its own (Enter)
-    const marked = (line) => [...(this.pastes?.keys() ?? []), ...(this.pasteShow ? [this.pasteShow] : [])].reduce((l, k) => l.split(k).join(c.select(k)), line) // a paste's label stands out
+    const marked = (line) => [...(this.pastes ?? []), ...(this.pasteShow ? [this.pasteShow] : [])].reduce((l, k) => l.split(k).join(c.select(k)), line) // a paste's label stands out
     box.forEach((line, i) => put(inputTop + i, marked(line), true))
     below.forEach((line, i) => put(inputTop + inputRows + i, line, true))
     ;[this.frame0, this.frameOverlay, this.frameSize] = [frame, overlay, `${rows}x${cols}`]
@@ -1683,7 +1683,7 @@ export class UI {
       if (this.recording) return this.recording.key(key, bound) // voice: Space, Enter, Esc; the rest waits
       if (key.name === 'backspace' && !key.meta && !this.pasting && !this.menu.pick && this.pastes?.size) {
         const before = rl.line.slice(0, rl.cursor)
-        const label = [...this.pastes.keys()].find((l) => before.endsWith(l))
+        const label = [...this.pastes].find((l) => before.endsWith(l))
         if (label) {
           rl.line = before.slice(0, -label.length) + rl.line.slice(rl.cursor)
           rl.cursor -= label.length
@@ -1967,7 +1967,7 @@ export class UI {
       rl.cursor = 0
       m.items = []
       m.off = null
-      if (line && !this.onNow?.(line)) this.ahead.push(this.unpaste(line)) // a command that leaves the conversation alone runs now, beside the task (onNow); the rest when it's done (the queue)
+      if (line && !this.onNow?.(line)) this.ahead.push(line) // a command that leaves the conversation alone runs now, beside the task (onNow); the rest when it's done (the queue)
       return this.render()
     }
     if (['up', 'down', 'tab'].includes(key.name) || key.name === 'paste-start' || key.name === 'paste-end') {
@@ -1996,22 +1996,30 @@ export class UI {
     return this.menu.on ? this.refreshMenu() : this.render()
   }
 
-  // A big paste (over INPUT_ROWS lines, or 2000 characters) shows in the box as "[Pasted ~985 lines]";
-  // the text itself goes in its place when it's sent (unpaste). Backspace right after one takes it whole.
+  // A paste of more than 5 lines (or 2000 characters) is saved to a file (~/.heart/outputs/pastes, which
+  // the model reads without asking) and the box shows "[Pasted 985 lines: <file>]": the message carries
+  // that, the model reads the file. Backspace right after one takes it whole. Not saved: the text, as is.
   #pasteLabel(text) {
     const n = text.split('\n').length
-    if (n <= INPUT_ROWS && text.length <= 2000) return text
-    this.pastes ??= new Map()
-    const base = n > 1 ? `~${n} lines` : `~${text.length} characters`
-    let label = `[Pasted ${base}]`
-    for (let k = 2; this.pastes.has(label) && this.pastes.get(label) !== text; k++) label = `[Pasted #${k} ${base}]`
-    this.pastes.set(label, text)
+    if (n <= 5 && text.length <= 2000) return text
+    let file
+    try {
+      const dir = path.join(HOME, 'outputs', 'pastes')
+      fs.mkdirSync(dir, { recursive: true })
+      const d = new Date()
+      const stamp = `${d.getFullYear()}-${[d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join('-')}`
+      file = path.join(dir, `paste-${stamp}.txt`)
+      for (let k = 2; fs.existsSync(file); k++) file = path.join(dir, `paste-${stamp}-${k}.txt`)
+      fs.writeFileSync(file, text)
+    } catch (e) {
+      log('ui', `could not save the paste: ${e.message}`)
+      return text
+    }
+    const home = os.homedir()
+    const shown = file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file // ~/… : the model's read_file takes it
+    const label = `[Pasted ${n > 1 ? `${n} lines` : `${text.length} characters`}: ${shown}]`
+    ;(this.pastes ??= new Set()).add(label)
     return label
-  }
-  unpaste(line) {
-    if (!this.pastes?.size || typeof line !== 'string') return line
-    for (const [label, text] of this.pastes) line = line.split(label).join(text)
-    return line
   }
 
   // Commands and @files suggested while the model works (type-ahead), the same menu as at the prompt.
