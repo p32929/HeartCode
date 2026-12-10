@@ -109,7 +109,7 @@ setTheme()
 
 // keybindings.json: { "alt+g": "cycle_permissions", "alt+r": "/rewind", "shift+tab": "none" }.
 // Actions: stop, send_first, send_all, queue_mode, cycle_permissions, newline, clear_input, scroll_up, scroll_down (a page),
-// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, join_queue, voice, show_plan, background_log, new_tab,
+// scroll_line_up, scroll_line_down (3 lines), scroll_top, scroll_bottom, prev_message, next_message, clear_queue, join_queue, paste, voice, show_plan, background_log, new_tab,
 // close_tab, next_tab, prev_tab, tab_1…tab_9, none (turns a
 // built-in key off); anything else is sent as typed (a /command or a message). Ctrl+C stays Ctrl+C.
 // A key as people read it ("alt+shift+down" → "Alt+Shift+↓")
@@ -146,7 +146,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+v': 'paste', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -172,6 +172,18 @@ export function copyText(text) {
   for (const [cmd, ...args] of tools) if (spawnSync(cmd, args, { input: text, stdio: ['pipe', 'ignore', 'ignore'] }).status === 0) return 'system'
   process.stdout.write(`\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`)
   return 'osc'
+}
+
+// The system clipboard's text (pbpaste, PowerShell, wl-paste, xclip, xsel), read straight: a big paste
+// through the terminal can take a minute (macOS Terminal feeds it about 10 KB a second). null: none
+// worked (over SSH: none tried, the system's would be the remote machine's).
+export function clipboardText() {
+  const tools = overSsh ? [] : process.platform === 'darwin' ? [['pbpaste']] : process.platform === 'win32' ? [['powershell', '-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']] : [['wl-paste', '-n'], ['xclip', '-o', '-selection', 'clipboard'], ['xsel', '-b', '-o']]
+  for (const [cmd, ...args] of tools) {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] })
+    if (r.status === 0) return r.stdout.replace(/\r\n?/g, '\n')
+  }
+  return null
 }
 
 // The cells from…to (columns, to excluded) of a colored line, shown reversed (a selection).
@@ -260,7 +272,18 @@ function keyStream(input, onMouse) {
   let held = ''
   let timer
   const mouse = (m, b, x, y, end) => (onMouse?.(Number(b), Number(x), Number(y), end === 'm'), '')
-  const send = (text) => (text = text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse)) && proxy.write(legacyKeys(text))
+  let marked = false // inside a paste the terminal marked (bracketed paste)
+  const send = (text) => {
+    text = legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse))
+    if (!text) return
+    const at = Math.max(text.lastIndexOf('\x1b[200~'), text.lastIndexOf('\x1b[201~'))
+    if (at >= 0) marked = text.startsWith('\x1b[200~', at)
+    // A paste the terminal didn't mark arrives as typed keys: a redraw each (megabytes to the terminal,
+    // which froze it), and each line sent on its Enter. Several characters at once, no control key
+    // among them, are a paste; a typed line with its Enter (a script typing) stays as it is.
+    else if (!marked && text.length > 1 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text) && !/^[^\r\n]*\r$/.test(text)) text = `\x1b[200~${text}\x1b[201~`
+    proxy.write(text)
+  }
   // bound to where it was made: a tab's keys are logged in that tab's log (src/log.js)
   input.on('data', AsyncLocalStorage.bind((d) => {
     clearTimeout(timer)
@@ -1674,18 +1697,21 @@ export class UI {
           const text = (this.pasteBuf ?? []).join('')
           this.pasteBuf = null
           this.pasting = false
-          if (text) {
-            rl.line = rl.line.slice(0, rl.cursor) + text + rl.line.slice(rl.cursor)
-            rl.cursor += text.length
-            this.histAt = -1
-          }
-          if (!this.asking) return this.#suggestWhileWorking()
-          this.menu.items = []
-          return this.menu.on ? this.refreshMenu() : this.render()
+          this.pasteSince = null
+          if (this.pasteNoted) (this.pasteNoted = 0), this.notice('')
+          return this.#pasted(text)
         }
         if (key.name !== 'paste-start') {
           const ch = key.name === 'return' || key.name === 'enter' ? '\n' : key.name === 'tab' ? '\t' : key.ctrl || key.meta ? '' : s ?? ''
           ;(this.pasteBuf ??= []).push(ch)
+          // a slow one (the terminal feeds it bit by bit): how far it is, now and then, so it doesn't look stuck
+          const now = Date.now()
+          this.pasteSince ??= now
+          if (now - this.pasteSince > 400 && now - (this.pasteNoted || 0) > 250) {
+            this.pasteNoted = now
+            const fast = this.keyFor('paste')
+            this.notice(`Pasting… ${Math.round(this.pasteBuf.length / 1024)} KB so far${fast ? ` · next time ${fast} pastes it at once` : ''}`, 60000)
+          }
           return
         }
       }
@@ -1954,6 +1980,19 @@ export class UI {
     this.#suggestWhileWorking()
   }
 
+  // Pasted text into the box at the cursor (a paste's end, or the clipboard read straight): one redraw.
+  #pasted(text) {
+    const rl = this.rl
+    if (text) {
+      rl.line = rl.line.slice(0, rl.cursor) + text + rl.line.slice(rl.cursor)
+      rl.cursor += text.length
+      this.histAt = -1
+    }
+    if (!this.asking) return this.#suggestWhileWorking()
+    this.menu.items = []
+    return this.menu.on ? this.refreshMenu() : this.render()
+  }
+
   // Commands and @files suggested while the model works (type-ahead), the same menu as at the prompt.
   #suggestWhileWorking() {
     const rl = this.rl
@@ -2034,6 +2073,12 @@ export class UI {
       case 'prev_message':
       case 'next_message':
         return this.jumpMessage(what === 'prev_message' ? -1 : 1)
+      case 'paste': {
+        if (m.pick) return
+        const text = clipboardText()
+        if (text == null) return this.notice(overSsh ? "Over SSH there's no clipboard to read: paste with your terminal's own key" : "Couldn't read the clipboard", 3000)
+        return this.#pasted(text)
+      }
     }
     if (!this.asking) {
       if (!this.onNow?.(what)) this.ahead.push(what) // a command that can run beside the task runs now, as typed would

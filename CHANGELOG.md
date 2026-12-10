@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.137 (2026-12-10)
+
+- **Alt+V pastes the clipboard at once**: macOS Terminal feeds a paste to any program at about 10 KB a
+  second, so a big Cmd+V paste kept the terminal busy for a minute. Alt+V reads the clipboard itself
+  (pbpaste, PowerShell, wl-paste, xclip, xsel): 370 KB in under a second. Not over SSH.
+- **A slow paste says how far it is**: "Pasting… 37 KB so far", instead of looking stuck.
+- **A paste the terminal doesn't mark (no bracketed paste) is one paste**: it came as typed keys, a redraw
+  each (300 lines wrote 40 MB to the terminal and froze it), and each line was sent on its Enter. Now
+  it goes in the box at once (49 KB written), line breaks kept; a typed line with its Enter still sends.
+
 ## 0.1.136 (2026-12-10)
 
 - **A big paste shows at once**: each pasted character was a key press that redrew the box and looked up
