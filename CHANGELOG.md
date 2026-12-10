@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.143 (2026-12-10)
+
+- **A big paste shows as `[Pasting ~N lines…]` from its first piece**, counting up, and `[Pasted ~N lines]`
+  takes its place when it's in. macOS Terminal passes a paste on at 1 KB every 100 ms to every program
+  (its tty I/O thread does: 1024 bytes of a pending write, then a 0.1 s wait; the kernel pty takes 1022
+  of each in raw mode) and holds keys pressed meanwhile behind it; nothing a program writes or enables
+  changes that, so the 0.1.142 cursor save/restore per piece is gone.
+
 ## 0.1.142 (2026-12-10)
 
 - **A big paste in macOS Terminal should come in fast, as in opencode**: Terminal sends a paste in 1 KB
