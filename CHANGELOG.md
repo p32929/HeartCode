@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.141 (2026-12-10)
+
+- **A big paste shows when it's really in, as opencode's does**: since 0.1.138 it showed from the clipboard
+  after a moment while macOS Terminal was still passing the rest on (about 10 KB a second, to any program),
+  so keys pressed then waited seconds: it looked frozen. Now `[Pasted ~N lines]` appears when the paste
+  is done and you type straight on (measured: 0.4 s).
+
 ## 0.1.140 (2026-12-10)
 
 - **A big paste shows as `[Pasted ~985 lines]`** in the input (more than 10 lines, or 2000 characters),

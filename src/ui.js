@@ -174,18 +174,6 @@ export function copyText(text) {
   return 'osc'
 }
 
-// The system clipboard's text (pbpaste, PowerShell, wl-paste, xclip, xsel), read straight: a big paste
-// through the terminal can take a minute (macOS Terminal feeds it about 10 KB a second). null: none
-// worked (over SSH: none tried, the system's would be the remote machine's).
-export function clipboardText() {
-  const tools = overSsh ? [] : process.platform === 'darwin' ? [['pbpaste']] : process.platform === 'win32' ? [['powershell', '-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']] : [['wl-paste', '-n'], ['xclip', '-o', '-selection', 'clipboard'], ['xsel', '-b', '-o']]
-  for (const [cmd, ...args] of tools) {
-    const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] })
-    if (r.status === 0) return r.stdout.replace(/\r\n?/g, '\n')
-  }
-  return null
-}
-
 // The cells from…to (columns, to excluded) of a colored line, shown reversed (a selection).
 function highlight(line, from, to) {
   let col = 0
@@ -1705,28 +1693,14 @@ export class UI {
       // render and a menu lookup per character took minutes for a big paste)
       if (this.pasting && !this.menu.pick && !(key.ctrl && key.name === 'c')) {
         if (key.name === 'paste-end') {
-          const text = this.pasteClip == null ? (this.pasteBuf ?? []).join('') : '' // from the clipboard: in already
-          this.pasteBuf = this.pasteClip = null
+          const text = (this.pasteBuf ?? []).join('')
+          this.pasteBuf = null
           this.pasting = false
-          this.pasteTried = null
           return this.#pasted(text)
         }
         if (key.name !== 'paste-start') {
           const ch = key.name === 'return' || key.name === 'enter' ? '\n' : key.name === 'tab' ? '\t' : key.ctrl || key.meta ? '' : s ?? ''
-          if (this.pasteClip == null) (this.pasteBuf ??= []).push(ch)
-          // A big one: macOS Terminal feeds a paste about 10 KB a second (a minute for 500 KB). The
-          // clipboard, read straight, holds the same: in at once when it starts as the paste does; the
-          // rest of the feed let go (keys you press come after it: the terminal holds them). (Over SSH, or a paste that isn't the clipboard: as it comes.)
-          if (this.pasteBuf?.length === 2048 && !this.pasteTried) {
-            this.pasteTried = true
-            const got = this.pasteBuf.join('')
-            const clip = clipboardText()
-            if (clip?.length > got.length && clip.startsWith(got)) {
-              this.pasteClip = clip
-              this.pasteBuf = null
-              this.#pasted(clip)
-            }
-          }
+          ;(this.pasteBuf ??= []).push(ch)
           return
         }
       }
