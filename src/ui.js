@@ -1397,6 +1397,7 @@ export class UI {
   // The conversation scrolls (rows up, negative: down); the tabs, the input and the status bar stay.
   scrollBy(n) {
     if (!this.full || this.out.hidden) return
+    if (n > 0 && !this.viewAt?.top) return // the top already shows: nothing up there
     this.scroll = Math.max(0, this.scroll + n) // Infinity: the top (render keeps it in range)
     this.render()
   }
@@ -1428,7 +1429,7 @@ export class UI {
   // The wheel: a line per event when they come in a stream (a trackpad, a wheel spun fast), three for a
   // lone notch; the screen drawn once a frame however many come (each its own drawing was jerky)
   #wheel(dir) {
-    if (!this.full || this.out.hidden) return
+    if (!this.full || this.out.hidden || (dir > 0 && !this.viewAt?.top)) return // the top already shows: nothing up there
     const now = Date.now()
     const step = now - (this.wheelAt ?? 0) < 60 ? 1 : 3
     this.wheelAt = now
@@ -1614,7 +1615,7 @@ export class UI {
     ;[this.rowsWere, this.rowsCols] = [all.length, cols]
     if (this.landTop != null) (this.scroll = Math.max(0, all.length - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
     this.scroll = Math.min(this.scroll, Math.max(0, all.length - avail))
-    if (belowAt >= 0 && this.scroll) bottom[belowAt + gap] = held()
+    if (belowAt >= 0) bottom[belowAt + gap] = this.scroll ? held() : '' // all of it fits after all: no "lines below"
     const top = Math.max(0, all.length - avail - this.scroll)
     const view = all.slice(top, top + avail)
     this.viewAt = { top, first: head.length, avail, count: view.length } // where the conversation is, for the mouse

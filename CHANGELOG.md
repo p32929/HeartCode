@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.156 (2026-12-12)
+
+- **No "lines below" with nothing to scroll**: the wheel (or a scroll-up key) with the whole conversation
+  already on screen does nothing, instead of showing "↓ 3 lines below · held here for reading".
+
 ## 0.1.155 (2026-12-12)
 
 - **Dropped screenshots go in quoted too**: macOS puts a narrow space (U+202F) before "PM" in screenshot names,
