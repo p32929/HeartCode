@@ -501,17 +501,18 @@ const short = (ms) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
 }
 
-// Streams text as an indented, word-wrapped block: "<marker>first line\n  next line".
-// Leading/trailing blank lines are dropped; runs of blank lines collapse to one.
 // A file dropped on the terminal arrives as text: "\ "-escaped (Terminal), quoted or plain. When the whole
 // paste is existing files or folders, they become '…' each, a space after the last; else undefined.
 export function droppedPaths(text) {
-  const parts = text.trim().match(/(?:'[^']*'|"[^"]*"|\\.|[^\s'"\\])+/g)
+  const parts = text.trim().match(/(?:'[^']*'|"[^"]*"|\\.|[^ \t\r\n'"\\])+/g) // only ASCII blanks split: macOS names hold U+202F (" PM.png")
   if (!parts || parts.join(' ').length > 4000) return
   const files = parts.map((p) => p.replace(/'([^']*)'|"([^"]*)"|\\([ !"#$&'()*,;<=>?@[\]^`{|}~])/g, (m, a, b, c) => a ?? b ?? c ?? m))
   if (!files.every((f) => (path.isAbsolute(f) || f.startsWith('~/')) && fs.existsSync(f.replace(/^~(?=\/)/, os.homedir())))) return
   return files.map((f) => (f.includes("'") ? `"${f}"` : `'${f}'`)).join(' ') + ' '
 }
+
+// Streams text as an indented, word-wrapped block: "<marker>first line\n  next line".
+// Leading/trailing blank lines are dropped; runs of blank lines collapse to one.
 
 export class Block {
   constructor(write, { marker = '  ', markerStyle = (x) => x, style = (x) => x, width = (process.stdout.columns || 100) - 1 } = {}) {

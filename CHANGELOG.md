@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.155 (2026-12-12)
+
+- **Dropped screenshots go in quoted too**: macOS puts a narrow space (U+202F) before "PM" in screenshot names,
+  which split the path in two, so it stayed "\ "-escaped. Only normal spaces separate dropped files now.
+
 ## 0.1.154 (2026-12-12)
 
 - **Dropped files go in quoted**: a file or folder dragged into the prompt (Terminal sends it with "\ " for
