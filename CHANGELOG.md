@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.148 (2026-12-11)
+
+- **A big Cmd+V paste in macOS Terminal says to use Ctrl+V**: Terminal handles Cmd+V itself (HeartCode
+  never sees the key, so it can't be blocked) and feeds the text slowly, holding your keys; when one
+  comes in, a line under the box says Ctrl+V pastes at once.
+
 ## 0.1.147 (2026-12-11)
 
 - **Ctrl+V pastes the clipboard at once**, as in opencode and Claude Code: HeartCode reads it itself

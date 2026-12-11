@@ -1187,7 +1187,7 @@ export class UI {
   #rl() {
     if (this.rl) return this.rl
     const terminal = Boolean(this.input.isTTY && this.out.isTTY)
-    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a), (text) => !this.menu.pick && (this.#pasted(text), true)) : this.input
+    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a), (text) => !this.menu.pick && (this.#pasted(text), this.notice("Ctrl+V pastes at once · with Cmd+V, Terminal sends the text slowly and holds your keys until it's in", 15000), true)) : this.input
     // escapeCodeTimeout: how long a lone Esc waits to be the start of a key's sequence. Readline's
     // 500ms made Esc Esc and a letter typed right after one Alt+letter: the letter was lost and the
     // input not cleared. Sequences come in one piece (and keyStream holds a split one for 50ms).
