@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.149 (2026-12-11)
+
+- **Set up several models at once** (Models page): tick the models (or Select all), press **Set up...**
+  in the bar, and set helper on/off, each job, tool calls, thinking, images, streaming and the context
+  window for all of them in one go. A field left on "keep" stays as it is on each model (it says all on,
+  all off or mixed); helpers are saved in one go, the abilities as the single Edit does.
+
 ## 0.1.148 (2026-12-11)
 
 - **A big Cmd+V paste in macOS Terminal says to use Ctrl+V**: Terminal handles Cmd+V itself (HeartCode

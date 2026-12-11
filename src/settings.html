@@ -626,6 +626,12 @@
   .mt-line .count { white-space: nowrap; }
   .mt-sets[inert], .mt-row[inert], .mt-hwrap[inert], .mt-actions[inert], .mt-actions > [inert] { opacity: .5; transition: opacity .15s; }
   .mt-line .count b { color: var(--text); }
+  /* Set up the selected models at once: a field a row, its choice (keep / on / off) at the right */
+  #mb-body { display: grid; grid-template-columns: 1fr minmax(120px, 46%); gap: 8px 14px; align-items: center; margin-top: 12px; }
+  #mb-body .g { grid-column: 1 / -1; margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  #mb-body label { font-size: 13.5px; }
+  @media (max-width: 560px) { #mb-body { grid-template-columns: 1fr; gap: 4px; } #mb-body select, #mb-body input { margin-bottom: 6px; } }
+  #mb-body select, #mb-body input { height: 32px; width: 100%; padding-top: 0; padding-bottom: 0; }
   .mt-hpick .mt-pickbar { grid-column: 3 / -1; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
   .mt-hpick { background: var(--brand-soft); }
   .mt-h.mt-hpick .mt-pickbar > button, .mt-h.mt-hpick .mt-pickbar > .tmenu > button { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--panel) !important; color: var(--text); font-size: 12.5px; font-weight: 500; }
@@ -1163,6 +1169,14 @@
     <label class="opt"><div class="t"><b>Images</b><span>Reads screenshots and pictures.</span></div><span class="sw"><input type="checkbox" id="ms-images"><i></i></span></label>
     <label class="opt"><div class="t"><b>Streaming</b><span>Its reply shows as it's written. Off: all at once at the end.</span></div><span class="sw"><input type="checkbox" id="ms-stream"><i></i></span></label>
     <div class="actions"><button id="ms-cancel" type="button">Cancel</button><button class="primary" id="ms-save" type="button">Save</button></div>
+  </form>
+</dialog>
+<dialog id="mb" aria-labelledby="mb-title">
+  <form>
+    <h2 id="mb-title"></h2>
+    <p class="sub">Only what you set changes: a field left on "keep" stays as it is on each model.</p>
+    <div id="mb-body"></div>
+    <div class="actions"><button id="mb-cancel" type="button">Cancel</button><button class="primary" id="mb-save" type="button">Apply</button></div>
   </form>
 </dialog>
 <dialog id="p-form" aria-labelledby="p-title">
@@ -2206,6 +2220,66 @@ async function lookUp(t, { models = false } = {}) {
   return r
 }
 
+// Set up the selected models at once: each field is keep (as it is on each), on or off; the
+// context window a number or empty (keep). Helpers go in one save, the abilities one /api/model-setup a model.
+const BULK = [['tools', 'Tool calls', (x) => (x.mode ? x.mode === 'tools' : true)], ['thinking', 'Thinking', (x) => Boolean(x.thinking)], ['images', 'Images', (x) => Boolean(x.vision)], ['stream', 'Streaming', (x) => x.stream !== false]]
+let bulkFor = []
+function openBulk(list) {
+  bulkFor = list
+  $('mb-title').textContent = `Set up ${list.length} model${list.length === 1 ? '' : 's'}`
+  // keep, with what they have now: "all on", "all off" or "mixed"
+  const pick = (id, label, vals) => {
+    const said = vals.every(Boolean) ? 'all on' : !vals.some(Boolean) ? 'all off' : 'mixed'
+    return [h('label', { for: id, textContent: label }), h('select', { id }, [['', `keep (${said})`], ['1', 'on'], ['0', 'off']].map(([v, t]) => h('option', { value: v, textContent: t })))]
+  }
+  const mine = helpers()
+  const ctx = [...new Set(list.map((t) => t.tested?.set?.context ?? null))]
+  put($('mb-body'),
+    h('div', { className: 'g', textContent: 'Helper' }),
+    ...pick('mb-on', 'Is a helper', list.map((t) => Boolean(mine[keyOf(t)]))),
+    ...Object.entries(S.jobs ?? {}).flatMap(([j, [label]]) => pick(`mb-job-${j}`, `Picked for ${label}`, list.map((t) => Boolean(mine[keyOf(t)]?.includes(j))))),
+    h('div', { className: 'g', textContent: 'What they can do' }),
+    ...BULK.flatMap(([k, label, of]) => pick(`mb-${k}`, label, list.map((t) => of(t.tested ?? {})))),
+    h('label', { for: 'mb-context', textContent: 'Context window (tokens)' }),
+    h('input', { type: 'number', id: 'mb-context', min: 512, step: 1, placeholder: ctx.length > 1 ? 'keep (mixed)' : ctx[0] ? `keep (${ctx[0].toLocaleString()})` : 'keep (as found)' }))
+  $('mb').showModal()
+}
+$('mb-cancel').onclick = (e) => (e.preventDefault(), $('mb').close())
+$('mb').querySelector('form').onsubmit = (e) => (e.preventDefault(), $('mb-save').click())
+$('mb-save').onclick = async (e) => {
+  e.preventDefault()
+  const val = (id) => ($(id).value === '' ? null : $(id).value === '1')
+  const raw = $('mb-context').value.trim()
+  if (raw && !(Number.isInteger(Number(raw)) && Number(raw) >= 512)) return toast('the context window: a whole number of tokens, 512 or more, or empty', true)
+  const list = bulkFor
+  const on = val('mb-on')
+  const jobs = Object.keys(S.jobs ?? {}).map((j) => [j, val(`mb-job-${j}`)]).filter(([, v]) => v !== null)
+  const abil = BULK.map(([k]) => [k, val(`mb-${k}`)]).filter(([, v]) => v !== null)
+  $('mb').close()
+  if (on !== null || jobs.length) { // one save for all: a job picked makes it a helper, "not a helper" drops its jobs
+    const next = { ...helpers() }
+    for (const t of list) {
+      const k = keyOf(t)
+      let js = on === false ? undefined : next[k]
+      if (on !== false && jobs.length) js = [...new Set([...(js ?? []), ...jobs.filter(([, v]) => v).map(([j]) => j)])].filter((j) => !jobs.some(([x, v]) => x === j && !v))
+      if (on === true && !js) js = []
+      js ? (next[k] = js) : delete next[k]
+    }
+    await saveHelpers(next, [], `${list.length} model${list.length === 1 ? '' : 's'}: helpers saved`)
+  }
+  if (abil.length || raw) {
+    let last, failed = 0
+    for (const t of list) {
+      const x = t.tested
+      if (!x) { failed++; continue } // not looked up yet: what it has now isn't known
+      const body = { provider: t.provider, model: t.model, context: raw ? Number(raw) : x.set?.context ?? null }
+      for (const [k, , of] of BULK) body[k] = abil.find(([a]) => a === k)?.[1] ?? of(x)
+      try { last = await api('/api/model-setup', body) } catch (err) { failed++; toast(`${t.model}: ${err.message}`, true) }
+    }
+    if (last) render(last)
+    toast(`${list.length - failed} model${list.length - failed === 1 ? '' : 's'} saved${failed ? `, ${failed} not` : ''}`, failed > 0 && !last)
+  }
+}
 // The model's setup: a window over the page (nothing on it moves). Its context window (empty: as
 // found; Measure asks the server) and what it can do; saved above what models.dev says.
 let setupFor = null
@@ -3068,6 +3142,7 @@ function drawMine(s) {
         h('div', { className: 'mt-pickbar' },
           h('b', { textContent: `${n(PICKED.size)} selected` }),
           h('button', { className: 'small', textContent: 'Test', disabled: testingAll, title: 'send each a short message to see that it really answers', onclick: () => tryAll(pickedList) }),
+          h('button', { className: 'small', textContent: 'Set up…', title: 'helper, jobs, tool calls, thinking, images, streaming and context window: set on all selected at once', onclick: () => openBulk(pickedList) }),
           h('button', { className: 'small', textContent: 'Move to top', title: 'put them at the top of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(true) }),
           h('button', { className: 'small', textContent: 'Move to bottom', title: 'put them at the bottom of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(false) }),
           h('button', { className: 'small danger', textContent: 'Remove', onclick: removePicked }),
