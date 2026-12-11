@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.151 (2026-12-11)
+
+- **Test all is much faster**: a provider's models are tested 8 at a time (was one at a time, so a
+  provider with 700 models took hours), up to 96 tests at once in all; a provider that says it's busy (429)
+  pauses as before and is then tested with fewer at a time. A test no longer retries a 429 or a server error
+  quietly for seconds: a dead model (refused key, no credit, no such model) now ends at once with its real
+  reason, not "no answer within 19 seconds". 80 models on 4 providers: 382s before, 103s now.
+
 ## 0.1.150 (2026-12-11)
 
 - **Add CLIs opens with nothing ticked**: the installed CLIs are no longer ticked for you. **Select all**

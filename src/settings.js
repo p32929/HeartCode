@@ -306,7 +306,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     const t0 = Date.now()
     try {
       const signal = stop ? AbortSignal.any([AbortSignal.timeout(testWait()), stop]) : AbortSignal.timeout(testWait())
-      const r = await c.chat({ messages: [{ role: 'user', content: prompt('tests/hello') }], stream: true }, { signal })
+      const r = await c.chat({ messages: [{ role: 'user', content: prompt('tests/hello') }], stream: true }, { signal, once: true })
       const reply = (r.content || '').trim()
       if (!reply && !r.toolCalls.length) return { ok: false, kind: 'empty', ms: Date.now() - t0, error: `it answered with nothing${r.usage?.completion_tokens ? ` (${r.usage.completion_tokens} tokens it said it wrote)` : ''}` }
       const ms = Date.now() - t0
@@ -324,7 +324,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     const tools = TOOL_DEFS.filter((f) => f.name === 'write_file').map((f) => ({ type: 'function', function: f }))
     try {
       const signal = stop ? AbortSignal.any([AbortSignal.timeout(testWait()), stop]) : AbortSignal.timeout(testWait())
-      const r = await c.chat({ messages: [{ role: 'user', content: prompt('tests/tool-check') }], tools, stream: true }, { signal })
+      const r = await c.chat({ messages: [{ role: 'user', content: prompt('tests/tool-check') }], tools, stream: true }, { signal, once: true })
       const call = r.toolCalls.find((x) => x.function.name === 'write_file')
       if (!call) return { toolsOk: false, toolsWhy: r.toolCalls.length ? `it called ${r.toolCalls[0].function.name} instead of write_file` : `it answered in text instead of calling the tool: "${clip((r.content || '').trim(), 80)}"` }
       let a
@@ -349,14 +349,15 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     emit('tested', { key, result })
     return result
   }
-  // The run going now: every provider at once (at most TEST_AT_ONCE tests running), and from each one model at a time (testOrder: "auto",
+  // The run going now: every provider at once (at most TEST_AT_ONCE tests running), and from each several models at a time (PER_PROVIDER; testOrder: "auto",
   // then "free", then the rest). A provider that says it's busy (429)
   // isn't a result about the model: that provider pauses (as long
   // as it asks, else 15s, 30s… up to 2 minutes), and the model is tried again later; it's kept as
   // a 429 only after the provider refused it RATE_TRIES times. A model taken off your list while
   // it runs isn't tested. Stop: each provider finishes the one it's on.
   const RATE_TRIES = 4
-  const TEST_AT_ONCE = 10 // tests at the same time in a run: one per provider, at most this many
+  const TEST_AT_ONCE = 96 // tests at the same time in a run, all providers together
+  const PER_PROVIDER = 8 // at the same time on one provider; halved each time it says 429 (a pause as well)
   let run = null
   const runState = () => ({
     total: run.total, done: run.done, good: run.good, each: run.each, busy: [...run.busy.keys()], now: [...run.now], stopping: run.stopping, some: run.some, started: run.started,
@@ -371,11 +372,11 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   async function startRun(list, some) {
-    // one model at a time from each provider; the providers side by side
-    run = { total: list.length, done: 0, good: 0, each: 1, busy: new Map(), now: new Set(), pending: new Set(list.map((t) => `${t.provider}/${t.model}`)), stopping: false, some, started: Date.now(), providers: new Map(), cancel: new AbortController() }
+    // several models at a time from each provider; the providers side by side
+    run = { total: list.length, done: 0, good: 0, each: PER_PROVIDER, busy: new Map(), now: new Set(), pending: new Set(list.map((t) => `${t.provider}/${t.model}`)), stopping: false, some, started: Date.now(), providers: new Map(), cancel: new AbortController() }
     emit('testrun', runState())
     for (const t of list) {
-      if (!run.providers.has(t.provider)) run.providers.set(t.provider, { queue: [], until: 0, pausedAt: 0, backoff: 15_000, refused: new Map() })
+      if (!run.providers.has(t.provider)) run.providers.set(t.provider, { queue: [], until: 0, pausedAt: 0, backoff: 15_000, active: 0, limit: PER_PROVIDER, refused: new Map() })
       run.providers.get(t.provider).queue.push(t)
     }
     for (const p of run.providers.values()) p.queue.sort(testOrder)
@@ -386,14 +387,17 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     const slot = () => (using < TEST_AT_ONCE ? (using++, Promise.resolve()) : new Promise((r) => queue.push(r)))
     const free = () => (queue.length ? queue.shift()() : using--)
     // a provider's worker: its next model, while there's one
-    const worker = async (provider) => {
+    const worker = async (provider, n) => {
       const p = run.providers.get(provider)
-      while (!run.stopping && p.queue.length) {
-        if (p.until > Date.now()) {
-          await wait(Math.min(200, p.until - Date.now()))
+      // goes on while a model is queued, or one being tested may come back (429): then it is queued again
+      while (!run.stopping && (p.queue.length || p.active)) {
+        if (n >= p.limit || !p.queue.length || p.until > Date.now()) {
+          await wait(p.until > Date.now() ? Math.min(200, p.until - Date.now()) : 100)
           continue
         }
         const t = p.queue.shift()
+        p.active++
+        try {
         const key = `${t.provider}/${t.model}`
         if (!inMine(key)) {
           run.pending.delete(key)
@@ -413,7 +417,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
         const r = await tryOne(t, run.cancel.signal).finally(free)
         run.now.delete(`${t.provider} ${t.model}`)
         if (r.stopped) break // Stop: not a result (its last one stays)
-        run.busy.delete(provider)
+        if (p.active === 1) run.busy.delete(provider)
         if (r.status === 429) {
           const times = (p.refused.get(key) ?? 0) + 1
           p.refused.set(key, times)
@@ -422,6 +426,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
             p.pausedAt = Date.now()
             p.until = Date.now() + Math.min(120_000, r.retryAfter > 0 ? r.retryAfter * 1000 : p.backoff)
             p.backoff = Math.min(120_000, p.backoff * 2)
+            p.limit = Math.max(1, p.limit >> 1)
           }
           log('test', `${provider} is busy (429): pausing ${Math.round((p.until - Date.now()) / 1000)}s${times < RATE_TRIES ? `; ${t.model} again later` : ''}`)
           if (times < RATE_TRIES) {
@@ -436,10 +441,13 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
         run.done++
         if (r.ok) run.good++
         emit('testrun', runState())
+        } finally {
+          p.active--
+        }
       }
     }
     try {
-      await Promise.all([...run.providers.keys()].map((provider) => worker(provider)))
+      await Promise.all([...run.providers.keys()].flatMap((provider) => Array.from({ length: PER_PROVIDER }, (_, n) => worker(provider, n))))
     } finally {
       clearInterval(ticker)
       const over = { ...runState(), over: true }
