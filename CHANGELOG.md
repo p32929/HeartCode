@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.146 (2026-12-11)
+
+- **A paste in macOS Terminal: the clipboard saved to a file, one label, nothing else**: when a paste
+  starts, HeartCode takes the clipboard, saves it and shows `[Pasted N lines: …]` at once; the rest of
+  Terminal's slow feed is dropped quietly (no counter, no text, no extra labels). The 0.1.145 trick
+  (dropping the feed in the kernel) is gone: Terminal kept sending, and the rest came in as pieces.
+
 ## 0.1.145 (2026-12-11)
 
 - **A big paste in macOS Terminal is in at once, and you type straight on**: Terminal hands a paste over

@@ -251,7 +251,7 @@ export function legacyKeys(text) {
 
 // The terminal's input, passed through legacyKeys (holding back a sequence split across reads).
 // Mouse reports (SGR, full screen turns them on) are taken out, to onMouse(button, x, y, released).
-function keyStream(input, onMouse) {
+function keyStream(input, onMouse, onPaste) {
   const proxy = new PassThrough()
   proxy.isTTY = true
   proxy.setRawMode = (on) => input.setRawMode?.(on)
@@ -262,22 +262,24 @@ function keyStream(input, onMouse) {
   let timer
   const mouse = (m, b, x, y, end) => (onMouse?.(Number(b), Number(x), Number(y), end === 'm'), '')
   let marked = false // inside a paste the terminal marked (bracketed paste)
-  let skip = null // the rest of a paste taken from the clipboard (fastPaste): dropped as it comes in
+  let skip = null // the rest of a paste taken from the clipboard (clipPaste): dropped until its end
   const send = (text) => {
     text = legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse))
-    if (skip && text) {
+    if (skip) {
+      clearTimeout(skip)
       const end = text.indexOf('\x1b[201~')
-      if (end >= 0) (text = text.slice(end + 6)), (skip = null)
-      else if (text.length > 3 && skip.includes(text.replace(/\r/g, '\n'))) text = ''
+      if (end < 0) return (skip = setTimeout(() => (skip = null), 1000)) // ends with ESC[201~ (or 1 s of nothing)
+      text = text.slice(end + 6)
+      skip = null
     }
     if (!text) return
     const start = text.indexOf('\x1b[200~')
     if (start >= 0 && !text.includes('\x1b[201~', start)) {
-      const clip = fastPaste(text.slice(start + 6))
-      if (clip !== null) {
-        skip = clip
-        setTimeout(() => (skip = null), 1000).unref()
-        return proxy.write(`${text.slice(0, start)}\x1b[200~${clip}\x1b[201~`)
+      const clip = clipPaste(text.slice(start + 6))
+      if (clip !== null && onPaste?.(clip)) {
+        if (start) proxy.write(text.slice(0, start))
+        skip = setTimeout(() => (skip = null), 1000)
+        return
       }
     }
     const at = Math.max(text.lastIndexOf('\x1b[200~'), text.lastIndexOf('\x1b[201~'))
@@ -304,31 +306,13 @@ function keyStream(input, onMouse) {
   return proxy
 }
 
-// macOS Terminal passes a paste on 1 KB every 100 ms, holding keys pressed meanwhile behind it (a
-// 100 KB paste: 10 s with no typing). When one starts (`first`: what came after ESC[200~) and it is the
-// clipboard's start, the clipboard is the paste, at once; and for 150 ms the tty is put in canonical
-// mode, where the kernel takes every write (the overflow dropped), so Terminal sends the rest at once
-// and the keys after it come straight. Returns the text, or null (elsewhere, or not the clipboard).
-function fastPaste(first) {
-  if (process.platform !== 'darwin' || process.env.TERM_PROGRAM !== 'Apple_Terminal' || !process.stdin.isTTY) return null
-  const run = (cmd, args) => spawnSync(cmd, args, { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' })
-  const clip = run('pbpaste', []).stdout?.replace(/\r\n?/g, '\n')
-  if (!clip || !clip.startsWith(first.replace(/\r/g, '\n'))) return null
-  const saved = run('stty', ['-g']).stdout?.trim()
-  if (!saved || run('stty', ['icanon', '-icrnl', '-imaxbel', '-echo', '-isig', '-iexten']).status !== 0) return clip
-  setTimeout(() => {
-    run('stty', [saved])
-    // what canonical mode kept (up to 1 KB of the paste) is read away here: nothing wakes the reader
-    // for it, and a full queue holds every key after it
-    try {
-      const fd = fs.openSync('/dev/tty', fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
-      try {
-        while (fs.readSync(fd, Buffer.alloc(4096)) > 0);
-      } catch {}
-      fs.closeSync(fd)
-    } catch {}
-  }, 150).unref()
-  return clip
+// macOS Terminal passes a paste on 1 KB every 100 ms (16,000 lines: minutes), to any program. When one
+// starts (`first`: what came after ESC[200~) and it is the clipboard's start, the clipboard is the paste:
+// taken at once, and the slow rest is dropped as it comes. Returns the text, or null (elsewhere, or not it).
+function clipPaste(first) {
+  if (process.platform !== 'darwin' || process.env.TERM_PROGRAM !== 'Apple_Terminal') return null
+  const clip = spawnSync('pbpaste', [], { encoding: 'utf8', maxBuffer: 1 << 30 }).stdout?.replace(/\r\n?/g, '\n')
+  return clip && clip.startsWith(first.replace(/\r/g, '\n')) ? clip : null
 }
 
 // Where each character of the input goes on screen: rows of at most `cols` cells, the prompt
@@ -1193,7 +1177,7 @@ export class UI {
   #rl() {
     if (this.rl) return this.rl
     const terminal = Boolean(this.input.isTTY && this.out.isTTY)
-    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a)) : this.input
+    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a), (text) => !this.menu.pick && (this.#pasted(text), true)) : this.input
     // escapeCodeTimeout: how long a lone Esc waits to be the start of a key's sequence. Readline's
     // 500ms made Esc Esc and a letter typed right after one Alt+letter: the letter was lost and the
     // input not cleared. Sequences come in one piece (and keyStream holds a split one for 50ms).
