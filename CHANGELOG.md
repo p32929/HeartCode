@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.153 (2026-12-11)
+
+- **Test all keeps its pace to the last model**: a provider that said 429 was cut to fewer tests at a
+  time and stayed there, so the end of a long run crawled (one model per timeout). It now grows back
+  after 10 quiet seconds, and when only a few providers are left they share the free slots (96 in all)
+  instead of 8 each. (A fake provider that rate-limits and hangs: 394s before, 98s now.)
+
 ## 0.1.152 (2026-12-11)
 
 - **Model lists are loaded only when you ask**: the Providers page no longer asks providers for their

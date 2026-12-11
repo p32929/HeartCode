@@ -357,7 +357,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // it runs isn't tested. Stop: each provider finishes the one it's on.
   const RATE_TRIES = 4
   const TEST_AT_ONCE = 96 // tests at the same time in a run, all providers together
-  const PER_PROVIDER = 8 // at the same time on one provider; halved each time it says 429 (a pause as well)
+  const PER_PROVIDER = 8 // at the same time on one provider to begin with; halved each time it says 429 (a pause as well), then grown back by each answer that isn't a 429 once it has been quiet 10s
+  const QUIET = 10_000
   let run = null
   const runState = () => ({
     total: run.total, done: run.done, good: run.good, each: run.each, busy: [...run.busy.keys()], now: [...run.now], stopping: run.stopping, some: run.some, started: run.started,
@@ -376,22 +377,29 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     run = { total: list.length, done: 0, good: 0, each: PER_PROVIDER, busy: new Map(), now: new Set(), pending: new Set(list.map((t) => `${t.provider}/${t.model}`)), stopping: false, some, started: Date.now(), providers: new Map(), cancel: new AbortController() }
     emit('testrun', runState())
     for (const t of list) {
-      if (!run.providers.has(t.provider)) run.providers.set(t.provider, { queue: [], until: 0, pausedAt: 0, backoff: 15_000, active: 0, limit: PER_PROVIDER, refused: new Map() })
+      if (!run.providers.has(t.provider)) run.providers.set(t.provider, { queue: [], until: 0, pausedAt: 0, backoff: 15_000, active: 0, limit: PER_PROVIDER, workers: 0, refused: new Map() })
       run.providers.get(t.provider).queue.push(t)
     }
     for (const p of run.providers.values()) p.queue.sort(testOrder)
-    const ticker = setInterval(() => run && Object.keys(runState().paused).length && emit('testrun', runState()), 1000) // the pauses counting down
+    // what one provider may have going: PER_PROVIDER, or its share of the free slots when few providers are left
+    const ceiling = () => Math.max(PER_PROVIDER, Math.floor(TEST_AT_ONCE / Math.max(1, [...run.providers.values()].filter((p) => p.queue.length || p.active).length)))
+    const pool = []
+    const ensure = () => {
+      const max = ceiling()
+      for (const [name, p] of run.providers) for (; !run.stopping && p.workers < Math.min(max, p.queue.length + p.active); ) pool.push(worker(name, p))
+    }
+    const ticker = setInterval(() => run && (ensure(), Object.keys(runState().paused).length && emit('testrun', runState())), 1000) // the pauses counting down; providers left alone given the free slots
     // the slots: a test takes one before it starts (a provider paused for a rate limit holds none)
     let using = 0
     const queue = []
     const slot = () => (using < TEST_AT_ONCE ? (using++, Promise.resolve()) : new Promise((r) => queue.push(r)))
     const free = () => (queue.length ? queue.shift()() : using--)
     // a provider's worker: its next model, while there's one
-    const worker = async (provider, n) => {
-      const p = run.providers.get(provider)
+    const worker = (provider, p) => (p.workers++, work(provider, p).finally(() => p.workers--))
+    const work = async (provider, p) => {
       // goes on while a model is queued, or one being tested may come back (429): then it is queued again
       while (!run.stopping && (p.queue.length || p.active)) {
-        if (n >= p.limit || !p.queue.length || p.until > Date.now()) {
+        if (p.active >= p.limit || !p.queue.length || p.until > Date.now()) {
           await wait(p.until > Date.now() ? Math.min(200, p.until - Date.now()) : 100)
           continue
         }
@@ -435,7 +443,10 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
             continue
           }
           r.error = `the provider kept saying it's busy (429), ${times} times with pauses between: try it again later`
-        } else if (r.ok) p.backoff = 15_000
+        } else {
+          if (r.ok) p.backoff = 15_000
+          if (Date.now() - p.pausedAt > QUIET && p.limit < ceiling()) p.limit++ // quiet since the last 429: more at once again
+        }
         await testOne(t, r)
         run.pending.delete(key)
         run.done++
@@ -447,7 +458,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       }
     }
     try {
-      await Promise.all([...run.providers.keys()].flatMap((provider) => Array.from({ length: PER_PROVIDER }, (_, n) => worker(provider, n))))
+      ensure()
+      while (pool.length) await Promise.all(pool.splice(0))
     } finally {
       clearInterval(ticker)
       const over = { ...runState(), over: true }
