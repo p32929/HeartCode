@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.145 (2026-12-11)
+
+- **A big paste in macOS Terminal is in at once, and you type straight on**: Terminal hands a paste over
+  1 KB every 0.1 s and holds your keys behind it (100 KB: 10 s frozen). Now, when one starts, HeartCode
+  takes the text from the clipboard, saves it to the file and shows `[Pasted N lines: …]` right away,
+  and has the terminal drop the rest of the slow feed, so the next key you press comes through.
+
 ## 0.1.144 (2026-12-10)
 
 - **A paste of more than 5 lines is saved to a file**: `~/.heart/outputs/pastes/paste-2026-12-10-23-13-59.txt`,

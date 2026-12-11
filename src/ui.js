@@ -262,9 +262,24 @@ function keyStream(input, onMouse) {
   let timer
   const mouse = (m, b, x, y, end) => (onMouse?.(Number(b), Number(x), Number(y), end === 'm'), '')
   let marked = false // inside a paste the terminal marked (bracketed paste)
+  let skip = null // the rest of a paste taken from the clipboard (fastPaste): dropped as it comes in
   const send = (text) => {
     text = legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse))
+    if (skip && text) {
+      const end = text.indexOf('\x1b[201~')
+      if (end >= 0) (text = text.slice(end + 6)), (skip = null)
+      else if (text.length > 3 && skip.includes(text.replace(/\r/g, '\n'))) text = ''
+    }
     if (!text) return
+    const start = text.indexOf('\x1b[200~')
+    if (start >= 0 && !text.includes('\x1b[201~', start)) {
+      const clip = fastPaste(text.slice(start + 6))
+      if (clip !== null) {
+        skip = clip
+        setTimeout(() => (skip = null), 1000).unref()
+        return proxy.write(`${text.slice(0, start)}\x1b[200~${clip}\x1b[201~`)
+      }
+    }
     const at = Math.max(text.lastIndexOf('\x1b[200~'), text.lastIndexOf('\x1b[201~'))
     if (at >= 0) marked = text.startsWith('\x1b[200~', at)
     // A paste the terminal didn't mark arrives as typed keys: a redraw each (megabytes to the terminal,
@@ -287,6 +302,33 @@ function keyStream(input, onMouse) {
   }))
   input.on('end', () => proxy.end())
   return proxy
+}
+
+// macOS Terminal passes a paste on 1 KB every 100 ms, holding keys pressed meanwhile behind it (a
+// 100 KB paste: 10 s with no typing). When one starts (`first`: what came after ESC[200~) and it is the
+// clipboard's start, the clipboard is the paste, at once; and for 150 ms the tty is put in canonical
+// mode, where the kernel takes every write (the overflow dropped), so Terminal sends the rest at once
+// and the keys after it come straight. Returns the text, or null (elsewhere, or not the clipboard).
+function fastPaste(first) {
+  if (process.platform !== 'darwin' || process.env.TERM_PROGRAM !== 'Apple_Terminal' || !process.stdin.isTTY) return null
+  const run = (cmd, args) => spawnSync(cmd, args, { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' })
+  const clip = run('pbpaste', []).stdout?.replace(/\r\n?/g, '\n')
+  if (!clip || !clip.startsWith(first.replace(/\r/g, '\n'))) return null
+  const saved = run('stty', ['-g']).stdout?.trim()
+  if (!saved || run('stty', ['icanon', '-icrnl', '-imaxbel', '-echo', '-isig', '-iexten']).status !== 0) return clip
+  setTimeout(() => {
+    run('stty', [saved])
+    // what canonical mode kept (up to 1 KB of the paste) is read away here: nothing wakes the reader
+    // for it, and a full queue holds every key after it
+    try {
+      const fd = fs.openSync('/dev/tty', fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+      try {
+        while (fs.readSync(fd, Buffer.alloc(4096)) > 0);
+      } catch {}
+      fs.closeSync(fd)
+    } catch {}
+  }, 150).unref()
+  return clip
 }
 
 // Where each character of the input goes on screen: rows of at most `cols` cells, the prompt
