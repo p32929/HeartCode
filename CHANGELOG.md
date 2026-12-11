@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.152 (2026-12-11)
+
+- **Model lists are loaded only when you ask**: the Providers page no longer asks providers for their
+  model lists when it opens or redraws (it showed what was saved), "Get from models.dev" no longer
+  re-asks them, and a provider that is switched off is never asked. Tick providers (the box on each
+  header) and press **Load models** in the bar to load just those lists (off ones are skipped). A provider
+  you add or change still loads its list once.
+
 ## 0.1.151 (2026-12-11)
 
 - **Test all is much faster**: a provider's models are tested 8 at a time (was one at a time, so a
