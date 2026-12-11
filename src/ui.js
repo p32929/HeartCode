@@ -503,6 +503,16 @@ const short = (ms) => {
 
 // Streams text as an indented, word-wrapped block: "<marker>first line\n  next line".
 // Leading/trailing blank lines are dropped; runs of blank lines collapse to one.
+// A file dropped on the terminal arrives as text: "\ "-escaped (Terminal), quoted or plain. When the whole
+// paste is existing files or folders, they become '…' each, a space after the last; else undefined.
+export function droppedPaths(text) {
+  const parts = text.trim().match(/(?:'[^']*'|"[^"]*"|\\.|[^\s'"\\])+/g)
+  if (!parts || parts.join(' ').length > 4000) return
+  const files = parts.map((p) => p.replace(/'([^']*)'|"([^"]*)"|\\([ !"#$&'()*,;<=>?@[\]^`{|}~])/g, (m, a, b, c) => a ?? b ?? c ?? m))
+  if (!files.every((f) => (path.isAbsolute(f) || f.startsWith('~/')) && fs.existsSync(f.replace(/^~(?=\/)/, os.homedir())))) return
+  return files.map((f) => (f.includes("'") ? `"${f}"` : `'${f}'`)).join(' ') + ' '
+}
+
 export class Block {
   constructor(write, { marker = '  ', markerStyle = (x) => x, style = (x) => x, width = (process.stdout.columns || 100) - 1 } = {}) {
     Object.assign(this, { write, marker, markerStyle, style, width: Math.max(20, width) })
@@ -2027,7 +2037,7 @@ export class UI {
   #pasted(text) {
     const rl = this.rl
     this.pasteNl = 0
-    text = this.#pasteLabel(text)
+    text = this.#pasteLabel(droppedPaths(text) ?? text)
     if (text) {
       rl.line = rl.line.slice(0, rl.cursor) + text + rl.line.slice(rl.cursor)
       rl.cursor += text.length

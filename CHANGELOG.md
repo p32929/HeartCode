@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.154 (2026-12-12)
+
+- **Dropped files go in quoted**: a file or folder dragged into the prompt (Terminal sends it with "\ " for
+  each space) is put in as '/path/with spaces.png', one per file, also when the terminal already quoted it;
+  a path with a single quote gets double quotes. A paste that is not all existing paths is unchanged.
+
 ## 0.1.153 (2026-12-11)
 
 - **Test all keeps its pace to the last model**: a provider that said 429 was cut to fewer tests at a
