@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.150 (2026-12-11)
+
+- **Add CLIs opens with nothing ticked**: the installed CLIs are no longer ticked for you. **Select all**
+  ticks the installed ones only (the ones to install stay as they are) and **Select none** clears them.
+
 ## 0.1.149 (2026-12-11)
 
 - **Set up several models at once** (Models page): tick the models (or Select all), press **Set up...**
