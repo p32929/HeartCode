@@ -166,6 +166,7 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     [voice ? 'Space' : '', 'voice: listens at once, Enter sends what was said (in an empty box)'],
     ['Enter', 'send · while it works, queue the message (commands like /help, /cost, /select_model run at once)'],
     ['Option+Enter or Shift+Enter', 'new line in the box (also while it works)'],
+    ['Ctrl+V', 'paste the clipboard at once (more than 5 lines: saved to a file)'],
     ['Esc', 'while it works: twice stops the task (the first closes the suggestions, if open) · ↑ in an empty box: the last queued message back into it'],
     ['Esc Esc', 'rewind to an earlier message (at the prompt)'],
     ['Shift+Tab', 'change what runs without asking (permissions)'],

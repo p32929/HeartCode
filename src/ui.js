@@ -175,6 +175,16 @@ export function copyText(text) {
   return 'osc'
 }
 
+// The system clipboard's text (pbpaste, PowerShell, wl-paste, xclip, xsel), or null (none, or over SSH).
+export function clipboardText() {
+  const tools = overSsh ? [] : process.platform === 'darwin' ? [['pbpaste']] : process.platform === 'win32' ? [['powershell', '-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']] : [['wl-paste', '-n'], ['xclip', '-o', '-selection', 'clipboard'], ['xsel', '-b', '-o']]
+  for (const [cmd, ...args] of tools) {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] })
+    if (r.status === 0) return r.stdout.replace(/\r\n?/g, '\n')
+  }
+  return null
+}
+
 // The cells from…to (columns, to excluded) of a colored line, shown reversed (a selection).
 function highlight(line, from, to) {
   let col = 0
@@ -311,7 +321,7 @@ function keyStream(input, onMouse, onPaste) {
 // taken at once, and the slow rest is dropped as it comes. Returns the text, or null (elsewhere, or not it).
 function clipPaste(first) {
   if (process.platform !== 'darwin' || process.env.TERM_PROGRAM !== 'Apple_Terminal') return null
-  const clip = spawnSync('pbpaste', [], { encoding: 'utf8', maxBuffer: 1 << 30 }).stdout?.replace(/\r\n?/g, '\n')
+  const clip = clipboardText()
   return clip && clip.startsWith(first.replace(/\r/g, '\n')) ? clip : null
 }
 
@@ -1707,6 +1717,12 @@ export class UI {
         return this.dialog.key?.(key, s), this.render()
       }
       if (this.recording) return this.recording.key(key, bound) // voice: Space, Enter, Esc; the rest waits
+      // Ctrl+V: the clipboard read straight (as opencode and Claude Code do), not sent by the terminal
+      // piece by piece (macOS Terminal: 1 KB every 0.1 s on Cmd+V, keys held behind it)
+      if (key.ctrl && key.name === 'v' && !key.meta && !this.pasting && !this.menu.pick) {
+        const clip = clipboardText()
+        return clip ? this.#pasted(clip) : undefined
+      }
       if (key.name === 'backspace' && !key.meta && !this.pasting && !this.menu.pick && this.pastes?.size) {
         const before = rl.line.slice(0, rl.cursor)
         const label = [...this.pastes].find((l) => before.endsWith(l))

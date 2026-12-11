@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.147 (2026-12-11)
+
+- **Ctrl+V pastes the clipboard at once**, as in opencode and Claude Code: HeartCode reads it itself
+  (pbpaste, PowerShell, wl-paste/xclip/xsel), so macOS Terminal's slow Cmd+V feed is never used and you
+  type straight on. Tried in a real Terminal: 987 and 16,000 lines, label and typed keys in 0.15 s.
+
 ## 0.1.146 (2026-12-11)
 
 - **A paste in macOS Terminal: the clipboard saved to a file, one label, nothing else**: when a paste
