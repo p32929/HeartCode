@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.157 (2026-12-12)
+
+- **Image test**: a model marked as seeing images (by you or models.dev) is shown two solid-colour pictures,
+  picked at random, when it's tested, and must name each colour. One that gets it wrong (free-ai said "Blue"
+  for red) no longer gets images; one of your models that passed describes them to it instead. Settings
+  shows "✗ images" on it. A test that timed out or hit a busy provider leaves it as it was.
+
 ## 0.1.156 (2026-12-12)
 
 - **No "lines below" with nothing to scroll**: the wheel (or a scroll-up key) with the whole conversation

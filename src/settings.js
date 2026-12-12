@@ -17,6 +17,7 @@ import { clisInfo, installCli, cliOf, cliUrl, CLIS } from './clis.js'
 import { onPath } from './spawn.js'
 import { clip, TOOL_DEFS } from './tools.js'
 import { loadProfile, strategy, profilePath, profileFrom } from './probe.js'
+import zlib from 'node:zlib'
 import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
@@ -312,7 +313,10 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       const ms = Date.now() - t0
       const verdict = judged({ ok: true, ms, reply: reply.slice(0, 200) })
       if (!verdict.ok) return verdict // an error said as its answer, or no answer to the question: no tool test
-      return { ...verdict, ...(testedOf({ provider, model })?.mode === 'tools' && !c.cli && (await toolTest(c, stop))) }
+      // both only need the hello to have passed: side by side
+      const claimed = !c.cli && imageClaimed(c)
+      const [tools, images] = await Promise.all([testedOf({ provider, model })?.mode === 'tools' && !c.cli && toolTest(c, stop), claimed && imageTest(c, stop)])
+      return { ...verdict, ...tools, ...images }
     } catch (e) {
       if (stop?.aborted) return { stopped: true }
       return { ok: false, ms: Date.now() - t0, status: e.status ?? null, ...(e.name === 'TimeoutError' && { kind: 'timeout' }), error: e.name === 'TimeoutError' ? noAnswer() : whyFailed(e), ...(e.retryAfter > 0 && { retryAfter: Number(e.retryAfter) }) }
@@ -340,11 +344,44 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return { toolsOk: false, toolsWhy: `a request with tools failed: ${whyFailed(e)}` }
     }
   }
+  // A model marked as seeing images (you or models.dev): does it? Solid colours, picked at random, to name.
+  const COLOURS = { red: [220, 30, 30], green: [30, 170, 60], blue: [30, 60, 220], yellow: [240, 220, 30] }
+  const imageClaimed = (c) => {
+    const p = loadProfile(c)
+    return Boolean(p) && strategy({ ...p, imageTest: undefined, quirks: { ...p.quirks, noImages: undefined } }).vision
+  }
+  async function imageTest(c, stop) {
+    // two pictures of different colours, side by side: a model that answers the same colour whatever it is shown fails (one in sixteen guesses both)
+    const names = Object.keys(COLOURS).sort(() => Math.random() - 0.5).slice(0, 2)
+    const one = async (colour) => {
+      const url = `data:image/png;base64,${solidPng(COLOURS[colour]).toString('base64')}`
+      try {
+        const signal = stop ? AbortSignal.any([AbortSignal.timeout(testWait()), stop]) : AbortSignal.timeout(testWait())
+        const r = await c.chat({ messages: [{ role: 'user', content: [{ type: 'text', text: 'What colour fills this image? Answer with one word.' }, { type: 'image_url', image_url: { url } }] }], stream: true }, { signal, once: true })
+        const said = (r.content || '').trim()
+        const named = Object.keys(COLOURS).filter((n) => new RegExp(`\\b${n}\\b`, 'i').test(said))
+        return named.length === 1 && named[0] === colour ? { ok: true } : { ok: false, why: `asked the colour of a ${colour} picture, it said: "${clip(said, 60)}"` }
+      } catch (e) {
+        if (stop?.aborted || e.name === 'TimeoutError' || !e.status || e.status === 429 || e.status >= 500) return {} // busy, down or slow: no verdict on its eyes
+        return { ok: false, why: `a request with an image failed: ${whyFailed(e)}` }
+      }
+    }
+    const rs = await Promise.all(names.map(one))
+    const bad = rs.find((r) => r.ok === false)
+    if (bad) return { imagesOk: false, imagesWhy: bad.why }
+    return rs.every((r) => r.ok) ? { imagesOk: true } : {}
+  }
   // result: kept and sent to the page (given: a test already made, as a run decided to end it)
   async function testOne(t, given) {
     const key = `${t.provider}/${t.model}`
     const result = { ...(given ?? (await tryOne(t))), at: Date.now() }
     tests[key] = result
+    if (result.imagesOk !== undefined) {
+      // kept in the model's profile too: strategy() reads it (no images sent to a model that failed)
+      const c = clientFor(t)
+      const p = c && loadProfile(c)
+      if (p) writeJson(profilePath(c), { ...p, imageTest: { ok: result.imagesOk, at: Date.now() } }), testNews(key, t)
+    }
     saveTests()
     emit('tested', { key, result })
     return result
@@ -1467,6 +1504,24 @@ export function importSettings(cfg, data, parts) {
   return report
 }
 
+// A small PNG of one colour (64x64, RGB), built here: signature, IHDR, IDAT (zlib), IEND, each with its CRC32.
+export function solidPng([r, g, b], size = 64) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+  const crc = (buf) => { let c = 0xffffffff; for (const x of buf) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc(body), body.length + 4)
+    return out
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(size, 0), ihdr.writeUInt32BE(size, 4)
+  ihdr[8] = 8, ihdr[9] = 2 // 8 bits, RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: size }, () => [r, g, b]).flat())]) // filter 0, then the pixels
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(size).fill(row)))), chunk('IEND', Buffer.alloc(0))])
+}
 // A test's answer, judged: asked to reply with just "OK", a model that answered with an error as its
 // text (a provider's "not enough credits", a CLI's "Model … is not available") or with something else
 // altogether (an image link, a safety verdict, a persona's greeting) doesn't work for HeartCode,

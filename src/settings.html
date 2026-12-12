@@ -2116,7 +2116,8 @@ function triedCell(t) {
   const secs = (r?.ms != null ? ` · ${(r.ms / 1000).toFixed(1)}s` : '') + (r?.at ? ` · tested ${new Date(r.at).toLocaleString()}` : '')
   const [cls, text, about] = !r ? ['', 'not tested', 'send it a short message to see that it really answers (the key, access to it, its name)']
     : r.going ? ['going', 'testing…', 'sending it a short message']
-    : r.ok && r.toolsOk === false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ tools`, `it answers ("${r.reply}"), but it couldn't do a small job with a tool, so it's a poor choice for work: ${r.toolsWhy}${secs}`]
+    : r.ok && r.imagesOk === false && r.toolsOk !== false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ images`, `it answers ("${r.reply}"), but it doesn't see images though it is marked as seeing them, so a picture is described to it by another model: ${r.imagesWhy}${secs}`]
+    : r.ok && r.toolsOk === false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ tools${r.imagesOk === false ? ' · ✗ images' : ''}`, `it answers ("${r.reply}"), but it couldn't do a small job with a tool, so it's a poor choice for work: ${r.toolsWhy}${r.imagesOk === false ? ` (images: ${r.imagesWhy})` : ''}${secs}`]
     : r.ok ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s`, `works: it answered "${r.reply}"${r.toolsOk ? ', and did a small job with a tool' : ''}${secs}`]
     : ['bad', `✗ ${{ 'answered with an error': 'error reply', "didn't answer": 'off-topic' }[outcome(r)] ?? outcome(r)}`, `doesn't work: ${r.error}${secs}`] // short in the cell, the reason on hover
   return h('div', { className: 'try ' + cls }, h('span', { className: 'msg', textContent: text, title: about }))
