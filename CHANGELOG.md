@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.158 (2026-12-12)
+
+- **One answer, one Result block**: an answer HeartCode sent back ("not finished yet", the gave-up push, a handover)
+  is taken off the screen, so its rewrite no longer shows the same answer and Result block twice. A held answer
+  is shown only when it's the final one, and a repeat that contains the answer still on screen isn't printed again.
+
 ## 0.1.157 (2026-12-12)
 
 - **Image test**: a model marked as seeing images (by you or models.dev) is shown two solid-colour pictures,

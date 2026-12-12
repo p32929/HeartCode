@@ -977,6 +977,7 @@ async function runNative(s, task, images, signal) {
   Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0 })
 
   let empty = 0 // replies in a row with neither text nor tool calls
+  let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
   let lastFinal = '' // the last answer it gave (a next one the same, after being told it isn't done: it's stuck)
   let refusedCan = 0 // replies saying it can't (browse, run…) before trying a tool, this message
   let looping = 0 // replies cut for going into a loop, this message
@@ -1041,6 +1042,9 @@ async function runNative(s, task, images, signal) {
     // named by the model that answers: opened at its first word (a failed one moves the list on
     // before that, mid-request); helpers are named in helperUI
     let live = null
+    // a reply that was sent back (not finished, handed over) comes off the screen, its note takes its place; true when it did
+    // (full screen only: in the scrollback it stays, and a repeat of it isn't printed again, see `visible`)
+    const retract = () => Boolean(live?.discard?.()) && ((live = null), (visible = ''), true)
     const reply = () => (live ??= ui.response(client.model))
     // a reply that may be the answer, with a review to come (files changed since the last one): its
     // text is held and shown after the review's line, so the answer is what's last on screen
@@ -1052,6 +1056,7 @@ async function runNative(s, task, images, signal) {
       const r = ui.response(client.model)
       r.text(text)
       r.end()
+      visible = text
     }
     const stream = strat.stream
     // A long tool call (a whole file) streams in silently: say what's being written.
@@ -1201,6 +1206,7 @@ async function runNative(s, task, images, signal) {
     // said to be finished (each final answer carries its own, also after a review's no)
     const block = !res.toolCalls.length && askDone() ? resultBlock(res.content) : null
     if (!res.toolCalls.length) s.saidDone = block
+    if (!res.toolCalls.length && !hold) visible = res.content // streamed: on the screen now
     // it says it didn't manage: its ❌ and 🟡 lines when it wrote the block (❓ ⛔: the user's turn), else its words
     const saysFailed = (text) => (block ? !block.waiting && (block.failed || block.partly) : SAYS_FAILED.test(text.slice(0, 400)))
     // gave up too soon (as Nibedita weighs it): a ❌ ⛔ or 🟡 whose ❌ ⛔ lines don't say what was tried, or a
@@ -1213,6 +1219,7 @@ async function runNative(s, task, images, signal) {
       const thin = FIND.test(task) && !effort.helpers && (effort.searches < MIN_SEARCHES || effort.sites < MIN_SITES)
       if (untold.length || thin) {
         s.pushes++
+        retract()
         log('task', `gave up too soon (${s.pushes}): ${untold.length ? `${untold.length} line(s) without what was tried` : ''}${untold.length && thin ? '; ' : ''}${thin ? `${effort.searches} searches, ${effort.sites} sites` : ''}`)
         s.messages.push({ role: 'user', content: prompt('agent/gave-up', { request: clip(task, 3000), untold: untold.join('\n'), thin, find: FIND.test(task), searches: String(effort.searches), sites: String(effort.sites) }) })
         if (!s.isSub) ui.print(c.faint(c.italic(`✻ it stopped before trying enough: HeartCode sent it back to try other ways`)))
@@ -1250,8 +1257,10 @@ async function runNative(s, task, images, signal) {
     }
     // told it isn't done (open todos, a review's no, its own "couldn't"), and it answers again without
     // doing anything: the same answer, or one that only promises: the next of your models takes the task
+    const norm = (a) => a.replace(/\s+/g, ' ').trim()
     const same = (a, b) => a && b && a.replace(/\s+/g, ' ').trim().slice(0, 300) === b.replace(/\s+/g, ' ').trim().slice(0, 300)
     if (!res.toolCalls.length && !sinceNudge && nudged && !s.undeclaredSent && !s.isSub && client.rotation && (s.stuckHandovers ?? 0) < 2 && (same(res.content, lastFinal) || PROMISED_MORE.test(res.content) || saysFailed(res.content) || s.proofFails > 0)) {
+      retract()
       handOver(s.proofFails > 0 ? `was told its page doesn't work when HeartCode opens it, and said it's done without changing anything` : `was told it isn't done and answered again without doing anything`)
       s.stuckHandovers++
       sinceNudge = true
@@ -1273,7 +1282,9 @@ async function runNative(s, task, images, signal) {
       // (checked and reviewed with it: the files it names, what it says it did)
       const answer = block && !block.before && before ? `${resultBlock(before)?.before ?? before.trim()}\n\n${res.content.trim()}` : res.content
       const more = (sinceNudge || afterAsk) && (undeclared ?? (s.saidDone?.waiting ? null : (await notDone(s, signal, nudged > 0, answer)) ?? (await review(s, task, answer, signal))))
-      if (!((afterAsk || (!sinceNudge && nudged > 0)) && same(res.content, before))) showHeld(res.content) // after the review's line; the same answer again: not twice
+      // after the review's line, and only the answer that stays; one sent back comes off the screen (its note below); a repeat of one still on screen: not twice
+      if (more) retract()
+      else if (!visible || !norm(res.content).includes(norm(visible))) showHeld(res.content)
       if (!more) {
         if (!s.isSub && worked(s) && !s.saidDone?.waiting && (s.saidDone || !askDone() || afterAsk)) record(client, s.proofFails > 0 ? 'not-proven' : s.saidDone?.failed ? 'failed' : 'done') // work done (not a chat answer): its track record (record.js)
         s.wrapUpLater?.(task, answer) // after the answer, beside what comes next

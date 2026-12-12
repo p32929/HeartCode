@@ -1191,6 +1191,7 @@ export class UI {
         this.replying = false
         think = text = was = null
         this.render()
+        return true
       },
     }
   }
