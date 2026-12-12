@@ -17,6 +17,7 @@ import { clisInfo, installCli, cliOf, cliUrl, CLIS } from './clis.js'
 import { onPath } from './spawn.js'
 import { clip, TOOL_DEFS } from './tools.js'
 import { loadProfile, strategy, profilePath, profileFrom } from './probe.js'
+import { testFresh, TEST_FRESH_MS } from './context.js'
 import zlib from 'node:zlib'
 import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
@@ -518,7 +519,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   const pickHelpers = (have = {}) => {
     const ranked = loadRankings()
     const order = [{ provider: cfg.provider, model: cfg.model }, ...rotationOf(cfg).then]
-    const pool = order.map((t) => ({ ...t, can: testedOf(t), test: tests[keyOf(t)] })).filter((t) => cfg.providers[t.provider] && !cfg.providers[t.provider].off && !(t.test && !t.test.ok)) // without tool calls too: a helper then works in guided mode
+    const pool = order.map((t) => ({ ...t, can: testedOf(t), test: tests[keyOf(t)] })).filter((t) => cfg.providers[t.provider] && !cfg.providers[t.provider].off && !(t.test && !t.test.ok && testFresh(t.test))) // an old failure no longer counts; without tool calls too: a helper then works in guided mode
     const ran = (t) => t.test?.ok && t.test.ms != null
     const top = (t, list) => ((x) => Boolean(x && x.rank / x.of <= 0.5))(rankIn(t.model, list, ranked))
     const times = pool.filter(ran).map((t) => t.test.ms).sort((x, y) => x - y)
@@ -561,6 +562,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     model: cfg.model ?? null,
     version: VERSION,
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
+    testFresh: TEST_FRESH_MS, // how long a failed test counts (the page marks older ones as old)
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
     order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), record: records.on ? recordView(t) : null })),
     rankings: ranked && { fetched: ranked.fetched, source: ranked.source },

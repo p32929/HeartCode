@@ -2113,14 +2113,15 @@ const outcome = (r) => (!r || r.going ? null : r.ok ? 'works' : r.kind === 'said
 // The Works? cell: the last result (cut short, all of it on hover) and Test.
 function triedCell(t) {
   const r = TRIES[keyOf(t)]
-  const secs = (r?.ms != null ? ` · ${(r.ms / 1000).toFixed(1)}s` : '') + (r?.at ? ` · tested ${new Date(r.at).toLocaleString()}` : '')
+  const old = Boolean(r?.at && S?.testFresh && Date.now() - r.at >= S.testFresh) // older than a failed test counts for: shown dim, as old
+  const secs = (r?.ms != null ? ` · ${(r.ms / 1000).toFixed(1)}s` : '') + (r?.at ? ` · tested ${new Date(r.at).toLocaleString()}${old ? ' (old: no longer counts)' : ''}` : '')
   const [cls, text, about] = !r ? ['', 'not tested', 'send it a short message to see that it really answers (the key, access to it, its name)']
     : r.going ? ['going', 'testing…', 'sending it a short message']
     : r.ok && r.imagesOk === false && r.toolsOk !== false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ images`, `it answers ("${r.reply}"), but it doesn't see images though it is marked as seeing them, so a picture is described to it by another model: ${r.imagesWhy}${secs}`]
     : r.ok && r.toolsOk === false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ tools${r.imagesOk === false ? ' · ✗ images' : ''}`, `it answers ("${r.reply}"), but it couldn't do a small job with a tool, so it's a poor choice for work: ${r.toolsWhy}${r.imagesOk === false ? ` (images: ${r.imagesWhy})` : ''}${secs}`]
     : r.ok ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s`, `works: it answered "${r.reply}"${r.toolsOk ? ', and did a small job with a tool' : ''}${secs}`]
     : ['bad', `✗ ${{ 'answered with an error': 'error reply', "didn't answer": 'off-topic' }[outcome(r)] ?? outcome(r)}`, `doesn't work: ${r.error}${secs}`] // short in the cell, the reason on hover
-  return h('div', { className: 'try ' + cls }, h('span', { className: 'msg', textContent: text, title: about }))
+  return h('div', { className: 'try ' + cls + (old ? ' old' : ''), style: old ? 'opacity:.55' : '' }, h('span', { className: 'msg', textContent: old && !r.ok ? `${text} (old)` : text, title: about }))
 }
 function showTried(t) {
   const li = document.querySelector(`#mt li[data-key="${CSS.escape(keyOf(t))}"]`)

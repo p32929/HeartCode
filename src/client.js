@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { log, logRequest, requestLog } from './log.js'
 import { loadRankings, scoreOf } from './rankings.js'
-import { byRecord, unreliable, record } from './record.js'
+import { byRecord, unreliable, record, failedTest } from './record.js'
 import { resultBlock } from './result.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { cliOf, cliModels, cliChat } from './clis.js'
@@ -281,7 +281,10 @@ export class Client {
     const r = this.rotation
     const n = r.list.length
     const was = family(r.list[r.at].model)
-    const ok = (t) => !avoid.has(`${t.provider}/${t.model}`) && t !== r.list[r.at]
+    const ok0 = (t) => !avoid.has(`${t.provider}/${t.model}`) && t !== r.list[r.at]
+    // a model that failed its test (a fresh one) is skipped, unless that leaves none
+    const live = r.list.some((t) => ok0(t) && !failedTest(t))
+    const ok = (t) => ok0(t) && (!live || !failedTest(t))
     let k = 1
     while (k < n && (family(r.list[(r.at + k) % n].model) === was || !ok(r.list[(r.at + k) % n]))) k++
     if (k === n) { // only versions of this model (or ones given up on) left: the first of those not given up on
@@ -323,12 +326,14 @@ export class Client {
     const n = r.list.length
     const data = loadRankings()
     const order = [...Array(n - 1).keys()].map((k) => (r.at + k + 1) % n).map((i) => ({ i, t: r.list[i], score: (r.list[i].score ??= scoreOf(r.list[i].model, data)) })).sort(byRecord).map((x) => x.i) // stable: unranked keep your order; moved by each model's track record (record.js)
-    const after = (ok) => order.find(ok) ?? -1
+    const live = order.filter((i) => !failedTest(r.list[i])) // a fresh failed test: skipped, unless every model failed
+    const pool = live.length ? live : order
+    const after = (ok) => pool.find(ok) ?? -1
     let i = after((i) => !tried.has(i) && !down.has(r.list[i].provider))
     if (i < 0) i = after((i) => !tried.has(i))
     if (i < 0) {
       tried.clear() // all tried: round again
-      i = (r.at + 1) % n
+      i = pool[0] ?? (r.at + 1) % n
     }
     return i
   }
@@ -337,11 +342,11 @@ export class Client {
   newMessage() {
     const r = this.rotation
     if (!r || r.next !== 'first') return
-    const i = Math.max(0, r.list.findIndex((t) => !unreliable(t)))
+    const i = Math.max(0, r.list.findIndex((t) => !unreliable(t) && !failedTest(t)) >= 0 ? r.list.findIndex((t) => !unreliable(t) && !failedTest(t)) : r.list.findIndex((t) => !unreliable(t))) // a fresh failed test skips a model too, unless that leaves none
     if (r.at !== i) {
       if (i) {
-        log('rotate', `${r.list[0].model} failed most of its recent work (its track record): this message starts with ${r.list[i].model}`)
-        this.onNotice?.(`↻ ${r.list[i].model} takes over from ${r.list[0].model} · ${r.list[0].model} failed most of its recent tasks (/select_model to choose)`) // your order skipped: said, not hidden in a log
+        log('rotate', `${r.list[0].model} failed most of its recent work or its test: this message starts with ${r.list[i].model}`)
+        this.onNotice?.(`↻ ${r.list[i].model} takes over from ${r.list[0].model} · ${r.list[0].model} failed its test or most of its recent tasks (/select_model to choose)`) // your order skipped: said, not hidden in a log
       }
       this.#use(r.list[(r.at = i)])
     }

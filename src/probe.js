@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { HOME, readJson } from './config.js'
-import { contextWindow, contextSource, ASSUMED_REMOTE, LIMIT_MS } from './context.js'
+import { contextWindow, contextSource, ASSUMED_REMOTE, LIMIT_MS, testFresh } from './context.js'
 import { c } from './ui.js'
 import { cliOf } from './clis.js'
 
@@ -51,7 +51,7 @@ export function strategy(p, cfg = {}) {
     actions: (set.tools ?? said.tools !== false) ? 'tools' : 'guided',
     stream: set.stream ?? true,
     stop: !thinking, // stop sequences cut into a thinking model's thinking
-    vision: !(Date.now() - (p.quirks?.noImages ?? -Infinity) < LIMIT_MS) && (set.images ?? Boolean(said.images)) && p.imageTest?.ok !== false, // its provider refused images this week: none; a test it failed (it didn't name the colour of a picture): none, whatever models.dev or you say
+    vision: !(Date.now() - (p.quirks?.noImages ?? -Infinity) < LIMIT_MS) && (set.images ?? Boolean(said.images)) && !(p.imageTest?.ok === false && testFresh(p.imageTest)), // its provider refused images this week: none; a test it failed in the last 12 hours (it didn't name the colour of a picture): none, whatever models.dev or you say
     thinking,
     context: cfg.context || set.context || win.size, // context.js: measured, said, models.dev, learned, or assumed
     contextSure: Boolean(cfg.context || set.context) || win.sure,

@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.159 (2026-12-12)
+
+- **A failed model test counts for 12 hours**: after that the model is treated as untested again (a failed
+  image test no longer turns its images off, helpers no longer skip it); the result stays on the Models
+  page, dimmed and marked old.
+- **A model that failed its test is skipped when HeartCode picks the next model** (the start of a message,
+  after a failure, a handover) while its result is under 12 hours old, unless every model failed.
+
 ## 0.1.158 (2026-12-12)
 
 - **One answer, one Result block**: an answer HeartCode sent back ("not finished yet", the gave-up push, a handover)

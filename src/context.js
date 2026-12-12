@@ -20,6 +20,8 @@ export const ASSUMED_REMOTE = 128_000
 export const ASSUMED_MAX = 1_000_000
 export const LOCAL_SERVERS = ['llama.cpp', 'lmstudio', 'ollama']
 export const RATE_CAP_MS = 86_400_000
+export const TEST_FRESH_MS = 43_200_000 // a failed model test counts for 12 hours (then the model is as untested: still shown, as old)
+export const testFresh = (r) => Boolean(r?.at) && Date.now() - r.at < TEST_FRESH_MS
 export const LIMIT_MS = 86_400_000 // a learned limit, and a refusal learned from a provider: a day (learned again if it still holds)
 
 // { size, sure, from }: from is measured, server, models.dev, learned, rate or assumed.

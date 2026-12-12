@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { HOME, readJson, writeJson } from './config.js'
 import { log } from './log.js'
+import { testFresh } from './context.js'
 
 const FILE = path.join(HOME, 'records.json')
 // what each event adds: [good, bad]
@@ -48,6 +49,18 @@ export function record(t, what) {
 
 export const recordOf = (t) => all()[key(t)] ?? null
 export const forgetRecords = () => fs.rmSync(FILE, { force: true })
+
+// Its latest model test (the settings page's Test) failed, less than 12 hours ago: not picked while another can be
+// (model-tests.json, read again only when it changed)
+const TESTS = path.join(HOME, 'model-tests.json')
+let tested = { at: null, all: {} }
+export function failedTest(t) {
+  const st = fs.statSync(TESTS, { throwIfNoEntry: false })
+  const at = st ? `${st.mtimeMs}:${st.size}` : ''
+  if (tested.at !== at) tested = { at, all: readJson(TESTS, {}) }
+  const r = tested.all[key(t)]
+  return r?.ok === false && testFresh(r)
+}
 
 // How often it failed, from 0 to 1 (0.5 with no record either way); null: too little to tell, or off
 function failRate(t) {
