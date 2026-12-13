@@ -762,6 +762,7 @@ export function markdownRows(lines) {
     if (!plain.trim()) return (bold = false), line
     if (/^[●\s]*```/.test(plain)) return (fence = !fence), line
     if (fence) return line
+    if (!bold && !/[`*#+-]/.test(plain)) return line // nothing below would change it (most lines: resuming a long chat was slow)
     const toks = [...line.matchAll(/(\x1b\[[0-9;]*m)|([^\x1b])/gs)]
     const vis = toks.filter((t) => t[2]).map((t) => t[2])
     let fg = ''
@@ -1871,11 +1872,11 @@ export class UI {
         }
         if (key.name === 'up' || key.name === 'down') return this.#move(key.name === 'up' ? -1 : 1)
         if (key.name === 'tab') return
-        if (m.pick.multi && key.name === 'space' && it && !it.item.only) {
-          it.item.checked = !it.item.checked // Space ticks; Enter takes the ticked ones; Alt+A/N all/none (handled earlier, before tab shortcuts)
+        if (m.pick.multi && key.name === 'space' && it && !it.item?.only) {
+          if (it.item) it.item.checked = !it.item.checked // Space ticks (on a group's name with a filter typed: nothing); Enter takes the ticked ones; Alt+A/N all/none (handled earlier, before tab shortcuts)
           return this.refreshMenu()
         }
-        if (key.name === 'escape' || (key.name === 'return' && it)) {
+        if (key.name === 'escape' || (key.name === 'return' && it?.item)) { // Enter on a group's name (a filter typed): nothing
           const ticked = m.pick.items.filter((x) => x.checked)
           m.pick.chosen = key.name !== 'return' ? null : m.pick.multi ? (ticked.length && !it.item.only ? ticked : [it.item]) : it.item // only: an entry that stands alone (Enter on it takes just it)
           if (m.pick.chosen && m.pick.multi) m.pick.chosen.cursor = it.item // the line Enter was pressed on (the caller may ask: just it, or the ticked ones)
@@ -1922,6 +1923,17 @@ export class UI {
       write(s, key)
       if (m.on) this.refreshMenu()
       else this.render()
+    }
+    // a bug in a key's handling: logged and said, and the keys keep coming (a throw here ends readline's
+    // reading of keys for good: the screen froze)
+    const keyed = rl._ttyWrite
+    rl._ttyWrite = (s, key) => {
+      try {
+        return keyed(s, key)
+      } catch (e) {
+        log('crash', e.stack)
+        this.warn(`HeartCode hit an error of its own and carried on: ${e.message} (the whole of it is in the errors log)`)
+      }
     }
   }
 

@@ -2,6 +2,23 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.160 (2026-12-14)
+
+- **No more frozen keys**: Space or Enter on a provider's name in /select_model with a filter typed froze
+  HeartCode (an error in the key handling stops Node's readline reading keys for good). Fixed, and any
+  error in handling a key is now logged and said, and the keys keep working.
+- **Saving a long chat no longer freezes the screen** (it's saved every few seconds while it works):
+  - a branch (/rewind, /tree) is written once, as a file of its own, not again at every save;
+  - the screen's log goes in parts of 2,000 lines, a full part written once (a 104,000-line chat: 19 MB
+    rewritten each time, now 5 ms);
+  - a branch no longer keeps binary files (APKs: one chat had grown to 581 MB and could no longer be
+    opened), nor a file it can't read as "not there" (going back to that branch would have deleted it).
+- **A chat with a lost part opens**: only that piece is missing (it used to be the whole chat), and a
+  chat moved into its project writes the parts it needs there.
+- **Commands in big folders don't freeze the screen**: the before/after look at the files a command
+  changed (20,000 files: about 5 seconds frozen per command) is read in the background now.
+- **Resuming a long chat is faster**: lines with no Markdown in them are left alone (1.1 s → 0.06 s).
+
 ## 0.1.159 (2026-12-12)
 
 - **A failed model test counts for 12 hours**: after that the model is treated as untested again (a failed

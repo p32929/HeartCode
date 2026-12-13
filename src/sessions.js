@@ -35,6 +35,7 @@ export function newChat(root) {
 // files as they were before a message changed them, kept for /rewind) each go in a file of their own
 // beside the session (<id>.parts/<hash>.json), written once; the session's file has { $part: hash }
 // in their place. A save then writes what changes, not the whole history again at every step.
+const LOG_CHUNK = 2000 // the screen's log goes in parts of this many lines
 const PART_MIN = 4096 // a file copy smaller than this stays in the session's file
 const known = new WeakMap() // what's already a part: a snapshot → its hash; a turn's files → Map(rel → { len, hash })
 const partsOf = (file) => file.replace(/\.json$/, '.parts')
@@ -52,16 +53,18 @@ function putPart(dir, value, used) {
   return hash
 }
 
-// the session as written: its parts out (each once), { $part } in their place
+// the session as written: its parts out (each once), { $part } in their place. A branch never
+// changes once left: it's a part of its own (its parts inside), so a save doesn't write it again.
 function pack(chat, dir, used) {
-  const snap = (x) => {
+  const here = (hash) => hash && fs.existsSync(path.join(dir, `${hash}.json`)) // a part known from another folder (a chat moved into its project): written here again
+  const snap = (x, u) => {
     if (!x || x.$part) return x
     let hash = known.get(x)
-    if (hash) used.add(hash)
-    else known.set(x, (hash = putPart(dir, x, used)))
+    if (here(hash)) u.add(hash)
+    else known.set(x, (hash = putPart(dir, x, u)))
     return { $part: hash }
   }
-  const files = (fl) => {
+  const files = (fl, u) => {
     if (!fl) return fl
     const seen = known.get(fl) ?? new Map()
     known.set(fl, seen)
@@ -72,30 +75,74 @@ function pack(chat, dir, used) {
         continue
       }
       let k = seen.get(rel)
-      if (k?.len === v.length) used.add(k.hash)
-      else seen.set(rel, (k = { len: v.length, hash: putPart(dir, v, used) }))
+      if (k?.len === v.length && here(k.hash)) u.add(k.hash)
+      else seen.set(rel, (k = { len: v.length, hash: putPart(dir, v, u) }))
       out[rel] = { $part: k.hash }
     }
     return out
   }
-  const turns = (ts) => ts?.map((t) => (t.files ? { ...t, files: files(t.files) } : t))
-  const state = (st) => st && { ...st, snapshots: st.snapshots?.map(snap), turns: turns(st.turns) }
-  return { ...state(chat), branches: chat.branches?.map((b) => ({ ...b, state: state(b.state), turns: turns(b.turns) })) }
+  const turns = (ts, u) => ts?.map((t) => (t.files ? { ...t, files: files(t.files, u) } : t))
+  const state = (st, u) => st && { ...st, snapshots: st.snapshots?.map((x) => snap(x, u)), turns: turns(st.turns, u) }
+  const branch = (b) => {
+    let k = known.get(b)
+    if (!here(k?.hash)) {
+      const inner = new Set()
+      const hash = putPart(dir, { ...b, state: state(b.state, inner), turns: turns(b.turns, inner), tip: files(b.tip, inner) }, inner)
+      known.set(b, (k = { hash, inner }))
+    }
+    for (const h of k.inner) used.add(h)
+    return { $branch: k.hash }
+  }
+  // the screen's log: in chunks of LOG_CHUNK lines, a full one a part (written once: only the last
+  // lines change); a chat of 100,000 lines was written whole every few seconds while it worked
+  const log = (lines) => {
+    if (!Array.isArray(lines) || lines.length < LOG_CHUNK) return lines
+    const was = known.get(lines) ?? []
+    const out = []
+    let i = 0
+    for (; i + LOG_CHUNK <= lines.length; i += LOG_CHUNK) {
+      const n = i / LOG_CHUNK
+      if (!(here(was[n]?.hash) && was[n].lines.every((l, j) => l === lines[i + j]))) {
+        const chunk = lines.slice(i, i + LOG_CHUNK)
+        was[n] = { lines: chunk, hash: putPart(dir, chunk, used) }
+      }
+      used.add(was[n].hash)
+      out.push({ $log: was[n].hash })
+    }
+    was.length = i / LOG_CHUNK
+    known.set(lines, was)
+    return [...out, ...lines.slice(i)]
+  }
+  return { ...state(chat, used), log: log(chat.log), branches: chat.branches?.map(branch) }
 }
 
 // the parts read back in (and remembered as parts, so the next save doesn't write them again)
 function unpack(chat, dir, { snapshots = true } = {}) {
-  const read = (hash) => JSON.parse(fs.readFileSync(path.join(dir, `${hash}.json`), 'utf8'))
+  // a part that's gone: that piece only (a file's earlier version: not known; a conversation from
+  // before a compaction: empty), not the whole chat
+  const read = (hash, gone) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, `${hash}.json`), 'utf8'))
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e
+      return gone
+    }
+  }
   const snap = (x) => {
     if (!x?.$part || !snapshots) return x
-    const v = read(x.$part)
+    const v = read(x.$part, { messages: null, history: [] })
     known.set(v, x.$part)
     return v
   }
   const files = (fl) => {
     if (!fl) return
     const seen = new Map()
-    for (const [rel, v] of Object.entries(fl)) if (v?.$part) seen.set(rel, { len: (fl[rel] = read(v.$part)).length, hash: v.$part })
+    for (const [rel, v] of Object.entries(fl)) {
+      if (!v?.$part) continue
+      const text = read(v.$part)
+      if (text === undefined) delete fl[rel]
+      else seen.set(rel, { len: (fl[rel] = text).length, hash: v.$part })
+    }
     known.set(fl, seen)
   }
   const state = (st) => {
@@ -104,7 +151,9 @@ function unpack(chat, dir, { snapshots = true } = {}) {
     for (const t of st.turns ?? []) files(t.files)
   }
   state(chat)
-  for (const b of chat.branches ?? []) state(b.state), b.turns?.forEach((t) => files(t.files))
+  if (chat.log?.some((l) => l?.$log)) chat.log = chat.log.flatMap((l) => (l?.$log ? read(l.$log, []) : [l]))
+  chat.branches = chat.branches?.map((b) => (b.$branch ? read(b.$branch) : b)).filter(Boolean)
+  for (const b of chat.branches ?? []) state(b.state), b.turns?.forEach((t) => files(t.files)), files(b.tip)
   return chat
 }
 

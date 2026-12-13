@@ -8,7 +8,7 @@ import { prompt } from './prompts.js'
 import { GUIDE_NAMES, guideList, guideText } from './guides.js'
 import path from 'node:path'
 import os from 'node:os'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { applyEdit, closest, trimBlank } from './edit.js'
 import { readJson, HOME, outOfGit } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
@@ -154,6 +154,39 @@ export function listFiles(root, limit = 2000) {
     }
   }
   walk(root)
+  return files.sort()
+}
+
+// listFiles's list without blocking (the screen froze for seconds in a folder of 20,000 files):
+// the same files in the same order, read with promises
+export async function listFilesAsync(root, limit = 2000) {
+  const git = await new Promise((done) => execFile('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 }, (e, out) => done(e ? null : out)))
+  const files = []
+  if (git !== null) {
+    const names = git.split('\0').filter((f) => f && !OWN_DATA.test(f)).sort() // not HeartCode's own records
+    for (let i = 0; i < names.length && files.length < limit; i += 256) {
+      const batch = names.slice(i, i + 256)
+      const there = await Promise.all(batch.map((f) => fs.promises.access(path.join(root, f)).then(() => true, () => false)))
+      for (let j = 0; j < batch.length && files.length < limit; j++) if (there[j]) files.push(batch[j])
+    }
+    return files
+  }
+  const walk = async (dir) => {
+    let entries
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (files.length >= limit) return
+      if (IGNORE.has(e.name)) continue
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) await walk(p)
+      else if (e.isFile() && !OWN_DATA.test(path.relative(root, p).split(path.sep).join('/'))) files.push(path.relative(root, p)) // not HeartCode's own records
+    }
+  }
+  await walk(root)
   return files.sort()
 }
 
@@ -574,7 +607,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     return declined(s, ok, 'The user declined to run this command.')
   }
   const secs = Number(wait) > 0 ? Number(wait) : background ? 3 : 30
-  const before = snapshot(s)
+  const before = await snapshot(s)
   const job = startJob(s.root, cmd)
   s.ui.spinner('running a command') // the command itself is the step above, in the conversation
   // what it prints so far: its last lines under the step, as they come (as its result shows them after)
@@ -614,7 +647,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const tail = tailLines(job, 40).filter((x) => x.trim())
   const at = job.code !== 0 ? tail.findLastIndex((l) => /\b(error|exception|failed|fail|assert\w*|cannot|not found|denied)\b/i.test(l)) : -1
   for (const l of at === -1 ? tail.slice(-3) : tail.slice(at, at + 3)) s.ui.print(`${s.isSub ? '      ' : '    '}${(job.code === 0 ? c.faint : c.err)(clip(l.trimEnd(), 120))}`)
-  const changed = changesSince(s, before)
+  const changed = await changesSince(s, before)
   return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
 }
 
@@ -647,32 +680,40 @@ const SNAP_MAX = 256_000
 // complete: every file of the project is in it (a list cut at its limit isn't, and a file missing
 // from it may well have been there: never taken for a new one, which /rewind would delete).
 const SNAP_FILES = 20_000
-function snapshot(s) {
+async function snapshot(s) {
   const cache = (s.fileCache ??= new Map())
   const now = new Map()
-  const files = listFiles(s.root, SNAP_FILES + 1)
+  const files = await listFilesAsync(s.root, SNAP_FILES + 1)
   now.complete = files.length <= SNAP_FILES
-  for (const rel of files.slice(0, SNAP_FILES)) {
-    let st
-    try {
-      st = fs.statSync(path.join(s.root, rel))
-    } catch {
-      continue
-    }
-    const sig = `${st.mtimeMs}:${st.size}`
-    now.set(rel, sig)
-    if (st.size > SNAP_MAX || cache.get(rel)?.sig === sig) continue
-    try {
-      const text = fs.readFileSync(path.join(s.root, rel), 'utf8')
-      cache.set(rel, { sig, text: text.includes('\0') ? null : text }) // null: binary
-    } catch {}
+  const list = files.slice(0, SNAP_FILES)
+  for (let i = 0; i < list.length; i += 256) {
+    // read with promises, a batch at a time (20,000 stats one by one froze the screen for seconds)
+    const got = await Promise.all(
+      list.slice(i, i + 256).map(async (rel) => {
+        let st
+        try {
+          st = await fs.promises.stat(path.join(s.root, rel))
+        } catch {
+          return null
+        }
+        const sig = `${st.mtimeMs}:${st.size}`
+        if (st.size > SNAP_MAX || cache.get(rel)?.sig === sig) return [rel, sig]
+        try {
+          const text = await fs.promises.readFile(path.join(s.root, rel), 'utf8')
+          return [rel, sig, { sig, text: text.includes('\0') ? null : text }] // null: binary
+        } catch {
+          return [rel, sig]
+        }
+      }),
+    )
+    for (const g of got) if (g) now.set(g[0], g[1]), g[2] && cache.set(g[0], g[2]) // in the list's order
   }
   return now
 }
 
-function changesSince(s, before) {
+async function changesSince(s, before) {
   const was = new Map([...before.keys()].map((rel) => [rel, s.fileCache.get(rel)?.text])) // before the command: text, null (binary), undefined (too big)
-  const after = snapshot(s) // refreshes the cache with the new contents
+  const after = await snapshot(s) // refreshes the cache with the new contents
   const notes = []
   for (const rel of new Set([...before.keys(), ...after.keys()])) {
     if (before.get(rel) === after.get(rel)) continue

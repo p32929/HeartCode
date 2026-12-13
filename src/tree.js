@@ -25,14 +25,16 @@ const common = (a, b) => {
 const read = (root, rel) => {
   try {
     return fs.readFileSync(path.resolve(root, rel), 'utf8')
-  } catch {
-    return null
+  } catch (e) {
+    return e.code === 'ENOENT' ? null : undefined // null: not there; undefined: not known (a folder, too big to read)
   }
 }
 const changed = (turns) => [...new Set(turns.flatMap((t) => Object.keys(t.files ?? {})))]
 
 // The files a branch changed, as they are on disk now (the branch you're on owns the disk).
-const tipNow = (chat) => Object.fromEntries(changed(chat.turns).map((rel) => [rel, read(chat.root, rel)]))
+// A binary file (an APK, an image) isn't kept: as text it can't be put back, and it made sessions of
+// hundreds of MB; nor one that can't be read: not known, so it's left alone, not deleted.
+const tipNow = (chat) => Object.fromEntries(changed(chat.turns).map((rel) => [rel, read(chat.root, rel)]).filter(([, t]) => t !== undefined && !t?.includes('\0')))
 
 // A file as it was on a branch after its first `keep` messages: as it was before the next message
 // that changed it, else as the branch left it. undefined: not known.
