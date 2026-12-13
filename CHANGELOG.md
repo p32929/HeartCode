@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.162 (2026-12-14)
+
+- **/select_model: Space folds a provider while you filter too**: with a filter typed, Space or Enter on a
+  provider's name shuts or opens its group (as without a filter); a new filter opens them all again.
+
 ## 0.1.161 (2026-12-14)
 
 - **Import & export carry API keys when you choose**: Export's "Include API keys" (off) now says the file

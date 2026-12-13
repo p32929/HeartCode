@@ -391,10 +391,11 @@ function fit(line, cols) {
 }
 
 // The picker's rows for a filter: matching items under their group headers. pick.folded (a pick with
-// fold): the groups shown shut, their header only (▸, with how many); typing shows every match.
+// fold): the groups shown shut, their header only (▸, with how many); typing shows every match (but
+// the ones shut while that filter is typed: pick.filterShut).
 function pickView(items, filter, pick = {}) {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
-  const shut = pick.folded && !words.length ? pick.folded : null
+  const shut = pick.folded ? (words.length ? pick.filterShut : pick.folded) : null // a filter: the groups shut while it's typed
   const rows = []
   let group
   for (const it of items) {
@@ -1842,11 +1843,14 @@ export class UI {
       }
       if (m.pick) {
         // groups that fold (pick's fold): Enter or Space on a header opens or shuts it, → opens, ← shuts
-        // (← on an item: its group); not while a filter is typed (everything matching is open then)
-        const g = m.pick.folded && !rl.line && (it?.header ? it.group : key.name === 'left' && it?.item?.group)
-        if (g && (it.header ? ['return', 'space', 'left', 'right'] : ['left']).includes(key.name)) {
-          const shut = key.name === 'left' || (key.name !== 'right' && !m.pick.folded.has(g))
-          shut ? m.pick.folded.add(g) : m.pick.folded.delete(g)
+        // (← on an item: its group). With a filter typed (all that matches open at first): Enter or
+        // Space on a header (←→ move in the filter), kept until the filter changes
+        const typed = Boolean(rl.line)
+        const set = typed ? (m.pick.filterShut ??= new Set()) : m.pick.folded
+        const g = m.pick.folded && (it?.header ? it.group : !typed && key.name === 'left' && it?.item?.group)
+        if (g && (it.header ? (typed ? ['return', 'space'] : ['return', 'space', 'left', 'right']) : ['left']).includes(key.name)) {
+          const shut = key.name === 'left' || (key.name !== 'right' && !set.has(g))
+          shut ? set.add(g) : set.delete(g)
           if (!it.header) m.items = [{ header: true, group: g }] // land on its header (refreshMenu keeps a group's header chosen)
           m.sel = it.header ? m.sel : 0
           return this.refreshMenu()
@@ -2334,6 +2338,7 @@ export class UI {
     if (!m.on || !this.rl) return
     const line = this.rl.line
     if (m.pick) {
+      if (line !== m.pick.typed) m.pick.filterShut?.clear() // a new filter: all it matches open
       const was = m.items[m.sel]?.item
       const wasGroup = m.items[m.sel]?.header && m.items[m.sel].group
       m.items = pickView(m.pick.items, line, m.pick)
