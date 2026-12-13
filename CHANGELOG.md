@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.164 (2026-12-14)
+
+- **Import is safe to repeat, and carries Tests wait**: importing a track record takes the larger count of
+  each model instead of adding (the same file twice changes nothing); "Model list and helpers" now carries
+  the Tests wait setting, so the page matches after an import.
+
 ## 0.1.163 (2026-12-14)
 
 - **Export and import carry what sorts and shows the models**: four more parts, each ticked on its own:

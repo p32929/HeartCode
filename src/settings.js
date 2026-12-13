@@ -1426,7 +1426,7 @@ export function exportSettings(cfg, parts, keys, tests = {}) {
       const p = c && loadProfile(c)
       if (p?.source === 'you' && p.set && Object.keys(p.set).length) profiles[`${t.provider}/${t.model}`] = p.set // set by hand (not a CLI's own)
     }
-    out.models = { list, rotation, ...(cfg.helpers && { helpers: cfg.helpers }), ...(cfg.helpersAuto && { helpersAuto: true }), ...(Object.keys(profiles).length && { profiles }) }
+    out.models = { list, rotation, ...(Number(cfg.testTimeout) > 0 && { testTimeout: Number(cfg.testTimeout) }), ...(cfg.helpers && { helpers: cfg.helpers }), ...(cfg.helpersAuto && { helpersAuto: true }), ...(Object.keys(profiles).length && { profiles }) }
   }
   const mine = new Set(Object.keys(cfg.providers).filter((n) => n !== cfg.adhoc))
   if (want.has('tests')) out.tests = Object.fromEntries(Object.entries(tests).filter(([k]) => mine.has(k.slice(0, k.indexOf('/')))))
@@ -1510,6 +1510,7 @@ export function importSettings(cfg, data, parts, keys = false) { // (tests: merg
       Object.assign(cfg, { provider: all[0].provider, model: all[0].model, rotation: { on: opts.on, retries: opts.retries, next: opts.next, then: all.slice(1) } })
     }
     report.models = add.length
+    if (Number.isFinite(m.testTimeout) && m.testTimeout > 0 && m.testTimeout <= 600) cfg.testTimeout = m.testTimeout // the tests' wait, as on the other device
     if (m.helpers && typeof m.helpers === 'object') cfg.helpers = helpersOf({ ...m.helpers, ...cfg.helpers })
     if (m.helpersAuto && !cfg.helpers) cfg.helpersAuto = true
     for (const [k, set] of Object.entries(m.profiles ?? {})) {

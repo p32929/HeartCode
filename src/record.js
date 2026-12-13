@@ -47,14 +47,14 @@ export function record(t, what) {
   } catch {}
 }
 
-// A settings file's records (another device's) merged in: the counts added, the later time kept
+// A settings file's records (another device's) merged in: the larger count of each kept, the later time (so importing the same file twice changes nothing)
 export function mergeRecords(theirs) {
   const now = readJson(FILE, {})
   let n = 0
   for (const [k, r] of Object.entries(theirs ?? {})) {
     if (!r || !(r.good >= 0) || !(r.bad >= 0)) continue
     const m = now[k] ?? { good: 0, bad: 0 }
-    now[k] = { good: m.good + r.good, bad: m.bad + r.bad, at: Math.max(m.at ?? 0, r.at ?? 0) }
+    now[k] = { good: Math.max(m.good, r.good), bad: Math.max(m.bad, r.bad), at: Math.max(m.at ?? 0, r.at ?? 0) }
     n++
   }
   if (n) writeJson(FILE, now)
