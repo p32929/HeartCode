@@ -646,8 +646,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     // Settings to take to another machine (Advanced → Import & export): the parts asked for, keys only
     // when asked; and a file like it taken in, merged (nothing of yours is removed)
     'POST /api/export': ({ parts = [], keys = false } = {}) => exportSettings(cfg, parts, keys),
-    'POST /api/import': ({ data, parts = [] } = {}) => {
-      const report = importSettings(cfg, data, parts)
+    'POST /api/import': ({ data, parts = [], keys = false } = {}) => {
+      const report = importSettings(cfg, data, parts, keys === true)
       save('model')
       reloadPrompts()
       forgetTests()
@@ -1419,11 +1419,19 @@ export function exportSettings(cfg, parts, keys) {
 // Merged in: what the file has is added, or updates the one of the same name; nothing of yours goes.
 // A coding CLI not installed here comes in switched off (switching it on asks to install it first).
 // { providers, models, skipped, cliOff: [names], mcp, skills, prompts }: what was taken in.
-export function importSettings(cfg, data, parts) {
+// A key from a file that can be taken in: a real value, not empty and not one of the page's masked ones (sk-a…b1c2)
+const realKey = (v) => typeof v === 'string' && v.trim() && !v.includes('…') && !/^\*+$/.test(v.trim())
+// The secrets in a settings file: providers' API keys, MCP servers' env and header values
+export function keysIn(data) {
+  const n = (o) => Object.values(o && typeof o === 'object' ? o : {}).filter(realKey).length
+  return Object.values(data?.providers ?? {}).filter((p) => realKey(p?.apiKey)).length + Object.values(data?.mcp ?? {}).reduce((t, sv) => t + n(sv?.env) + n(sv?.headers), 0)
+}
+// keys: take in the file's keys too (never an empty or masked one over what's here); else they are left out and yours stay
+export function importSettings(cfg, data, parts, keys = false) {
   if (data?.heartcode !== 'settings') throw new Error("that isn't a HeartCode settings file")
   const want = new Set(parts.filter((p) => EXPORT_PARTS.includes(p) && data[p]))
   if (!want.size) throw new Error('pick at least one part that the file has')
-  const report = { cliOff: [] }
+  const report = { cliOff: [], keys: 0 }
   if (want.has('providers')) {
     report.providers = 0
     for (const [raw, p] of Object.entries(data.providers ?? {})) {
@@ -1432,7 +1440,8 @@ export function importSettings(cfg, data, parts) {
       const id = cliOf(p.baseUrl)
       if (/^cli:/i.test(p.baseUrl) && !id) continue // a CLI this HeartCode doesn't know
       const had = cfg.providers[name] ?? {}
-      const next = { ...had, baseUrl: p.baseUrl.replace(/\/+$/, ''), ...(p.apiKey && { apiKey: String(p.apiKey) }) }
+      if (keys && realKey(p.apiKey)) report.keys++
+      const next = { ...had, baseUrl: p.baseUrl.replace(/\/+$/, ''), ...(keys && realKey(p.apiKey) && { apiKey: p.apiKey.trim() }) }
       const models = [...new Set([...(had.models ?? []), ...(Array.isArray(p.models) ? p.models.map(String) : [])])]
       if (models.length) next.models = models
       if (p.list === false) next.list = false
@@ -1470,7 +1479,17 @@ export function importSettings(cfg, data, parts) {
     const now = readJson(file, {}) ?? {}
     const servers = { ...now.mcpServers }
     report.mcp = 0
-    for (const [n, sv] of Object.entries(data.mcp ?? {})) if (sv && typeof sv === 'object' && (sv.command || sv.url)) (servers[n] = { ...servers[n], ...sv }), report.mcp++
+    for (const [n, sv] of Object.entries(data.mcp ?? {})) {
+      if (!(sv && typeof sv === 'object' && (sv.command || sv.url))) continue
+      const { env, headers, ...rest } = sv
+      const secret = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => realKey(v)))
+      const e = keys ? secret(env) : {}
+      const hd = keys ? secret(headers) : {}
+      const had = servers[n] ?? {}
+      report.keys += Object.keys(e).length + Object.keys(hd).length
+      servers[n] = { ...had, ...rest, ...((Object.keys(e).length || had.env) && { env: { ...had.env, ...e } }), ...((Object.keys(hd).length || had.headers) && { headers: { ...had.headers, ...hd } }) }
+      report.mcp++
+    }
     writeJson(file, { ...now, mcpServers: servers })
   }
   if (want.has('skills')) {

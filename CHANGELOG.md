@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.161 (2026-12-14)
+
+- **Import & export carry API keys when you choose**: Export's "Include API keys" (off) now says the file
+  holds your secrets. Import shows "Import API keys (n in the file)", on when the file has keys: ticked, the
+  providers' keys and the MCP servers' env and headers come in; unticked, they're left out and yours stay.
+  An empty or masked key never replaces one you have.
+
 ## 0.1.160 (2026-12-14)
 
 - **No more frozen keys**: Space or Enter on a provider's name in /select_model with a filter typed froze

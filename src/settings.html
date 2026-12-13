@@ -1134,7 +1134,7 @@
           <h2>Export</h2>
           <p class="muted">What goes in the file:</p>
           <div id="x-parts"></div>
-          <label class="opt"><div class="t"><b>Include API keys</b><span>Off: providers come without their keys, and MCP servers without their env and headers (they often hold tokens too). On: the file works at once on the other computer, but anyone with it has your keys.</span></div><span class="sw"><input type="checkbox" id="x-keys"><i></i></span></label>
+          <label class="opt"><div class="t"><b>Include API keys</b><span>Off: no keys in the file (providers, and the env and headers of MCP servers). On: they go in as they are. <b style="color:var(--err)">The file holds your secrets: keep it private.</b></span></div><span class="sw"><input type="checkbox" id="x-keys"><i></i></span></label>
           <div class="actions"><button class="primary" id="x-go" type="button">Export to a file</button></div>
         </div>
         <div class="card">
@@ -1143,6 +1143,7 @@
           <input type="file" id="i-file" accept=".json,application/json" hidden>
           <div class="row" style="align-items:center;gap:10px"><button id="i-pick" type="button">Choose a file…</button><span class="muted mono" id="i-name"></span></div>
           <div id="i-parts"></div>
+          <label class="opt" id="i-keys-row" hidden><div class="t"><b>Import API keys <span id="i-keys-n"></span></b><span>Off: the file's keys are left out, and the keys you have stay.</span></div><span class="sw"><input type="checkbox" id="i-keys" checked><i></i></span></label>
           <div class="hint" id="i-note"></div>
           <div class="actions"><button class="primary" id="i-go" type="button" disabled>Import</button></div>
         </div>
@@ -1692,6 +1693,8 @@ const MOVE_PARTS = [
 ]
 const movePick = { x: new Set(['providers', 'models']), i: new Set() }
 let importing = null // { name, data }
+// the secrets in a settings file: providers' keys, MCP servers' env and header values
+const keysIn = (d) => { const n = (o) => Object.values(o && typeof o === 'object' ? o : {}).filter((v) => typeof v === 'string' && v.trim() && !v.includes('…')).length; return Object.values(d.providers ?? {}).filter((p) => typeof p?.apiKey === 'string' && p.apiKey.trim() && !p.apiKey.includes('…')).length + Object.values(d.mcp ?? {}).reduce((t, s) => t + n(s?.env) + n(s?.headers), 0) }
 const partRows = (side, counts) => MOVE_PARTS.map(([k, label, desc]) => h('label', { className: 'opt' },
   h('div', { className: 't' }, h('b', { textContent: `${label}${counts[k] != null ? ` (${counts[k]})` : ''}` }), h('span', { textContent: desc })),
   h('span', { className: 'sw' }, h('input', { type: 'checkbox', checked: movePick[side].has(k), disabled: !counts[k], onchange: (e) => (e.target.checked ? movePick[side].add(k) : movePick[side].delete(k), drawMove()) }), h('i'))))
@@ -1705,6 +1708,9 @@ function drawMove() {
   const theirs = d ? { providers: Object.keys(d.providers ?? {}).length, models: d.models?.list?.length, mcp: Object.keys(d.mcp ?? {}).length, skills: Object.keys(d.skills ?? {}).length, prompts: Object.values(d.prompts ?? {}).reduce((n, x) => n + Object.keys(x).length, 0) } : {}
   put($('i-parts'), d ? partRows('i', theirs) : [])
   $('i-go').disabled = !movePick.i.size
+  const nk = d ? keysIn(d) : 0
+  $('i-keys-row').hidden = !nk
+  $('i-keys-n').textContent = nk ? `(${nk} in the file)` : ''
   const clis = Object.entries(d?.providers ?? {}).filter(([, p]) => /^cli:\/\//i.test(p.baseUrl ?? '')).map(([n, p]) => ({ n, id: /^cli:\/\/([^/]+)/i.exec(p.baseUrl)[1] }))
   const missing = CLIS ? clis.filter((x) => !CLIS.find((k) => k.id === x.id)?.installed).map((x) => x.n) : []
   $('i-note').textContent = !d ? '' : [d.keys ? 'This file has API keys in it.' : 'No API keys in this file: add them under Providers (Edit) after importing.', missing.length && movePick.i.has('providers') ? `Not installed here, so they come in switched off: ${missing.join(', ')}. Switching one on asks to install it.` : ''].filter(Boolean).join(' ')
@@ -1733,6 +1739,7 @@ $('i-file').onchange = async (e) => {
     return toast(`${f.name} isn't a HeartCode settings file`, true)
   }
   importing = { name: f.name, data }
+  $('i-keys').checked = true // on when the file has keys
   movePick.i = new Set(MOVE_PARTS.map(([k]) => k).filter((k) => data[k] && Object.keys(data[k]).length))
   $('i-name').textContent = `${f.name}${data.from ? ` · from HeartCode ${data.from}` : ''}`
   if (!CLIS) loadClis() // which of its CLIs are installed here
@@ -1740,11 +1747,11 @@ $('i-file').onchange = async (e) => {
 }
 $('i-go').onclick = async () => {
   if (!importing) return
-  const r = await act('/api/import', { data: importing.data, parts: [...movePick.i] })
+  const r = await act('/api/import', { data: importing.data, parts: [...movePick.i], keys: $('i-keys').checked })
   if (!r) return
   const t = r.report
   const said = [t.providers != null && `${t.providers} provider${t.providers === 1 ? '' : 's'}`, t.models != null && `${t.models} model${t.models === 1 ? '' : 's'} added to the list`, t.mcp != null && `${t.mcp} MCP server${t.mcp === 1 ? '' : 's'}`, t.skills != null && `${t.skills} skill${t.skills === 1 ? '' : 's'}`, t.prompts != null && `${t.prompts} prompt change${t.prompts === 1 ? '' : 's'}`].filter(Boolean)
-  toast(`imported: ${said.join(', ')}${t.cliOff.length ? ` · ${t.cliOff.length} CLI${t.cliOff.length === 1 ? '' : 's'} not installed here, left off` : ''}${t.skipped ? ` · ${t.skipped} model${t.skipped === 1 ? '' : 's'} skipped (no provider)` : ''}`, false, 8000)
+  toast(`imported: ${said.join(', ')}${t.keys ? ` · ${t.keys} API key${t.keys === 1 ? '' : 's'}` : ''}${t.cliOff.length ? ` · ${t.cliOff.length} CLI${t.cliOff.length === 1 ? '' : 's'} not installed here, left off` : ''}${t.skipped ? ` · ${t.skipped} model${t.skipped === 1 ? '' : 's'} skipped (no provider)` : ''}`, false, 8000)
   importing = null
   $('i-name').textContent = ''
   drawMove()
