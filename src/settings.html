@@ -1690,22 +1690,26 @@ const MOVE_PARTS = [
   ['mcp', 'MCP servers', 'the servers you added'],
   ['skills', 'Skills', 'your own skills and their files'],
   ['prompts', 'Prompt changes', 'your changes to HeartCode\'s prompts (System prompt)'],
+  ['tests', 'Test results', 'each model\'s last test (Works?), as old as it is: the newer one stays on import'],
+  ['profiles', 'Model profiles', 'what each model can do as tested or set (tools, images, window, quirks), for sorting and showing them the same'],
+  ['records', 'Track record', 'how each model did in real work: it orders the models that take over'],
+  ['lists', 'Fetched model lists', 'each provider\'s list with prices and sizes, so nothing has to be loaded again (large)'],
 ]
 const movePick = { x: new Set(['providers', 'models']), i: new Set() }
 let importing = null // { name, data }
 // the secrets in a settings file: providers' keys, MCP servers' env and header values
 const keysIn = (d) => { const n = (o) => Object.values(o && typeof o === 'object' ? o : {}).filter((v) => typeof v === 'string' && v.trim() && !v.includes('…')).length; return Object.values(d.providers ?? {}).filter((p) => typeof p?.apiKey === 'string' && p.apiKey.trim() && !p.apiKey.includes('…')).length + Object.values(d.mcp ?? {}).reduce((t, s) => t + n(s?.env) + n(s?.headers), 0) }
 const partRows = (side, counts) => MOVE_PARTS.map(([k, label, desc]) => h('label', { className: 'opt' },
-  h('div', { className: 't' }, h('b', { textContent: `${label}${counts[k] != null ? ` (${counts[k]})` : ''}` }), h('span', { textContent: desc })),
+  h('div', { className: 't' }, h('b', { textContent: `${label}${counts[k] != null && !(side === 'x' && ['profiles', 'records'].includes(k)) ? ` (${counts[k]})` : ''}` }), h('span', { textContent: desc })),
   h('span', { className: 'sw' }, h('input', { type: 'checkbox', checked: movePick[side].has(k), disabled: !counts[k], onchange: (e) => (e.target.checked ? movePick[side].add(k) : movePick[side].delete(k), drawMove()) }), h('i'))))
 function drawMove() {
   if (!S) return
-  const mine = { providers: S.providers.length, models: S.order.length, mcp: S.mcp.filter((x) => x.from === 'yours').length, skills: S.skills.filter((x) => x.mine).length, prompts: S.prompts.filter((x) => x.changed).length }
+  const mine = { providers: S.providers.length, models: S.order.length, mcp: S.mcp.filter((x) => x.from === 'yours').length, skills: S.skills.filter((x) => x.mine).length, prompts: S.prompts.filter((x) => x.changed).length, tests: Object.keys(TRIES).filter((k) => TRIES[k]?.at).length, profiles: S.order.length ? 1 : 0, records: S.order.length ? 1 : 0, lists: Object.values(MODELS).filter((m) => m.list?.length).length }
   for (const k of movePick.x) if (!mine[k]) movePick.x.delete(k)
   put($('x-parts'), partRows('x', mine))
   $('x-go').disabled = !movePick.x.size
   const d = importing?.data
-  const theirs = d ? { providers: Object.keys(d.providers ?? {}).length, models: d.models?.list?.length, mcp: Object.keys(d.mcp ?? {}).length, skills: Object.keys(d.skills ?? {}).length, prompts: Object.values(d.prompts ?? {}).reduce((n, x) => n + Object.keys(x).length, 0) } : {}
+  const theirs = d ? { providers: Object.keys(d.providers ?? {}).length, models: d.models?.list?.length, mcp: Object.keys(d.mcp ?? {}).length, skills: Object.keys(d.skills ?? {}).length, prompts: Object.values(d.prompts ?? {}).reduce((n, x) => n + Object.keys(x).length, 0), tests: Object.keys(d.tests ?? {}).length, profiles: Object.keys(d.profiles ?? {}).length, records: Object.keys(d.records ?? {}).length, lists: Object.keys(d.lists ?? {}).length } : {}
   put($('i-parts'), d ? partRows('i', theirs) : [])
   $('i-go').disabled = !movePick.i.size
   const nk = d ? keysIn(d) : 0
@@ -1718,11 +1722,12 @@ function drawMove() {
 $('x-go').onclick = async () => {
   const r = await api('/api/export', { parts: [...movePick.x], keys: $('x-keys').checked }).catch((e) => (toast(e.message, true), null))
   if (!r) return
-  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' })), download: `heartcode-settings-${new Date().toISOString().slice(0, 10)}.json` })
+  const text = JSON.stringify(r, null, r.profiles || r.lists ? 0 : 2) // a file with profiles or lists is big: not indented
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: `heartcode-settings-${new Date().toISOString().slice(0, 10)}.json` })
   document.body.append(a)
   a.click()
   a.remove()
-  toast(`exported ${[...movePick.x].length} part${movePick.x.size === 1 ? '' : 's'}${$('x-keys').checked ? ', with your API keys: keep the file private' : ''}`)
+  toast(`exported ${[...movePick.x].length} part${movePick.x.size === 1 ? '' : 's'} (${(text.length / 1e6).toFixed(1)} MB)${$('x-keys').checked ? ', with your API keys: keep the file private' : ''}`)
 }
 $('i-pick').onclick = () => $('i-file').click()
 $('i-file').onchange = async (e) => {
@@ -1750,10 +1755,12 @@ $('i-go').onclick = async () => {
   const r = await act('/api/import', { data: importing.data, parts: [...movePick.i], keys: $('i-keys').checked })
   if (!r) return
   const t = r.report
-  const said = [t.providers != null && `${t.providers} provider${t.providers === 1 ? '' : 's'}`, t.models != null && `${t.models} model${t.models === 1 ? '' : 's'} added to the list`, t.mcp != null && `${t.mcp} MCP server${t.mcp === 1 ? '' : 's'}`, t.skills != null && `${t.skills} skill${t.skills === 1 ? '' : 's'}`, t.prompts != null && `${t.prompts} prompt change${t.prompts === 1 ? '' : 's'}`].filter(Boolean)
+  const said = [t.providers != null && `${t.providers} provider${t.providers === 1 ? '' : 's'}`, t.models != null && `${t.models} model${t.models === 1 ? '' : 's'} added to the list`, t.mcp != null && `${t.mcp} MCP server${t.mcp === 1 ? '' : 's'}`, t.skills != null && `${t.skills} skill${t.skills === 1 ? '' : 's'}`, t.prompts != null && `${t.prompts} prompt change${t.prompts === 1 ? '' : 's'}`, t.tests != null && `${t.tests} test result${t.tests === 1 ? '' : 's'}`, t.profiles != null && `${t.profiles} profile${t.profiles === 1 ? '' : 's'}`, t.records != null && `${t.records} track record${t.records === 1 ? '' : 's'}`, t.lists != null && `${t.lists} model list${t.lists === 1 ? '' : 's'}`].filter(Boolean)
   toast(`imported: ${said.join(', ')}${t.keys ? ` · ${t.keys} API key${t.keys === 1 ? '' : 's'}` : ''}${t.cliOff.length ? ` · ${t.cliOff.length} CLI${t.cliOff.length === 1 ? '' : 's'} not installed here, left off` : ''}${t.skipped ? ` · ${t.skipped} model${t.skipped === 1 ? '' : 's'} skipped (no provider)` : ''}`, false, 8000)
   importing = null
   $('i-name').textContent = ''
+  if (t.tests) api('/api/tests', {}).then(({ results }) => (Object.assign(TRIES, results), redraw())) // the results that came in
+  if (t.lists) for (const p of S.providers) loadModels(p.name, true, false, true) // the lists that came in
   drawMove()
 }
 

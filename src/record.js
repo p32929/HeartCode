@@ -47,6 +47,20 @@ export function record(t, what) {
   } catch {}
 }
 
+// A settings file's records (another device's) merged in: the counts added, the later time kept
+export function mergeRecords(theirs) {
+  const now = readJson(FILE, {})
+  let n = 0
+  for (const [k, r] of Object.entries(theirs ?? {})) {
+    if (!r || !(r.good >= 0) || !(r.bad >= 0)) continue
+    const m = now[k] ?? { good: 0, bad: 0 }
+    now[k] = { good: m.good + r.good, bad: m.bad + r.bad, at: Math.max(m.at ?? 0, r.at ?? 0) }
+    n++
+  }
+  if (n) writeJson(FILE, now)
+  return n
+}
+export const allRecords = () => all()
 export const recordOf = (t) => all()[key(t)] ?? null
 export const forgetRecords = () => fs.rmSync(FILE, { force: true })
 

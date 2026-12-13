@@ -23,7 +23,7 @@ import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
 import { loadRankings, rankings, rankIn } from './rankings.js'
-import { renameRecords } from './record.js'
+import { renameRecords, mergeRecords, allRecords } from './record.js'
 // a model's places in LMArena's public rankings, shown on Your models: { coding, web, vision } as { rank, of, score }
 const RANKED_ON = { coding: 'text:coding', web: 'webdev:webdev', vision: 'vision:overall' }
 const ranksOf = (model, data) => (data ? Object.fromEntries(Object.entries(RANKED_ON).map(([k, list]) => [k, rankIn(model, list, data)])) : null)
@@ -645,12 +645,14 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     },
     // Settings to take to another machine (Advanced → Import & export): the parts asked for, keys only
     // when asked; and a file like it taken in, merged (nothing of yours is removed)
-    'POST /api/export': ({ parts = [], keys = false } = {}) => exportSettings(cfg, parts, keys),
-    'POST /api/import': ({ data, parts = [], keys = false } = {}) => {
+    'POST /api/export': ({ parts = [], keys = false } = {}) => exportSettings(cfg, parts, keys, tests),
+    'POST /api/import': async ({ data, parts = [], keys = false } = {}) => {
       const report = importSettings(cfg, data, parts, keys === true)
+      if (parts.includes('tests') && data.tests) (report.tests = mergeTests(tests, data.tests, cfg)), report.tests && saveTests()
       save('model')
       reloadPrompts()
       forgetTests()
+      await test(orderOf()) // the models that came in get their profile from models.dev, as at start
       autoPick()
       return { ...state(), report }
     },
@@ -1367,7 +1369,35 @@ function warm() {
 // keys are in it) }. Parts: providers (CLIs too), models (the list in order, when one fails, the
 // helpers, models' abilities set by hand), mcp (servers), skills (your own, their files), prompts
 // (your changes to HeartCode's prompts). Without keys: no provider key, no MCP server's env or headers.
-export const EXPORT_PARTS = ['providers', 'models', 'mcp', 'skills', 'prompts']
+export const EXPORT_PARTS = ['providers', 'models', 'mcp', 'skills', 'prompts', 'tests', 'profiles', 'records', 'lists']
+// What a model's profile holds that was learned or set here (not what models.dev says, which each device looks up itself)
+const BASE_KEYS = new Set(['version', 'model', 'baseUrl', 'known', 'at', 'usage', 'contextGuessed'])
+const learnedOf = (p) => {
+  const o = Object.fromEntries(Object.entries(p).filter(([k, v]) => !BASE_KEYS.has(k) && !(k === 'source' && (v === 'assumed' || v === 'models.dev')) && !(k === 'context' && p.contextGuessed)))
+  return Object.keys(o).length ? o : null
+}
+// A profile learned elsewhere merged into this one: what's here stays unless the other is newer (by its time)
+const newerAt = (a, b) => (b?.at ?? 0) > (a?.at ?? 0)
+export function mergeLearned(here, theirs) {
+  const out = { ...theirs, ...here }
+  const num = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : (a ?? b))
+  if (theirs.source === 'you' && here.source !== 'you') out.source = 'you' // set by hand there: set here too
+  if (here.contextGuessed && theirs.context) (out.context = theirs.context), delete out.contextGuessed // measured there, a guess here
+  if (theirs.set) out.set = { ...theirs.set, ...here.set }
+  if (theirs.quirks) out.quirks = Object.fromEntries([...new Set([...Object.keys(theirs.quirks), ...Object.keys(here.quirks ?? {})])].map((q) => [q, num(here.quirks?.[q], theirs.quirks[q])])) // a quirk's time: the later
+  if (theirs.imageTest && here.imageTest) out.imageTest = newerAt(here.imageTest, theirs.imageTest) ? theirs.imageTest : here.imageTest
+  if (theirs.inputLimitAt > (here.inputLimitAt ?? 0)) Object.assign(out, { inputLimit: theirs.inputLimit, inputLimitAt: theirs.inputLimitAt })
+  return out
+}
+// A test result per model ("provider/model"), a file's merged into the results: the newer (by its time) stays
+export function mergeTests(tests, theirs, cfg) {
+  let n = 0
+  for (const [k, r] of Object.entries(theirs ?? {})) {
+    if (!r || typeof r !== 'object' || !cfg.providers[k.slice(0, k.indexOf('/'))]) continue
+    if (!tests[k] || (r.at ?? 0) > (tests[k].at ?? 0)) (tests[k] = r), n++
+  }
+  return n
+}
 const listOf = (cfg) => [...(cfg.providers[cfg.provider] && cfg.model ? [{ provider: cfg.provider, model: cfg.model }] : []), ...rotationOf(cfg).then]
 const profileClient = (cfg, t) => cfg.providers[t.provider] && new Client({ baseUrl: cfg.providers[t.provider].baseUrl, model: t.model })
 // a folder's text files, by their path in it (a skill's); nothing big or binary
@@ -1382,7 +1412,7 @@ function filesOf(dir, base = dir, out = {}) {
   }
   return out
 }
-export function exportSettings(cfg, parts, keys) {
+export function exportSettings(cfg, parts, keys, tests = {}) {
   const want = new Set(parts.filter((p) => EXPORT_PARTS.includes(p)))
   if (!want.size) throw new Error('pick at least one part to export')
   const out = { heartcode: 'settings', version: 1, from: VERSION, at: new Date().toISOString(), keys: Boolean(keys) }
@@ -1397,6 +1427,22 @@ export function exportSettings(cfg, parts, keys) {
       if (p?.source === 'you' && p.set && Object.keys(p.set).length) profiles[`${t.provider}/${t.model}`] = p.set // set by hand (not a CLI's own)
     }
     out.models = { list, rotation, ...(cfg.helpers && { helpers: cfg.helpers }), ...(cfg.helpersAuto && { helpersAuto: true }), ...(Object.keys(profiles).length && { profiles }) }
+  }
+  const mine = new Set(Object.keys(cfg.providers).filter((n) => n !== cfg.adhoc))
+  if (want.has('tests')) out.tests = Object.fromEntries(Object.entries(tests).filter(([k]) => mine.has(k.slice(0, k.indexOf('/')))))
+  if (want.has('records')) out.records = Object.fromEntries(Object.entries(allRecords()).filter(([k]) => mine.has(k.slice(0, k.indexOf('/')))))
+  if (want.has('lists')) out.lists = Object.fromEntries(Object.entries(readLists()).filter(([n, l]) => mine.has(n) && l.models?.length).map(([n, l]) => [n, { v: l.v, at: l.at, models: l.models, details: l.details }]))
+  if (want.has('profiles')) {
+    out.profiles = {} // "provider/model" → what was learned or set (tested abilities, quirks, a measured window…)
+    for (const name of mine) {
+      const p = cfg.providers[name]
+      const ids = new Set([...(p.models ?? []), ...(readLists()[name]?.models ?? []), ...listOf(cfg).filter((t) => t.provider === name).map((t) => t.model)])
+      for (const id of ids) {
+        const pr = profileClient(cfg, { provider: name, model: id }) && loadProfile(profileClient(cfg, { provider: name, model: id }))
+        const l = pr && learnedOf(pr)
+        if (l) out.profiles[`${name}/${id}`] = l
+      }
+    }
   }
   if (want.has('mcp')) {
     const servers = readJson(path.join(HOME, 'mcp.json'), {})?.mcpServers ?? {}
@@ -1427,7 +1473,7 @@ export function keysIn(data) {
   return Object.values(data?.providers ?? {}).filter((p) => realKey(p?.apiKey)).length + Object.values(data?.mcp ?? {}).reduce((t, sv) => t + n(sv?.env) + n(sv?.headers), 0)
 }
 // keys: take in the file's keys too (never an empty or masked one over what's here); else they are left out and yours stay
-export function importSettings(cfg, data, parts, keys = false) {
+export function importSettings(cfg, data, parts, keys = false) { // (tests: merged by the caller, which holds them)
   if (data?.heartcode !== 'settings') throw new Error("that isn't a HeartCode settings file")
   const want = new Set(parts.filter((p) => EXPORT_PARTS.includes(p) && data[p]))
   if (!want.size) throw new Error('pick at least one part that the file has')
@@ -1472,6 +1518,29 @@ export function importSettings(cfg, data, parts, keys = false) {
       if (!c || !set || typeof set !== 'object') continue
       const p = loadProfile(c) ?? profileFrom(c, limitsOf(t.provider, c.baseUrl, t.model))
       if (p.source !== 'you' && p.source !== 'cli') writeJson(profilePath(c), { ...p, set, source: 'you' }), (report.set = (report.set ?? 0) + 1) // yours set by hand stay; a CLI's are its own
+    }
+  }
+  if (want.has('records')) report.records = mergeRecords(Object.fromEntries(Object.entries(data.records ?? {}).filter(([k]) => cfg.providers[k.slice(0, k.indexOf('/'))])))
+  if (want.has('lists')) {
+    report.lists = 0
+    const all = { ...readLists() }
+    for (const [name, l] of Object.entries(data.lists ?? {})) {
+      if (!cfg.providers[name] || !Array.isArray(l?.models) || !l.models.length || all[name]?.models?.length) continue // here already: kept
+      all[name] = { v: l.v, baseUrl: cfg.providers[name].baseUrl, at: l.at, models: l.models.map(String), details: l.details ?? {} }
+      report.lists++
+    }
+    if (report.lists) writeJson(LISTS, all)
+  }
+  if (want.has('profiles')) {
+    report.profiles = 0
+    for (const [k, learned] of Object.entries(data.profiles ?? {})) {
+      const t = { provider: k.slice(0, k.indexOf('/')), model: k.slice(k.indexOf('/') + 1) }
+      const c = profileClient(cfg, t)
+      if (!c || !learned || typeof learned !== 'object' || /^cli:/i.test(cfg.providers[t.provider].baseUrl)) continue
+      const here = loadProfile(c)
+      const base = here ?? profileFrom(c, limitsOf(t.provider, c.baseUrl, t.model))
+      writeJson(profilePath(c), mergeLearned(base, learned))
+      report.profiles++
     }
   }
   if (want.has('mcp')) {

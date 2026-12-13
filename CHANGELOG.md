@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.163 (2026-12-14)
+
+- **Export and import carry what sorts and shows the models**: four more parts, each ticked on its own:
+  **Test results** (merged per model, the newer one stays; their times are kept, so the 12 hours still
+  count), **Model profiles** (what each model was tested or set to do, its quirks and measured window;
+  merged without wiping what's here), **Track record** (the counts added) and **Fetched model lists**
+  (taken when a provider has none here; the biggest part). Imported models get their models.dev profile
+  at once. Importing the lot into an empty home gives the same Models page: same order, tags, results.
+
 ## 0.1.162 (2026-12-14)
 
 - **/select_model: Space folds a provider while you filter too**: with a filter typed, Space or Enter on a
