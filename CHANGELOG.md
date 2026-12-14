@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.165 (2026-12-15)
+
+- **/effort**: changes the thinking effort right in the CLI: `/effort high` (or low, medium, default), or
+  `/effort` alone to pick. Saved like the settings page's, shown in the status bar.
+- **Headless**: `--effort` as before, and now a control request in stream-json input,
+  `{"type":"control_request","request_id":"1","request":{"subtype":"set_effort","effort":"high"}}`,
+  applied after the messages before it, for that run only (not saved).
+
 ## 0.1.164 (2026-12-14)
 
 - **Import is safe to repeat, and carries Tests wait**: importing a track record takes the larger count of
