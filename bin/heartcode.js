@@ -112,6 +112,7 @@ const SECTIONS = [
     ['/select_model', 'pick the model(s) for this session: one pins it, several rotate among them, auto = the whole list', true],
   ]],
   ['settings', [
+    ['/effort', 'how hard a thinking model thinks: low (the default), medium or high', true],
     ['/notifications', 'a sound and/or a desktop notification when a task finishes, fails or waits for you: on or off'],
     ['/todos', 'the whole plan of the task at work, every step and its state (Alt+L)'],
     ['/voice', 'dictate a message (or Space in an empty box, once voice is set up): it shows in the box while speaking, Enter sends it, Esc cancels · with Hex, whisper-cli or OpenAI (/settings → General)'],
@@ -153,7 +154,7 @@ for (const [, list] of SECTIONS) list.sort(byName) // alphabetical, in /help and
 const COMMANDS = SECTIONS.flatMap(([, list]) => list).sort(byName)
 // Typed while a task works, these run at once, beside it: they leave the conversation alone. The
 // others (/compact, /rewind, /resume, /init…) wait in the queue until it's done.
-const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model'])
+const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model', 'effort'])
 const helpText = (sections) => sections.map(([title, list]) => `  ${c.bold(title)}\n` + list.map(([n, d]) => `  ${c.cyan(n.padEnd(17))}  ${d}`).join('\n')).join('\n\n')
 const SLASH = helpText(SECTIONS)
 
@@ -207,7 +208,7 @@ const ALL_OFF = `${c.yellow('The providers of all the models are switched off.')
 // Choices for commands that take one (also offered in the "/" menu).
 const ARGS = {
   export: [['md', 'Markdown'], ['html', 'a web page'], ['json', 'the whole session file']],
-  set_effort: [['default', 'low: a little thinking, shown as it comes'], ['low', 'quick, less thinking'], ['medium', 'balanced'], ['high', 'thinks the longest']],
+  effort: [['default', 'low: a little thinking, shown as it comes'], ['low', 'quick, less thinking'], ['medium', 'balanced'], ['high', 'thinks the longest']],
 }
 
 
@@ -313,7 +314,7 @@ class App {
         return ui.confirm(`The model wants to change permissions from "${ui.permission}" to "${v}". Allow?`, 'command').then((ok) => (ok === true ? (ui.setPermission(v), `permissions: ${v}`) : `The user didn't allow it; permissions stay "${ui.permission}".`))
       }
       case 'effort':
-        if (!ARGS.set_effort.some(([o]) => o === v)) return bad('default, low, medium or high')
+        if (!ARGS.effort.some(([o]) => o === v)) return bad('default, low, medium or high')
         cfg.effort = v === 'default' ? undefined : v
         if (this.s?.strat.thinking) this.s.client.effort = effortOf(cfg)
         return save(`effort: ${v}`)
@@ -1806,6 +1807,13 @@ async function slash(app, line, working = false) {
       return ui.showPlan()
     case 'notifications':
       return askAlerts(app)
+    case 'effort': {
+      const v = await choose(ui, 'effort', args[0], 'Thinking effort', app.cfg.effort ?? 'default')
+      if (!v) return ui.print(c.dim('cancelled'))
+      const said = app.applySetting('effort', v)
+      if (!app.s?.strat.thinking) return ui.print(c.dim(`${said} (${app.s?.client.model ?? 'this model'} doesn't think: it applies to the ones that do)`))
+      return ui.print(c.dim(said))
+    }
   }
   if (!['model_info', 'compact'].includes(cmd)) {
     app.skills = loadSkills(app.root) // edits to skill files apply right away

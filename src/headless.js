@@ -296,12 +296,14 @@ export async function runHeadless(app, opts) {
       continue
     }
     if (msg.type === 'control_request') {
-      // as Claude Code answers them: initialize (an SDK's first line), interrupt, a permission mode;
+      // as Claude Code answers them: initialize (an SDK's first line), interrupt, a permission mode (and
+      // HeartCode's set_effort);
       // any other is said to be unsupported, not taken as done
       const kind = msg.request?.subtype
       const ok = () => emit({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id } })
       if (kind === 'interrupt') (current?.ctl.abort(), ok())
       else if (kind === 'initialize') ok()
+      else if (kind === 'set_effort' && ['default', 'low', 'medium', 'high'].includes(msg.request.effort)) (queue = queue.then(() => ((app.cfg.effort = msg.request.effort === 'default' ? undefined : msg.request.effort), s.strat.thinking && (s.client.effort = app.cfg.effort ?? 'low'), ok()))) // HeartCode's own: { subtype: 'set_effort', effort }; in turn with the messages before it; this run only, as --effort (not saved)
       else if (kind === 'set_permission_mode' && PERMISSION_MODES[msg.request.mode]) (app.ui.setPermission(PERMISSION_MODES[msg.request.mode]), ok())
       else emit({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: `HeartCode doesn't support the control request "${kind ?? ''}"` } })
       continue
