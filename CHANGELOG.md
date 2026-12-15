@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.170 (2026-12-15)
+
+- **Providers and the model list, by asking**: "add a provider … with this key", "put X as #2", "take Y off
+  the list", "switch Z off": the manage tool does them through the settings page's own code (checked and saved
+  as there). Removing a provider asks first. A model given for one run (-m) no longer becomes #1 on disk.
+- **API keys go in, never out**: every tool result has the providers' keys, the Telegram token and
+  HEART_API_KEY / OPENAI_API_KEY replaced with "[an API key, hidden]" (a config file read, `env`, a grep),
+  so a model can't see one to tell. Asked for a key, it says it can't be shown and points to /settings.
+
 ## 0.1.169 (2026-12-15)
 
 - **HeartCode knows itself**: a `heartcode` guide, built from what this HeartCode has (every slash command,

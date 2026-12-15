@@ -30,6 +30,23 @@ export function projectDir(root, what) {
   return dir
 }
 
+// The secrets HeartCode keeps (providers' API keys, the Telegram bot's token, HEART_API_KEY or OPENAI_API_KEY): never
+// shown to a model. A tool's result has each one replaced (a config file read, an env printed, a log).
+let secretsSeen = { at: -1, list: [] }
+export function secrets() {
+  let at = 0
+  try {
+    at = fs.statSync(CONFIG_FILE).mtimeMs
+  } catch {}
+  if (at !== secretsSeen.at) {
+    const c = readJson(CONFIG_FILE, {})
+    const keys = [...Object.values(c.providers ?? {}).map((p) => p?.apiKey), c.telegram?.token]
+    secretsSeen = { at, list: keys }
+  }
+  return [...secretsSeen.list, process.env.HEART_API_KEY, process.env.OPENAI_API_KEY].filter((k) => typeof k === 'string' && k.length >= 8)
+}
+export const hideSecrets = (text) => secrets().reduce((t, k) => t.split(k).join('[an API key, hidden]'), text)
+
 const SETTINGS = ['context', 'effort', 'permissions', 'autoCompact', 'director', 'theme', 'format', 'lsp', 'voice', 'queue', 'rotation', 'statusBar', 'log', 'logRequests', 'logDetail', 'logDays', 'telegram', 'search', 'testTimeout', 'updateCheck', 'logs', 'replyStart', 'replyIdle', 'mouse', 'helpers', 'helpersAuto', 'trackRecord', 'alerts']
 // How long a reply may take (the settings page's Your models), in seconds, with the defaults:
 // replyStart: a reply must start within it, else that model failed; replyIdle: a reply that stops

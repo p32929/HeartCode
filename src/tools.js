@@ -10,7 +10,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn, execFile, execFileSync } from 'node:child_process'
 import { applyEdit, closest, trimBlank } from './edit.js'
-import { readJson, HOME, outOfGit } from './config.js'
+import { readJson, HOME, outOfGit, hideSecrets } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
 import { pageCheck } from './check.js'
 import { killTree } from './spawn.js'
@@ -1762,6 +1762,7 @@ async function toolRun(name, args, s, signal, id) {
   }
   if (stop) return stop
   let out = await tool(name, args, s, signal, id)
+  if (typeof out === 'string') out = hideSecrets(out) // a key never reaches the model (a config file read, an env printed)
   const post = await runHooks(s, 'PostToolUse', { tool_name: hookName, tool_input: args, tool_response: out }, signal)
   if (post.block) out += `\n\n${prompt('agent/hook', { reason: post.block, after: true })}`
   log('tool', `${name} result:`, clip(out, 4000))

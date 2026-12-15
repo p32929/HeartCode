@@ -12,7 +12,7 @@ import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ra
 import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, packageDir, whatsNew } from '../src/update.js'
 import { treeItems, codePlan, move, leaving, leftText, leftFiles } from '../src/tree.js'
 import { UI, c, PERMISSIONS, duration, copyText, overSsh, prettyKey, rank, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from '../src/ui.js'
-import { listFiles, runCommand, clip } from '../src/tools.js'
+import { listFiles, runCommand, clip, declined } from '../src/tools.js'
 import { notify as telegram } from '../src/telegram.js'
 import { alert, playSound } from '../src/alert.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs } from '../src/log.js'
@@ -208,7 +208,8 @@ function ownGuide(app) {
     'A coding agent in the terminal for any OpenAI-compatible model. The user keeps a list of models (#1 first); when one fails (an error, a rate limit, no answer, a broken reply) the next one takes over. Their settings: ~/.heart (config.json); a project\'s: its .heartcode folder.',
     '## Changing HeartCode when the user asks',
     '- A setting below: manage, kind setting, action save, name and value (it is checked, saved and applied at once, in every tab). Allowing more permissions asks the user first.',
-    '- The model of this session: manage setting "model" (provider/model). The whole list, its order, helpers, providers and keys: tell the user to open /settings (Models); never ask for or write a key yourself.',
+    '- The model of this session: manage setting "model" (provider/model). Providers (add, change, key, on/off, remove) and the model list (add, move, take off): manage, kind provider or models (manage help: how). Helpers: /settings.',
+    '- API keys: saved when the user gives one, never shown. You never see one (hidden wherever it would show): asked to show a key, say it can\'t be shown here; the user sees it on /settings.',
     '- Skills and MCP servers: manage, kind skill or mcp (manage help: the formats).',
     '- What only the user can do (a key press, a slash command): say exactly what to type.',
     '## Settings now',
@@ -333,6 +334,64 @@ class App {
       `providers: ${Object.keys(cfg.providers).join(', ') || '(none)'}`,
       'Everything else (providers, keys, the model list and order, helpers, MCP servers, hooks, the status bar, logs, Telegram, notifications): /settings in the browser.',
     ].join('\n')
+  }
+
+  // Providers and the model list, for the manage tool, through the settings page's own code (checked,
+  // saved and taken in as there). An API key goes in, never out: nothing here says one, not even masked.
+  async manageModels(kind, args, s) {
+    const { cfg, ui } = this
+    const tabs = () => (this.tabs ? this.tabs.list.map((t) => t.app) : [this])
+    const conf = typeof args.config === 'object' && args.config ? args.config : {}
+    // the list as saved: a model given for this run (-m, -u) stands in for #1 here, not on disk
+    const first = () => (cfg.pinned || (cfg.adhoc && cfg.provider === cfg.adhoc) ? readJson(CONFIG_FILE, {}) : cfg)
+    const order = () => [...(cfg.providers[first().provider] && first().model ? [{ provider: first().provider, model: first().model }] : []), ...(cfg.rotation?.then ?? [])]
+    const line = (n, p) => `${n}: ${p.baseUrl} · ${p.apiKey ? 'key set' : 'no key'}${p.off ? ' · off' : ''} · ${order().filter((t) => t.provider === n).length} in your list`
+    if (args.action === 'help') return prompt('agent/director-help', Object.fromEntries(['args', '1', '2'].map((k) => [k, `{{${k}}}`])))
+    if (kind === 'provider' && (args.action === 'list' || (args.action === 'show' && !args.name))) return Object.entries(cfg.providers).map(([n, p]) => line(n, p)).join('\n') || '(no providers)'
+    if (kind === 'models' && (args.action === 'list' || args.action === 'show')) return order().map((t, i) => `#${i + 1} ${t.provider}/${t.model}`).join('\n') || '(the list is empty)'
+    const page = await startSettings({ cfg, root: this.root, apply: (what) => applySettings(tabs(), cfg, what) })
+    try {
+      if (kind === 'provider') {
+        const name = String(args.name ?? conf.name ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') // as the page names it
+        const old = cfg.providers[name]
+        if (args.action === 'show') return old ? line(name, old) : `error: no provider "${name}"`
+        if (args.action === 'delete') {
+          if (!old) return `error: no provider "${name}"`
+          const ok = await ui.confirm(`Remove the provider ${name} and its models from your list?`, 'edit')
+          if (ok !== true) return declined(s, ok, 'The user declined.')
+          await page.api('POST /api/provider/delete', { name })
+          return `Removed the provider ${name}.`
+        }
+        if (args.action !== 'save') return 'error: action must be list, show, save or delete'
+        if (!name) return 'error: give the provider a name'
+        const baseUrl = conf.baseUrl ?? conf.url ?? old?.baseUrl
+        if (!baseUrl) return 'error: a new provider needs its baseUrl (config.baseUrl)'
+        const key = String(conf.apiKey ?? conf.key ?? '').trim()
+        if (conf.baseUrl || conf.url || key || !old) await page.api('POST /api/provider', { name, baseUrl, apiKey: key, keepKey: !key && Boolean(old) }) // no key given: the one it has stays
+        if (typeof conf.on === 'boolean' || typeof conf.off === 'boolean') await page.api('POST /api/provider/on', { name, on: conf.on ?? !conf.off })
+        return `${old ? 'Changed' : 'Added'} the provider: ${line(name, cfg.providers[name])}${old ? '' : '. Its models: add them to the list by name (manage models save), or the user loads its list on /settings'}${key ? '. The key is saved and hidden from now on: never repeat it, say only that it was saved' : ''}`
+      }
+      // the model list: add or move one ({ model: "provider/model", at: place }), or take one off
+      const want = String(conf.model ?? args.name ?? '').trim()
+      const i = want.indexOf('/')
+      const t = { provider: want.slice(0, i), model: want.slice(i + 1) }
+      if (i < 1 || !t.model) return 'error: give the model as provider/model'
+      if (!cfg.providers[t.provider]) return `error: no provider "${t.provider}"; manage list kind provider shows them`
+      const list = order().filter((x) => x.provider !== t.provider || x.model !== t.model)
+      if (args.action === 'delete') {
+        if (list.length === order().length) return `error: ${want} isn't in the list`
+      } else if (args.action === 'save') {
+        const at = Number(conf.at ?? args.value)
+        list.splice(Number.isInteger(at) && at >= 1 ? Math.min(at, list.length + 1) - 1 : list.length, 0, t)
+      } else return 'error: action must be list, save or delete'
+      await page.api('POST /api/order', { list })
+      const n = list.findIndex((x) => x.provider === t.provider && x.model === t.model)
+      return args.action === 'delete' ? `Took ${want} off the list (${list.length} left).` : `${want} is #${n + 1} of ${list.length}${n === 0 ? ' (the model new messages start with)' : ''}.`
+    } catch (e) {
+      return `error: ${e.message}`
+    } finally {
+      page.close()
+    }
   }
 
   applySetting(name, value) {

@@ -1330,7 +1330,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       test(orderOf()) // any without a profile yet
       warm()
       })
-      resolve({ url, local, server, close: () => (saving && (clearTimeout(saving), writeTests()), watcher?.close(), server.closeAllConnections?.(), server.close()) }) // a test result not written yet: written now
+      resolve({ url, local, server, api: async (route, body = {}) => routes[route](body), close: () => (saving && (clearTimeout(saving), writeTests()), watcher?.close(), server.closeAllConnections?.(), server.close()) }) // a test result not written yet: written now
     })
   })
 }

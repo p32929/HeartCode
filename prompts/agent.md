@@ -691,7 +691,7 @@ Notes that exist and may be related:
 ## tool-manage
 
 <!-- The tool for setting HeartCode up (the settings page can turn it off). Its formats are in director-help, sent only when asked for. -->
-Set up HeartCode itself. Use it when the user asks to add or change a skill, MCP server or setting (any of HeartCode's settings: list them). kind: skill, mcp or setting. action "help": the formats (read it before your first save). "list". "show": name. "save": a skill's name and content (the whole markdown file); an mcp server's name and config, like {"command": "npx", "args": ["-y", "pkg"]}; a setting's name and value. "delete": name. scope: "project" (default) or "global".
+Set up HeartCode itself. Use it when the user asks to add or change a skill, MCP server, setting (any of HeartCode's settings: list them), provider or the model list. kind: skill, mcp, setting, provider or models. action "help": the formats (read it before your first save). "list". "show": name. "save": a skill's name and content (the whole markdown file); an mcp server's name and config, like {"command": "npx", "args": ["-y", "pkg"]}; a setting's name and value. "delete": name. scope: "project" (default) or "global".
 
 ## director-help
 
@@ -710,3 +710,7 @@ Skill fields: description (one line, shown to the model and in the / menu); use:
 MCP server config: {"command": "npx", "args": ["-y", "package"], "env": {"KEY": "value"}, "description": "what it does"}. Only local (command) servers.
 
 Settings (kind setting, name and value): list (kind setting) shows every one, its value now and what it takes (permissions, effort, theme, context, the time limits, on/off features…); model: "provider model" or a model of the current provider. The guide "heartcode" says what else HeartCode has and how the user changes it.
+
+Providers (kind provider): list; show (name); save: name and config {"baseUrl": "https://…/v1", "apiKey": "…", "on": true}, with only what changes for one that exists (a key left out stays as it is); delete (name; the user is asked). API keys go in, never out: you can't see one (it's hidden wherever it would show), so never say, guess or repeat one; asked to show a key, say it can't be shown and that the user can see it on /settings.
+
+The model list (kind models): list (#1 first: new messages start with it, the next takes over when one fails); save: config {"model": "provider/model", "at": 1} adds it, or moves it there (no "at": the end); delete: name "provider/model".
