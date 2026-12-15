@@ -8,6 +8,22 @@ What changed in each version of HeartCode, newest first.
   settings are the calling program's to set), and the HeartCode guide says not to change them by hand either.
   An editor (ACP) keeps it: a person is there.
 
+## 0.1.172 (2026-12-15)
+
+- **Model rankings from many sources**: besides LMArena, HeartCode now reads Terminal-Bench, Aider's polyglot
+  list, BigCodeBench, SWE-bench Verified, EQ-Bench (and its creative writing list) and Epoch AI's index, each
+  kept in `~/.heart/rankings/` and fetched again when a day old, in the background (what's kept is used
+  meanwhile; a failed fetch keeps the old data and says why). Names are matched more carefully (maker and
+  router prefixes, dates, quantization tags, effort and size suffixes; "gpt 5" is not "gpt 5.1").
+- **A score and a level per kind of work**: coding, web & UI, agentic, research and writing, 0 to 1, from the
+  rankings that measure it (a name guess for a model no ranking knows), small / medium / big / hardest at
+  40, 60 and 80 points; a model keeps its level unless it is more than 5 points past a boundary. A model's own
+  results blend in (weight jobs / (jobs + 5)): the track record now also keeps a quality for each result
+  (right first time 1, after retries 0.8, failed 0, you unhappy -0.5), per kind of work.
+- **Free or paid**: from the provider's own list (a price of zero, billing_mode "free", free: true), ":free" in
+  the id, then models.dev. On the settings page, a model's name tooltip shows its scores and levels and which
+  sources know it; Update model info's tooltip shows how each source went.
+
 ## 0.1.171 (2026-12-15)
 
 - **Session numbers**: each folder's sessions are numbered 1, 2, 3… in the order they began. The header

@@ -22,7 +22,7 @@ import zlib from 'node:zlib'
 import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
-import { loadRankings, rankings, rankIn } from './rankings.js'
+import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport } from './rankings.js'
 import { renameRecords, mergeRecords, allRecords } from './record.js'
 // a model's places in LMArena's public rankings, shown on Your models: { coding, web, vision } as { rank, of, score }
 const RANKED_ON = { coding: 'text:coding', web: 'webdev:webdev', vision: 'vision:overall' }
@@ -564,8 +564,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
     testFresh: TEST_FRESH_MS, // how long a failed test counts (the page marks older ones as old)
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
-    order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), record: records.on ? recordView(t) : null })),
-    rankings: ranked && { fetched: ranked.fetched, source: ranked.source },
+    order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),
+    rankings: ranked && { fetched: ranked.fetched, source: ranked.source, sources: sourceReport() }, // sources: how each ranking source went
     rotation: (({ then, ...opts }) => opts)(rotationOf(cfg)),
     helpers: helpersOf(cfg.helpers), // { 'provider/model': [jobs] }
     helpersAuto: cfg.helpersAuto === true, // picked for you (pickHelpers), again whenever what's known changes: the models #1 may start as helpers, and what you picked each for
@@ -591,9 +591,9 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
 
   const routes = {
     'GET /api/state': () => state(),
-    // LMArena's public rankings, fetched now (with models.dev: Update model info on Your models)
+    // The public rankings (LMArena and the other sources), fetched now (with models.dev: Update model info on Your models)
     'POST /api/rankings': async () => {
-      if (!(await rankings({ now: true }))) throw new Error("couldn't get the rankings (huggingface.co)")
+      if (!(await refreshRankings({ force: true }))) throw new Error("couldn't get the rankings (huggingface.co)")
       autoPick()
       return state()
     },
@@ -1658,7 +1658,7 @@ const addresses = () => Object.values(os.networkInterfaces()).flat().filter((n) 
 // pricing.input/output with a unit (per million when it says so; no unit: per token when it's that
 // small); input_price/output_price (per token); pricepermilliontokens (in cents: api.airforce's 88
 // is its own 880000 micro-dollars); Cloudflare's properties ("per M input tokens"); only a free
-// tier (is_free, or a tier named free when nothing else is said: a list's "free tier" with a price
+// tier (is_free, free: true, billing_mode "free", or a tier named free when nothing else is said: a list's "free tier" with a price
 // is a plan that may use it, not a model that costs nothing).
 const cfPrice = (m, unit) => (Array.isArray(m.properties) ? m.properties.find((p) => p?.property_id === 'price')?.value?.find?.((v) => unit.test(v?.unit ?? ''))?.price : undefined)
 export function listedPrice(m) {
@@ -1676,7 +1676,7 @@ export function listedPrice(m) {
     const per = (x) => (x === undefined ? undefined : Number((x * k(x)).toPrecision(6)))
     return { input: per(i), output: per(o) }
   }
-  if (m.is_free === true || m.tier === 'free' || m.access_tier === 'free') return { input: 0, output: 0 }
+  if (m.is_free === true || m.free === true || m.billing_mode === 'free' || m.tier === 'free' || m.access_tier === 'free') return { input: 0, output: 0 }
 }
 
 function removeSkill(name) {

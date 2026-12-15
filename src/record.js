@@ -11,7 +11,9 @@ import { testFresh } from './context.js'
 
 const FILE = path.join(HOME, 'records.json')
 // what each event adds: [good, bad]
-const WEIGHT = { done: [1, 0], helped: [1, 0], 'review-no': [0, 1], handover: [0, 1], 'helper-failed': [0, 1], 'bad-reply': [0, 0.5], 'not-proven': [0, 1], 'no-answer': [0, 1], failed: [0, 1] }
+const WEIGHT = { done: [1, 0], retried: [1, 0], unhappy: [0, 1], helped: [1, 0], 'review-no': [0, 1], handover: [0, 1], 'helper-failed': [0, 1], 'bad-reply': [0, 0.5], 'not-proven': [0, 1], 'no-answer': [0, 1], failed: [0, 1] }
+// and how well it did, -0.5 to 1: right first time 1, right after retries 0.8, failed 0, you unhappy with it -0.5
+export const QUALITY = { done: 1, helped: 1, retried: 0.8, 'review-no': 0, handover: 0, 'helper-failed': 0, 'bad-reply': 0, 'not-proven': 0, 'no-answer': 0, failed: 0, unhappy: -0.5 }
 export const records = { on: true }
 export const useRecords = (cfg) => (records.on = cfg.trackRecord !== false)
 const key = (t) => `${t.provider}/${t.model}`
@@ -33,16 +35,24 @@ export function renameRecords(from, to) {
   if (moved) writeJson(FILE, now)
 }
 
-// One event for a model ({ provider, model }). Older events fade (each new one counts a little more
+// A faded count of results and their summed quality: { n, sum } (score = sum / n)
+const addQuality = (q, quality) => ({ n: (q?.n ?? 0) * 0.97 + 1, sum: (q?.sum ?? 0) * 0.97 + quality })
+
+// One event for a model ({ provider, model }); category (coding, webui, agentic, research, writing) says what kind of
+// work it was, so its score there is its own. Older events fade (each new one counts a little more
 // than the last: after about 25 more, an event counts half), so a model that got better shows it.
-export function record(t, what) {
+export function record(t, what, category) {
   if (!records.on || !t?.model || !WEIGHT[what]) return
   const [good, bad] = WEIGHT[what]
   log('agent', `track record: ${key(t)} ${what}`)
   try {
     const now = readJson(FILE, {})
     const r = now[key(t)] ?? { good: 0, bad: 0 }
-    now[key(t)] = { good: r.good * 0.97 + good, bad: r.bad * 0.97 + bad, at: Date.now() }
+    now[key(t)] = { ...r, good: r.good * 0.97 + good, bad: r.bad * 0.97 + bad, at: Date.now() }
+    if (QUALITY[what] !== undefined) {
+      now[key(t)].q = addQuality(r.q, QUALITY[what])
+      if (category) now[key(t)].cats = { ...r.cats, [category]: addQuality(r.cats?.[category], QUALITY[what]) }
+    }
     writeJson(FILE, now)
   } catch {}
 }
@@ -55,6 +65,10 @@ export function mergeRecords(theirs) {
     if (!r || !(r.good >= 0) || !(r.bad >= 0)) continue
     const m = now[k] ?? { good: 0, bad: 0 }
     now[k] = { good: Math.max(m.good, r.good), bad: Math.max(m.bad, r.bad), at: Math.max(m.at ?? 0, r.at ?? 0) }
+    const more = (a, b) => ((a?.n ?? 0) >= (b?.n ?? 0) ? a : b) // the one with more results
+    if (m.q || r.q) now[k].q = more(m.q, r.q)
+    const cats = Object.fromEntries([...new Set([...Object.keys(m.cats ?? {}), ...Object.keys(r.cats ?? {})])].map((c) => [c, more(m.cats?.[c], r.cats?.[c])]))
+    if (Object.keys(cats).length) now[k].cats = cats
     n++
   }
   if (n) writeJson(FILE, now)
@@ -62,6 +76,12 @@ export function mergeRecords(theirs) {
 }
 export const allRecords = () => all()
 export const recordOf = (t) => all()[key(t)] ?? null
+// Its own results as { jobs, score } (score -0.5 to 1) for the ranking blend: in that category, else all its work; null with none
+export function ownOf(t, category) {
+  const r = records.on && t?.provider ? recordOf(t) : null
+  const q = r?.cats?.[category]?.n > 0 ? r.cats[category] : r?.q
+  return q?.n > 0 ? { jobs: q.n, score: q.sum / q.n } : null
+}
 export const forgetRecords = () => fs.rmSync(FILE, { force: true })
 
 // Its latest model test (the settings page's Test) failed, less than 12 hours ago: not picked while another can be

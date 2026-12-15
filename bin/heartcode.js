@@ -5,7 +5,7 @@ import { Client, limitSaid, estMessages, failReason } from '../src/client.js'
 import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit } from '../src/config.js'
 import { loadProfile, strategy, describe, profilePath, profileFrom } from '../src/probe.js'
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from '../src/context.js'
-import { loadRankings, scoreOf } from '../src/rankings.js'
+import { loadRankings, scoreOf, refreshInBackground } from '../src/rankings.js'
 import { byRecord, useRecords } from '../src/record.js'
 import { Session, transcript, contextReport } from '../src/agent.js'
 import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ranFor } from '../src/background.js'
@@ -2063,6 +2063,7 @@ async function repl(app, f = {}) {
   ui.onWaiting = (question) => notify(cfg, 'waiting', `⏳ Waiting for an answer · ${path.basename(app.root)}\n${clip(question.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*›\s*$/, '').replace(/^\?\s*/, '').trim(), 1000)}`) // a question or a permission while it works (Telegram)
   ui.isCommand = (l) => app.isCommand(l)
   loadPrices().then(() => ui.render?.()) // models.dev: what each model can do, for the model lists
+  refreshInBackground() // the rankings, each a day old at most (what's kept is used meanwhile)
   ui.voiceConfig = () => ({ voice: cfg.voice, providers: cfg.providers })
   // Ctrl+C: stops what's running; clears the input if there's text; otherwise asks before quitting
   // (a second Ctrl+C within 2s quits, also when something is stuck).
