@@ -3142,7 +3142,9 @@ function drawMine(s) {
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
-         cell('tool', 'Workers', 'The models that take its jobs. All: any of yours (the best for each job).', picks('workers', 'all', 'Workers'))]
+         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nThe orchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (tick models in the table and press Workers above it).",
+           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: all of your models') },
+             [['all', 'all'], ['same', 'the orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
     h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
   ]

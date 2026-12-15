@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.179 (2026-12-15)
+
+- **Workers: "the orchestrator"**: only the orchestrator's model(s) do the jobs, so one model (or the few you
+  picked to orchestrate) does everything. On the settings page the workers setting is a list to click: all,
+  the orchestrator, or the ones you picked; in the CLI `/workers orchestrator` (and in /workers' picker). The
+  status bar says "workers: the orchestrator".
+
 ## 0.1.178 (2026-12-15)
 
 - **The folder's mode and picks on the settings page** (Models, the first settings): orchestrator or manual;

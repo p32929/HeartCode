@@ -297,15 +297,15 @@ class App {
     if (saved?.mode === 'manual') this.mode = 'manual' // /mode, remembered here
     const orch = (saved?.orchestrators ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
     if (orch.length && !this.cfg.orchestrators) this.cfg.orchestrators = orch // the orchestrator model(s) picked here
-    const workers = (saved?.workers ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
-    if (workers.length && !this.cfg.workers) this.cfg.workers = workers // the models that take its jobs here (/workers)
+    const workers = saved?.workers === 'orchestrators' ? 'orchestrators' : (saved?.workers ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    if (workers.length && !this.cfg.workers) this.cfg.workers = workers // the models that take its jobs here (/workers; "orchestrators": the orchestrator's)
   }
 
   saveProjectModels() {
     if (TEMP) return // --temp keeps nothing: the choice lasts for this run only
     const file = path.join(this.root, '.heartcode', 'models.json')
     const strip = (l) => l.map((t) => ({ provider: t.provider, model: t.model }))
-    const keep = { ...(this.cfg.session?.length && !this.cfg.pinned && { session: strip(this.cfg.session) }), ...(this.cfg.orchestrators?.length && { orchestrators: strip(this.cfg.orchestrators) }), ...(this.cfg.workers?.length && { workers: strip(this.cfg.workers) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
+    const keep = { ...(this.cfg.session?.length && !this.cfg.pinned && { session: strip(this.cfg.session) }), ...(this.cfg.orchestrators?.length && { orchestrators: strip(this.cfg.orchestrators) }), ...(this.cfg.workers === 'orchestrators' ? { workers: 'orchestrators' } : this.cfg.workers?.length && { workers: strip(this.cfg.workers) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
     if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
     else fs.rmSync(file, { force: true }) // auto and orchestrating: forget the folder's choice
   }
@@ -319,10 +319,11 @@ class App {
   // at once, or after the task at work
   reloadFolder() {
     const f = readJson(path.join(this.root, '.heartcode', 'models.json'), {})
-    const valid = (l) => (l ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    const valid = (l) => (Array.isArray(l) ? l : []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
     const apply = () => {
       this.mode = f.mode === 'manual' ? 'manual' : undefined
       for (const k of ['orchestrators', 'workers']) valid(f[k]).length ? (this.cfg[k] = valid(f[k])) : delete this.cfg[k]
+      if (f.workers === 'orchestrators') this.cfg.workers = 'orchestrators'
       if (!this.cfg.pinned) valid(f.session).length ? (this.cfg.session = valid(f.session)) : delete this.cfg.session
       this.s = null
       this.ui.render?.()
@@ -333,6 +334,7 @@ class App {
   // The models that take the orchestrator's jobs: the ones /workers picked here (still in your list,
   // their provider on), else all of yours
   workers() {
+    if (this.cfg.workers === 'orchestrators') return this.orchestratorModels() // only the orchestrator's model(s)
     const mine = this.myModels()
     const picked = (this.cfg.workers ?? []).filter((w) => mine.some((t) => t.provider === w.provider && t.model === w.model))
     return picked.length ? picked : mine
@@ -889,7 +891,8 @@ class App {
     const twice = (m) => mine.filter((t) => t.model === m).length > 1
     // a model named like the word (flm's "auto") is given with its provider: "auto" alone is back to auto
     const items = mine.map((t, i) => ({ value: twice(t.model) || isAuto(t.model) ? `${t.provider} ${t.model}` : t.model, desc: this.modelDesc(t, i), start, end }))
-    const auto = workers ? { value: 'all', desc: 'any of your models takes jobs', start, end } : { value: AUTO_MODEL, desc: this.orchestrating() ? 'HeartCode picks the orchestrator: the best of yours' : 'your whole list, in its order', start, end }
+    if (workers) return rank([{ value: 'all', desc: 'any of your models takes jobs', start, end }, { value: 'orchestrator', desc: "only the orchestrator's model(s) do the jobs", start, end }, ...items], typed).slice(0, 200)
+    const auto = workers ? null : { value: AUTO_MODEL, desc: this.orchestrating() ? 'HeartCode picks the orchestrator: the best of yours' : 'your whole list, in its order', start, end }
     return rank([auto, ...items], typed).slice(0, 200)
   }
 
@@ -910,7 +913,7 @@ class App {
     const rotated = rot && rot.at > 0
     const name = rotated ? c.yellow('↻ ' + now.model) : c.info(now.model)
     const model = this.orchestrating()
-      ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked)` : '(auto)')}${cfg.workers?.length ? c.faint(` · workers: ${this.workers().length} picked`) : ''}`
+      ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked)` : '(auto)')}${cfg.workers === 'orchestrators' ? c.faint(' · workers: the orchestrator') : cfg.workers?.length ? c.faint(` · workers: ${this.workers().length} picked`) : ''}`
       : count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
     const key = `${now.provider}/${now.model}`
     if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? loadProfile(this.client(now.provider, now.model))]
@@ -1258,7 +1261,9 @@ class App {
       this.saveProjectModels()
       this.s = null
     }
-    const msg = slot === 'workers'
+    const msg = slot === 'workers' && list === 'orchestrators'
+      ? `${c.green('workers')} ${c.dim("· only the orchestrator's model(s) do the jobs in this folder (/workers all: any of yours)")}`
+      : slot === 'workers'
       ? `${c.green('workers')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim('· only these take jobs in this folder (/workers all: any of yours)')}`
       : orch
       ? `${c.green('orchestrator')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim(list.length === 1 ? '· for this folder (workers: any of your models)' : '· in this order, the next when one fails (workers: any of your models)')}`
@@ -1299,16 +1304,18 @@ class App {
     const orch = slot === 'orchestrators'
     const workers = slot === 'workers'
     const now = cfg[slot]
-    const chosen = new Set((now ?? (orch || workers ? [] : mine)).map(key)) // pre-ticked: this session's set, or all (auto); the orchestrator's or workers' pick, or none (auto: tick the ones you want)
+    const chosen = new Set((Array.isArray(now) ? now : orch || workers ? [] : mine).map(key)) // pre-ticked: this session's set, or all (auto); the orchestrator's or workers' pick, or none (auto: tick the ones you want)
     // under their providers (in the order the list first reaches each), each folded but the one in use
     const order = [...new Set(mine.map((t) => t.provider))]
     const items = mine.map((t, i) => ({ label: t.model, t, group: t.provider, checked: chosen.has(key(t)), desc: this.modelDesc(t, i).replace(`${t.provider} · `, '') })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
     // first, standing alone: back to auto (Enter on it, whatever is ticked)
+    const same = { label: 'the orchestrator', only: true, same: true, desc: `only the orchestrator's model(s) do the jobs${now === 'orchestrators' ? ' · in use' : ''}` }
     const auto = workers ? { label: 'all', only: true, auto: true, desc: `any of your models takes jobs${now ? ' · forgets what this folder picked' : ' · in use'}` } : { label: 'auto', only: true, auto: true, desc: orch ? `HeartCode picks the best of yours to orchestrate, the next when one fails${now ? ' · forgets what this folder picked' : ' · in use'}` : `the whole list, in its order (${mine.length} model${mine.length === 1 ? '' : 's'})${cfg.session ? ' · forgets what this folder picked' : ' · in use'}` }
     const guessed = mine.some((t) => this.abilities(t).guessed) ? "\n~128k and the like: the window's size is a guess (models.dev doesn't list the model)" : ''
-    const open = [...new Set((now ?? [this.sessionModels()[0] ?? mine[0]]).map((t) => t.provider))]
-    const picked = await ui.pick(workers ? 'Workers for this folder' : orch ? 'Orchestrator model(s) for this folder' : 'Models for this session', [auto, ...items], { filter, multi: true, fold: { open }, body: workers ? `Only the ones you tick take the orchestrator's jobs (the best of them for each job). Type to filter ("uncensored"), Alt+A ticks all it shows. Or all.${guessed}` : orch ? `The orchestrator plans and checks; workers (any of your models) do the jobs. Tick one to use it, several for it to go on to the next when one fails, or auto.${guessed}` : `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
+    const open = [...new Set((Array.isArray(now) ? now : [this.sessionModels()[0] ?? mine[0]]).map((t) => t.provider))]
+    const picked = await ui.pick(workers ? 'Workers for this folder' : orch ? 'Orchestrator model(s) for this folder' : 'Models for this session', [auto, ...(workers ? [same] : []), ...items], { filter, multi: true, fold: { open }, body: workers ? `Only the ones you tick take the orchestrator's jobs (the best of them for each job). Type to filter ("uncensored"), Alt+A ticks all it shows. Or all.${guessed}` : orch ? `The orchestrator plans and checks; workers (any of your models) do the jobs. Tick one to use it, several for it to go on to the next when one fails, or auto.${guessed}` : `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
     if (!picked) return
+    if (picked.some((it) => it.same)) return this.setSession('orchestrators', later, slot)
     if (picked.some((it) => it.auto)) return now ? this.auto(later, slot) : ui.print(c.dim(workers ? 'workers: already all of your models' : 'already on auto'))
     let list = picked.map((it) => it.t)
     // Enter on a model while others are ticked (all of them, on auto): just that one, or the ticked ones?
@@ -1330,6 +1337,7 @@ class App {
   // argument: the picker.
   async pickModel(args, later = false, slot = this.slot()) {
     if (!args.length) return this.chooseModel('', later, slot)
+    if (slot === 'workers' && /^orchestrators?$/i.test(args.join(' ').trim())) return this.setSession('orchestrators', later, slot)
     if (args.every((a) => isAuto(a) || a === 'all')) return this.cfg[slot] ? this.auto(later, slot) : this.ui.print(c.dim(slot === 'workers' ? 'workers: already all of your models' : 'already on auto'))
     const raw = args.join(' ')
     const specs = raw.includes(',') ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [raw]
