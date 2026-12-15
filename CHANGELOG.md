@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.176 (2026-12-15)
+
+- **Pick the orchestrator's model**: in orchestrator mode, /select_model now picks the orchestrator (one, or
+  several in order: the next takes over when one fails) and stays in orchestrator mode; workers still come
+  from all your models. "auto" goes back to HeartCode picking the best. Manual mode's pick is its own: each
+  folder keeps both, and switching /mode doesn't lose either. `-p --orchestrate -m <model>`: that model
+  orchestrates. The status bar says "orchestrator <model> (auto)" or "(N picked)".
+- **/select_model auto** means auto even when a provider has a model named "auto" (that one is listed with
+  its provider's name, "flm auto"); "auto" is the first suggestion.
+
 ## 0.1.175 (2026-12-15)
 
 - **Alt+arrow keys work in macOS Terminal**: with "Use Option as Meta key", Option+Shift+↓ (to the bottom), Option+↓

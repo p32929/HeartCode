@@ -294,25 +294,36 @@ class App {
     const valid = (saved?.session ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
     if (valid.length) [this.cfg.session, this.folderModels] = [valid, true]
     if (saved?.mode === 'manual') this.mode = 'manual' // /mode, remembered here
+    const orch = (saved?.orchestrators ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    if (orch.length && !this.cfg.orchestrators) this.cfg.orchestrators = orch // the orchestrator model(s) picked here
   }
 
   saveProjectModels() {
     if (TEMP) return // --temp keeps nothing: the choice lasts for this run only
     const file = path.join(this.root, '.heartcode', 'models.json')
-    const keep = { ...(this.cfg.session?.length && { session: this.cfg.session.map((t) => ({ provider: t.provider, model: t.model })) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
+    const strip = (l) => l.map((t) => ({ provider: t.provider, model: t.model }))
+    const keep = { ...(this.cfg.session?.length && !this.cfg.pinned && { session: strip(this.cfg.session) }), ...(this.cfg.orchestrators?.length && { orchestrators: strip(this.cfg.orchestrators) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
     if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
     else fs.rmSync(file, { force: true }) // auto and orchestrating: forget the folder's choice
   }
 
   // Orchestrating (orchestrator.js): interactive does unless /mode manual; a run by a program (-p, an
-  // editor) only with --orchestrate. Models picked with /select_model (or -m) answer as they're picked.
+  // editor) only with --orchestrate.
   orchestrating() {
-    return !this.cfg.session && (this.ui.noUser ? Boolean(this.orchestrate) : this.mode !== 'manual')
+    return this.ui.noUser ? Boolean(this.orchestrate) : this.mode !== 'manual'
+  }
+  // What /select_model picks: the orchestrator's model(s) while orchestrating (workers still come from
+  // your whole list), else the models that answer (manual). Each folder keeps both.
+  slot() {
+    return this.orchestrating() ? 'orchestrators' : 'session'
   }
   // The orchestrator's models, best first for planning and long work (agentic), those that call tools and
   // passed their test; the next takes over when one fails (the rotation). Built at most every few seconds.
   orchestratorModels() {
     const all = this.myModels()
+    // the ones you picked (/select_model, or -m), in your order: they lead
+    const picked = (this.cfg.orchestrators?.length ? this.cfg.orchestrators : this.cfg.pinned ? this.cfg.session : [])?.filter((t) => this.cfg.providers[t.provider] && (this.cfg.pinned || !this.cfg.providers[t.provider].off) && t.model) ?? []
+    if (picked.length) return picked
     if (this.orchMemo?.cfg === this.cfg && this.orchMemo.n === all.length && Date.now() - this.orchMemo.at < 5000) return this.orchMemo.list.slice()
     const able = all.filter((t) => this.abilities(t).tools && !failedTest(t))
     const list = able.length ? [...bestFirst(able, 'agentic'), ...all.filter((t) => !able.includes(t))] : all
@@ -851,8 +862,10 @@ class App {
   modelChoices(typed, start, end) {
     const mine = this.myModels()
     const twice = (m) => mine.filter((t) => t.model === m).length > 1
-    const items = mine.map((t, i) => ({ value: twice(t.model) ? `${t.provider} ${t.model}` : t.model, desc: this.modelDesc(t, i), start, end }))
-    return rank(items, typed).slice(0, 200)
+    // a model named like the word (flm's "auto") is given with its provider: "auto" alone is back to auto
+    const items = mine.map((t, i) => ({ value: twice(t.model) || isAuto(t.model) ? `${t.provider} ${t.model}` : t.model, desc: this.modelDesc(t, i), start, end }))
+    const auto = { value: AUTO_MODEL, desc: this.orchestrating() ? 'HeartCode picks the orchestrator: the best of yours' : 'your whole list, in its order', start, end }
+    return rank([auto, ...items], typed).slice(0, 200)
   }
 
   // The status bar. The layout is config-driven (cfg.statusBar): a list of lines, each either a list
@@ -872,7 +885,7 @@ class App {
     const rotated = rot && rot.at > 0
     const name = rotated ? c.yellow('↻ ' + now.model) : c.info(now.model)
     const model = this.orchestrating()
-      ? `${c.muted('orchestrator')} ${name} ${c.faint(`(${count} models)`)}`
+      ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked)` : '(auto)')}`
       : count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
     const key = `${now.provider}/${now.model}`
     if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? loadProfile(this.client(now.provider, now.model))]
@@ -995,7 +1008,7 @@ class App {
       // it plans, reads and checks; workers change files and run commands (orchestrator.js)
       this.s.userDeny = this.s.denyTools ?? new Set()
       this.s.denyTools = new Set([...this.s.userDeny, ...ORCHESTRATOR_DENY])
-      this.s.orchestrator = { pool: () => this.sessionModels().map((t) => ({ ...t, ...this.abilities(t) })) }
+      this.s.orchestrator = { pool: () => this.myModels().map((t) => ({ ...t, ...this.abilities(t) })) } // workers: any of yours
     }
     if (this.cfg.maxTurns) this.s.maxTurns = this.cfg.maxTurns
     log('session', `${cfg.provider} · ${cfg.model} at ${client.baseUrl}`, { strategy: this.s.strat, effort: client.effort })
@@ -1103,7 +1116,8 @@ class App {
   // else your whole list. One model: no rotation (pinned). Several: it rotates among just those.
   sessionModels(all = false) {
     const { cfg } = this
-    if (!cfg.session) return this.orchestrating() && !all ? this.orchestratorModels() : this.myModels(all)
+    if (this.orchestrating() && !all) return this.orchestratorModels()
+    if (!cfg.session) return this.myModels(all)
     const seen = new Set()
     return cfg.session.filter((t) => cfg.providers[t.provider] && (all || cfg.pinned || !cfg.providers[t.provider].off) && t.model && !seen.has(`${t.provider}/${t.model}`) && seen.add(`${t.provider}/${t.model}`))
   }
@@ -1213,12 +1227,15 @@ class App {
   // later: chosen while a task works; it goes on with its models, yours from the next message.
   async setSession(list, later = false) {
     const { cfg } = this
+    const orch = this.slot() === 'orchestrators'
     const apply = () => {
-      cfg.session = list // the global #1 (cfg.provider/model) stays, so your whole list and the picker are unchanged
+      cfg[orch ? 'orchestrators' : 'session'] = list // the global #1 (cfg.provider/model) stays, so your whole list and the picker are unchanged
       this.saveProjectModels()
       this.s = null
     }
-    const msg = list.length === 1 ? `${c.green('using')} ${c.cyan(list[0].model)} ${c.dim('· pinned for this folder')}` : `${c.green(`using ${list.length} models for this folder`)}: ${c.cyan(list.map((t) => t.model).join(', '))}`
+    const msg = orch
+      ? `${c.green('orchestrator')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim(list.length === 1 ? '· for this folder (workers: any of your models)' : '· in this order, the next when one fails (workers: any of your models)')}`
+      : list.length === 1 ? `${c.green('using')} ${c.cyan(list[0].model)} ${c.dim('· pinned for this folder')}` : `${c.green(`using ${list.length} models for this folder`)}: ${c.cyan(list.map((t) => t.model).join(', '))}`
     if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')}`)
     apply()
     this.ui.print(msg)
@@ -1229,13 +1246,14 @@ class App {
   // ranking. The folder's remembered choice is cleared.
   async auto(later = false) {
     const { cfg } = this
+    const slot = this.slot()
     const apply = () => {
-      delete cfg.session
+      delete cfg[slot]
       this.saveProjectModels()
       this.s = null
     }
     const n = this.myModels().length
-    const msg = `${c.green('using')} ${c.dim('auto')} ${c.cyan(`(${n} model${n === 1 ? '' : 's'})`)}`
+    const msg = slot === 'orchestrators' ? `${c.green('orchestrator')} ${c.dim('auto · the best of yours for it, the next when one fails')}` : `${c.green('using')} ${c.dim('auto')} ${c.cyan(`(${n} model${n === 1 ? '' : 's'})`)}`
     if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')}`)
     apply()
     this.ui.print(msg)
@@ -1252,17 +1270,19 @@ class App {
       return ui.print(NO_MODELS)
     }
     const key = (t) => `${t.provider}/${t.model}`
-    const chosen = new Set((cfg.session ?? mine).map(key)) // pre-ticked: this session's set, or all (auto)
+    const orch = this.slot() === 'orchestrators'
+    const now = cfg[this.slot()]
+    const chosen = new Set((now ?? (orch ? [] : mine)).map(key)) // pre-ticked: this session's set, or all (auto); the orchestrator's pick, or none (auto)
     // under their providers (in the order the list first reaches each), each folded but the one in use
     const order = [...new Set(mine.map((t) => t.provider))]
     const items = mine.map((t, i) => ({ label: t.model, t, group: t.provider, checked: chosen.has(key(t)), desc: this.modelDesc(t, i).replace(`${t.provider} · `, '') })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
     // first, standing alone: back to auto (Enter on it, whatever is ticked)
-    const auto = { label: 'auto', only: true, auto: true, desc: `the whole list, in its order (${mine.length} model${mine.length === 1 ? '' : 's'})${cfg.session ? ' · forgets what this folder picked' : ' · in use'}` }
+    const auto = { label: 'auto', only: true, auto: true, desc: orch ? `HeartCode picks the best of yours to orchestrate, the next when one fails${now ? ' · forgets what this folder picked' : ' · in use'}` : `the whole list, in its order (${mine.length} model${mine.length === 1 ? '' : 's'})${cfg.session ? ' · forgets what this folder picked' : ' · in use'}` }
     const guessed = mine.some((t) => this.abilities(t).guessed) ? "\n~128k and the like: the window's size is a guess (models.dev doesn't list the model)" : ''
-    const open = [...new Set((cfg.session ?? [mine[0]]).map((t) => t.provider))]
-    const picked = await ui.pick('Models for this session', [auto, ...items], { filter, multi: true, fold: { open }, body: `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
+    const open = [...new Set((now ?? [this.sessionModels()[0] ?? mine[0]]).map((t) => t.provider))]
+    const picked = await ui.pick(orch ? 'Orchestrator model(s) for this folder' : 'Models for this session', [auto, ...items], { filter, multi: true, fold: { open }, body: orch ? `The orchestrator plans and checks; workers (any of your models) do the jobs. Tick one to use it, several for it to go on to the next when one fails, or auto.${guessed}` : `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
     if (!picked) return
-    if (picked.some((it) => it.auto)) return cfg.session ? this.auto(later) : ui.print(c.dim('already on auto'))
+    if (picked.some((it) => it.auto)) return now ? this.auto(later) : ui.print(c.dim('already on auto'))
     let list = picked.map((it) => it.t)
     // Enter on a model while others are ticked (all of them, on auto): just that one, or the ticked ones?
     const at = picked.cursor?.t
@@ -1283,7 +1303,7 @@ class App {
   // argument: the picker.
   async pickModel(args, later = false) {
     if (!args.length) return this.chooseModel('', later)
-    if (args.every((a) => isAuto(a))) return this.cfg.session ? this.auto(later) : this.ui.print(c.dim('already on auto'))
+    if (args.every((a) => isAuto(a))) return this.cfg[this.slot()] ? this.auto(later) : this.ui.print(c.dim('already on auto'))
     const raw = args.join(' ')
     const specs = raw.includes(',') ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [raw]
     const resolve = (spec) => {
@@ -1965,7 +1985,6 @@ async function slash(app, line, working = false) {
       const v = await choose(ui, 'mode', args[0], 'How HeartCode works', was)
       if (!v) return ui.print(c.dim('cancelled'))
       app.mode = v
-      if (v === 'orchestrator' && cfg.session) delete cfg.session // the models /select_model picked: the orchestrator uses all of yours
       app.saveProjectModels()
       app.s = null // the next message starts in this mode
       return ui.print(c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message'))
@@ -2231,7 +2250,8 @@ async function repl(app, f = {}) {
   else if (f.resume) await app.resume()
   if (f.model) useModel(app, f.model) // a continued tab's own model
   // models this folder picked earlier (/select_model): said, with the way back to your whole list
-  if (app.folderModels && cfg.session?.length) ui.notice(`This folder uses ${cfg.session.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the whole list again`, 10000) // not a message
+  if (app.orchestrating() && cfg.orchestrators?.length) ui.notice(`This folder's orchestrator: ${cfg.orchestrators.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the best of yours`, 10000)
+  else if (!app.orchestrating() && app.folderModels && cfg.session?.length) ui.notice(`This folder uses ${cfg.session.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the whole list again`, 10000) // not a message
   app.tabs?.onChange?.() // the conversation it opened with
   // a newer HeartCode: asked of npm in the background at every start and every hour after (one left
   // open for days still hears of it), said once per version and kept in the status bar

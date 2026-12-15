@@ -235,3 +235,27 @@ test('Alt keys open what they say: the plan, the background log, tabs, a tab by 
   assert.ok(!t.all().includes(OWN_ERROR))
   await t.close()
 })
+
+test('orchestrator mode: /select_model picks the orchestrator and stays in orchestrator mode; manual keeps its own pick', { skip }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  const mine = (await import('./lib.mjs')).config()
+  const pick = `${mine.rotation.then[1].provider}/${mine.rotation.then[1].model}`
+  const said = await t.type(`/select_model ${pick}` + KEY.enter, { quiet: 800 })
+  assert.match(said, /orchestrator/, 'said as the orchestrator')
+  const folder = () => JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
+  assert.deepEqual(folder().orchestrators?.map((x) => `${x.provider}/${x.model}`), [pick])
+  assert.equal(folder().mode, undefined, 'still orchestrator mode')
+  assert.match(await t.type(' ', { quiet: 600 }) + t.all(), /orchestrator \S*?/)
+  await t.type(KEY.backspace)
+  await t.type('/mode manual' + KEY.enter, { quiet: 600 })
+  const other = `${mine.rotation.then[2].provider}/${mine.rotation.then[2].model}`
+  await t.type(`/select_model ${other}` + KEY.enter, { quiet: 800 })
+  assert.deepEqual(folder().session?.map((x) => `${x.provider}/${x.model}`), [other], 'manual has its own pick')
+  assert.deepEqual(folder().orchestrators?.map((x) => `${x.provider}/${x.model}`), [pick], "the orchestrator's pick is kept")
+  await t.type('/mode orchestrator' + KEY.enter, { quiet: 600 })
+  await t.type('/select_model auto' + KEY.enter, { quiet: 800 })
+  assert.equal(folder().orchestrators, undefined, 'auto: HeartCode picks again')
+  assert.deepEqual(folder().session?.map((x) => `${x.provider}/${x.model}`), [other], "manual's pick stays")
+  await t.close()
+})
