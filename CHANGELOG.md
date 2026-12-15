@@ -2,6 +2,20 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.181 (2026-12-16)
+
+- **You see who's doing what** (orchestrator mode):
+  - a card per job in the conversation: "▸ Job #2 · code · medium — glm-5.3-flash", why that model ("best
+    for coding at medium (73), free"), its steps, "↻ qwen takes over · glm hit its rate limit", the watch's
+    notes, its answer, and "✓ Job #2 done by qwen · 1:12 · 14 steps · 18k tok · $0.0012 · changed a, b"
+    (or ✗ stopped, with what each model ran into);
+  - two models at once: one card, a line for each, then which one was kept and why;
+  - "Jobs at work" above the input: a live line per running job (its model, what it's doing, time, steps,
+    tokens, cost);
+  - Alt+O or /jobs: every job of the message, each model tried and why and how it ended, its steps with
+    their times, the watch's notes, its thinking (kept there, not printed) and its answer;
+  - headless (stream-json): job_start (with why), job_step, job_switch, job_watch, job_end (with the numbers).
+
 ## 0.1.180 (2026-12-15)
 
 - **The Models page's settings stay one line again** (with the filters: two rows), on a wide screen and a

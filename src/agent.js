@@ -22,6 +22,7 @@ import { c, Block, Markdown, color, diffLines, renderDiff, STEP_NAMES } from './
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
+import { addUsage } from './usage.js'
 
 // Images for a helper (the agent tool's "images"), as data: URLs: image URLs (fetched), data: URLs,
 // or files: in the project, saved screenshots (OUTPUTS), or a path the user gave in a message.
@@ -270,7 +271,7 @@ export class Session {
     if (args.only) {
       // one model, chosen by the orchestrator's ladder: what it says, or its error as it came (to tell a
       // rate limit from bad work); the ladder records how it did
-      return (await this.#helper(first, task, images, args.description, id, signal, args.ownFiles, args.root, args.onHelper))?.trim() ?? ''
+      return (await this.#helper(first, task, images, args.description, id, signal, args.ownFiles, args.root, args.onHelper, args.job))?.trim() ?? ''
     }
     for (const [i, t] of order.entries()) {
       if (args.part) (args.part.by = t.model), (args.part.byProvider = t.provider ?? this.client.provider), sendTodos(this) // a part of the plan: the model doing it, shown beside it
@@ -325,7 +326,7 @@ export class Session {
   // model gets the job).
   // root: a copy of the project to work in instead (a part done by two models to compare): its
   // changes stay there, not this message's, until the better one is brought over (tools.js)
-  async #helper(t, task, images, description, id, signal, ownFiles, root = this.root, onHelper) {
+  async #helper(t, task, images, description, id, signal, ownFiles, root = this.root, onHelper, job) {
     const own = root === this.root
     let { client, profile, strat } = this
     if (this.engineFor) {
@@ -334,7 +335,17 @@ export class Session {
       client.retryIf = (e, attempt) => attempt < 3 && e.name !== 'TimeoutError' && e.status !== 429 && e.status !== 413 && (!was || was(e, attempt)) // silent (not starting, or stopping midway: each try would wait as long again), rate-limited or too large: the next model, not another try
     }
     const label = clip(String(description ?? '').trim() || task.split('\n')[0], 60) // its model is named on the agent line
-    const helper = new Session({ client, profile, strat, root, ui: helperUI(this.ui, label, client.model), chat: newChat(root) })
+    const helper = new Session({ client, profile, strat, root, ui: helperUI(this.ui, label, client.model, job), chat: newChat(root) })
+    // an orchestrator's job: its tokens and cost counted on it (and in the chat's, as before)
+    const spent = client.onSpend
+    if (job) client.onSpend = function (u) {
+      const one = {}
+      addUsage(one, u, client.price?.())
+      job.tok += (one.input ?? 0) + (one.output ?? 0)
+      job.cost += one.cost ?? 0
+      job.priced ||= Boolean(one.priced)
+      return spent?.call(this, u)
+    }
     helper.chat.turns = this.chat.turns.slice(-1) // this message's turn: its file changes go there (track), the changes tool reads them
     if (ownFiles?.length) helper.ownFiles = ownFiles.map((f) => path.resolve(root, f)) // a part of the plan: changes only its own files
     Object.assign(helper, { isSub: true, research: this.research, ran: this.ran, noResearch: this.noResearch, mcp: this.mcp, skills: this.skills, hooks: this.hooks, allowTools: this.allowTools, denyTools: this.userDeny ?? this.denyTools, maxTurns: this.maxTurns, autoCompact: this.autoCompact, appendSystem: this.appendSystem, ownSystem: this.ownSystem, fileCache: this.fileCache, noFormat: this.noFormat, noLsp: this.noLsp })
@@ -356,6 +367,7 @@ export class Session {
       e.progress ??= progressOf(helper) // what it did before it failed: the next helper goes on from there
       throw e
     } finally {
+      if (job) client.onSpend = spent
       if (this.ui.helpers?.delete(label)) this.ui.render?.()
       this.#release(helper)
       // its changes are this message's: the not-done checks and the review see them
@@ -1950,7 +1962,9 @@ const lineCount = (out) => {
 const asking = new WeakMap() // ui → the question being asked
 const streaming = new WeakMap() // ui → helper replies coming in now (only one: its thinking is shown as it comes)
 // model: the helper's, named on each of its steps
-function helperUI(ui, label, model) {
+// job: an orchestrator's job (orchestrator.js): its steps are counted on it, and its thinking is kept for the
+// jobs dialog (Alt+O) instead of printed
+function helperUI(ui, label, model, job) {
   // What the helper says is shown in full under its name. Its thinking is shown as it comes, like the
   // conversation's; with other helpers replying at the
   // same time, held until its reply ends, then printed at once (two streams would interleave).
@@ -1959,15 +1973,16 @@ function helperUI(ui, label, model) {
     let said = ''
     const alone = !streaming.get(ui)
     streaming.set(ui, (streaming.get(ui) ?? 0) + 1)
-    const live = alone ? ui.response(label, { helper: true }) : null // "✻ <model> is thinking…", then its thinking as it comes
+    const live = alone && !job ? ui.response(label, { helper: true }) : null // "✻ <model> is thinking…", then its thinking as it comes
     return {
-      think: (t) => (live ? live.think(t) : (thought += t ?? '')),
+      think: (t) => (job ? (job.thoughts += t ?? '') : live ? live.think(t) : (thought += t ?? '')),
       text: (t) => (said += t ?? ''),
       end() {
         streaming.set(ui, streaming.get(ui) - 1)
         if (live) live.end()
         else if (thought.trim()) ui.print(c.faint(c.italic(`  ✻ ${label} thinking`)) + `\n${c.think(c.italic(thought.trim().replace(/^/gm, '    ')))}`)
         if (!said.trim()) return
+        if (job) job.answer = said.trim()
         ui.print(`  ${c.bright(c.bold('●'))} ${c.bold(label)}`)
         let block = new Block((x) => ui.write(x), { marker: '    ', style: c.text })
         if (color) block = new Markdown(block, c.text)
@@ -1992,6 +2007,13 @@ function helperUI(ui, label, model) {
     step: (name, detail = '', _who, opts) => {
       ui.step(name, detail, model, { ...opts, sub: label })
       status(`${(STEP_NAMES[name] ?? name).toLowerCase()} ${detail}`)
+      if (job) {
+        job.steps++
+        job.now = `${(STEP_NAMES[name] ?? name).toLowerCase()} ${clip(String(detail), 60)}`
+        job.log.push({ at: Date.now(), model, name: STEP_NAMES[name] ?? name, detail: clip(String(detail), 120) })
+        ui.event?.({ subtype: 'job_step', job: job.n, model, tool: STEP_NAMES[name] ?? name, detail: clip(String(detail), 200) })
+        ui.render?.()
+      }
     },
     result: (text, opts) => ui.result(text, { ...opts, sub: label }),
     response,

@@ -147,7 +147,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+o': 'show_jobs', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -895,6 +895,7 @@ export class UI {
     this.dialog = null // a box over the screen (the background commands' logs)
     this.waitingFor = null // () → the model a request waits on (the app's), for "waiting for <model>"
     this.helpers = new Map() // helpers at work (agent.js): label → { model, what it's doing now }, shown under the spinner
+    this.jobs = new Map() // the orchestrator's jobs at work (orchestrator.js): number → its record, a live line each above the input
   }
 
   // A dialog: a box in the middle, 70% of the screen each way, the conversation going on around it;
@@ -1555,6 +1556,22 @@ export class UI {
       const room = Math.max(10, cols - 3 - width(tail) - (tail ? 3 : 0))
       bottom.push(fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: one empty row (below)
     }
+    // the orchestrator's jobs at work: a line each (its number, kind and size, model, what it's doing, how
+    // long, how many steps, tokens, cost), the newest few when there are many
+    if (this.jobs.size && !this.asking) {
+      const all = [...this.jobs.values()]
+      const shown = all.slice(-5)
+      bottom.push(fit(`  ${c.warn(c.bold('Jobs at work'))}`, cols))
+      if (all.length > shown.length) bottom.push(c.faint(`    … ${all.length - shown.length} more (${this.keyFor('show_jobs') || '/jobs'})`))
+      for (const j of shown) {
+        const tag = `${j.kind}·${['small', 'medium', 'big', 'hardest'][Math.min(j.level, 3)]}`
+        const nums = this.jobNumbers?.(j) ?? ''
+        const room = Math.max(10, cols - 8 - width(tag) - width(j.model ?? '') - width(nums) - 8)
+        const now = j.now ? (width(j.now) > room ? `${fit(j.now, room - 1)}…` : j.now) : 'starting'
+        bottom.push(fit(`  ${c.accent(`#${j.n}`)} ${tag}  ${c.info(j.model ?? '')}  ${now}  ${c.faint(nums)}`, cols))
+      }
+      bottom.push(fit(`  ${c.faint(`${all.length} job${all.length === 1 ? '' : 's'} · ${this.keyFor('show_jobs') || '/jobs'} all of them`)}`, cols))
+    }
     // scrolled up: how far, and the keys for getting around (what doesn't fit goes: the words, then the last key)
     const held = () => {
       const keys = [[this.keyFor('scroll_bottom'), 'to the bottom'], [[this.keyFor('prev_message'), this.keyFor('next_message')].filter(Boolean).join(' '), 'your messages']].filter(([k]) => k)
@@ -2132,6 +2149,8 @@ export class UI {
         return this.onPanel?.()
       case 'show_plan':
         return this.showPlan()
+      case 'show_jobs':
+        return this.onJobs?.() ?? this.notice('No jobs: the orchestrator gives them out', 2500)
       case 'stop':
         return this.asking ? undefined : this.onEscape?.()
       case 'cycle_permissions':

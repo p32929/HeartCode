@@ -9,7 +9,8 @@
 // job, and that model is left out for a while. A coding job waits for a research job first.
 import fs from 'node:fs'
 import path from 'node:path'
-import { bestFirst, levelOf } from './rankings.js'
+import { bestFirst, levelOf, categoryScore, freeOf } from './rankings.js'
+import { c } from './ui.js'
 import { record, failedTest, unreliable } from './record.js'
 import { copyProject, listFilesAsync, askUser, failed } from './tools.js'
 import { resultBlock } from './result.js'
@@ -94,6 +95,24 @@ async function bringBack(s, dir) {
   return changed
 }
 
+// The card in the conversation, the live line above the input (ui.jobs) and the dialog (Alt+O) read a
+// job's record: its tries (model, why it was picked, how it ended), steps, tokens, cost, files, the watch's notes.
+const WORDS = { coding: 'coding', webui: 'web UI', agentic: 'long work with tools', research: 'research', writing: 'writing' }
+const whyOf = (m, job, lead = 'best') => `${lead} for ${WORDS[job.category]} at ${SIZES[Math.min(job.level, 3)]} (${Math.round(categoryScore(m, job.category) * 100)})${freeOf(m.provider, m.model) ? ', free' : ''}`
+const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
+const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+export function jobNumbers(job, end = false) {
+  return [
+    clock((job.ended ?? Date.now()) - job.started),
+    `${job.steps} step${job.steps === 1 ? '' : 's'}`,
+    job.tok ? `${kTok(job.tok)} tok` : '',
+    job.priced ? `$${job.cost.toFixed(4)}` : job.tok && job.tries.every((t) => t.free) ? 'free' : '',
+    end && job.files.length ? `changed ${job.files.slice(0, 4).join(', ')}${job.files.length > 4 ? ` +${job.files.length - 4}` : ''}` : '',
+  ].filter(Boolean).join(' · ')
+}
+const say = (s, line) => s.ui.print(line)
+const event = (s, e) => s.ui.event?.(e)
+
 // One model on the job: its answer, or why it didn't do it (unavailable: no fault of its work). Watched
 // while it works (above).
 async function attempt(s, job, m, signal, id, root) {
@@ -103,7 +122,9 @@ async function attempt(s, job, m, signal, id, root) {
   const tick = setInterval(() => look(s, job, m, watch, own).catch((e) => log('orchestrator', `watch: ${e.message}`)), UPDATE_MS)
   tick.unref?.()
   try {
-    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, root, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
+    job.model = m.model
+    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, root, job, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
+    if (root === s.root) for (const f of watch.helper?.changed ?? []) if (!job.files.includes(f)) job.files.push(f)
     const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : answer.includes(prompt('agent/no-final-answer', { model: m.model }).split('.')[0]) ? 'it stopped without a final answer' : resultBlock(answer)?.failed ? 'its result says it failed' : null
     return bad ? { m, why: bad } : { m, answer }
   } catch (e) {
@@ -117,6 +138,12 @@ async function attempt(s, job, m, signal, id, root) {
   }
 }
 
+const note = (s, job, text) => {
+  job.watch.push({ at: Date.now(), text })
+  say(s, `  ${c.faint(`⏸ watch: ${text}`)}`)
+  event(s, { subtype: 'job_watch', job: job.n, note: text })
+}
+
 // One look of the watch (every 30 s): what's new since the last look; quiet too long: a nudge, then
 // stopped; every minute, with something new, a cheap model says whether it's on track
 async function look(s, job, m, w, own) {
@@ -127,12 +154,14 @@ async function look(s, job, m, w, own) {
   if (quiet >= KILL_MS) {
     w.stopped = `no sign of life for ${Math.round(KILL_MS / 60_000) || `${KILL_MS / 1000} s`}${KILL_MS >= 60_000 ? ' minutes' : ''}: stopped`
     log('orchestrator', `job #${job.n}: ${m.model} ${w.stopped}`)
+    note(s, job, `${m.model}: ${w.stopped}`)
     return own.abort()
   }
   if (quiet >= WARN_MS && !w.nudged) {
     w.nudged = true
     w.helper.nudge = prompt('agent/watch-quiet')
     log('orchestrator', `job #${job.n}: ${m.model} quiet for 7 minutes: nudged`)
+    note(s, job, `${m.model} quiet for ${Math.round(WARN_MS / 60_000) || `${WARN_MS / 1000} s`}${WARN_MS >= 60_000 ? ' minutes' : ''}: nudged`)
   }
   if (w.busy || Date.now() - w.at < CHECK_MS || w.seen === w.checked) return
   // a cheap model (the best of the lowest research level that isn't this one) reads what it did
@@ -144,6 +173,7 @@ async function look(s, job, m, w, own) {
     const said = (await client.chat({ messages: [{ role: 'user', content: prompt('agent/watch-check', { task: clip(job.prompt, 3000), done: clip(w.seen, 6000) }) }] }, { signal: AbortSignal.timeout(60_000), once: true })).content.trim()
     const no = /^\W*no\b[\s:.,-]*(.*)/is.exec(said)
     log('orchestrator', `job #${job.n}: ${checker.model} says ${m.model} is ${no ? 'off track' : 'on track'}`, said)
+    note(s, job, no ? `off track (${checker.model}: ${clip(no[1].split('\n')[0] || 'not doing the job', 100)}): stopped` : `on track (checked by ${checker.model})`)
     if (no && !w.stopped) {
       w.stopped = `off track (${checker.model}: ${clip(no[1].split('\n')[0] || 'not doing the job', 150)}): stopped`
       own.abort()
@@ -174,23 +204,41 @@ export async function runJob(s, args, signal, id) {
     if (job.stage === 'single') job.stage = 'pair'
     else [job.level, job.stage] = [job.level + 1, 'single']
     if (args.prompt) job.prompt = String(args.prompt)
+    Object.assign(job, { started: Date.now(), ended: null, steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' })
+    say(s, `${c.accent(`▸ Job #${job.n} again`)} ${c.faint(`· ${job.kind} · its result wasn't good enough${args.unhappy ? ' (you said so)' : ''}: the next model`)}`)
   } else {
     const task = String(args.prompt ?? '').trim()
     if (!task) return 'error: give the job in "prompt": everything the worker needs (it sees nothing of this conversation)'
     // research first: a coding job waits until a research job did its part in this message
     if (CODING.has(kind) && s.researchedTurn !== s.chat.turns.length) return prompt('agent/research-first')
     // a new job starts at most at "big": "hardest" is for what failed below it
-    job = { n: jobs.length + 1, kind, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: Math.min(SIZES.indexOf(asked), 2), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '' }
+    job = { n: jobs.length + 1, kind, size: asked, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: Math.min(SIZES.indexOf(asked), 2), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '', turn: s.chat.turns.length, started: Date.now(), steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' }
     jobs.push(job)
   }
+  s.ui.jobs?.set(job.n, job) // the live line above the input while it works
+  const opened = { done: false }
   const pool = s.orchestrator.pool()
+  try {
   for (;;) {
     const ms = next(job, pool)
     if (!ms.length) break
+    const level = SIZES[Math.min(job.level, 3)]
+    for (const m of ms) m.why = ms.length === 2 ? whyOf(m, job, 'next best two') : job.tries.length ? whyOf(m, job, 'next best') : whyOf(m, job)
+    if (!opened.done) {
+      opened.done = true
+      say(s, `${c.accent(`▸ Job #${job.n}`)} ${c.faint('·')} ${job.kind} ${c.faint('·')} ${level} ${c.faint('—')} ${c.info(ms[0].model)}  ${c.faint(job.description)}\n  ${c.faint(`why: ${ms[0].why}`)}`)
+      event(s, { subtype: 'job_start', job: job.n, kind: job.kind, size: level, model: `${ms[0].provider}/${ms[0].model}`, why: ms[0].why, task: clip(job.prompt, 500) })
+    } else if (ms.length === 1) {
+      const last = job.tries.at(-1)
+      say(s, `  ${c.warn(`↻ ${ms[0].model} takes over · ${last ? `${last.model} ${/left out/.test(last.why) ? last.why.replace(/ \(left out for now\)$/, '') : last.why}` : 'the next'}${/left out/.test(last?.why ?? '') ? ' (left out for 30 min)' : ''}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
+      event(s, { subtype: 'job_switch', job: job.n, from: last?.model, to: `${ms[0].provider}/${ms[0].model}`, why: last?.why, chose: ms[0].why })
+    }
     let results
     if (ms.length === 1) {
       results = [await attempt(s, job, ms[0], signal, id, s.root)]
     } else {
+      say(s, `  ${c.warn(`⇉ two at once, each in a copy of the project: ${ms.map((m) => m.model).join(' and ')}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
+      event(s, { subtype: 'job_switch', job: job.n, from: job.tries.at(-1)?.model, to: ms.map((m) => `${m.provider}/${m.model}`), why: job.tries.at(-1)?.why, chose: ms[0].why })
       // two at once, each in a copy of the project; asked first (one after the other if not)
       const said = await askUser(s, { question: `Job #${job.n} didn't work on ${job.tries.at(-1)?.model ?? 'its first model'}. Try ${ms.map((m) => m.model).join(' and ')} at the same time (each in a copy of the project)?`, header: 'Two at once', options: [{ label: 'Both at once', description: 'faster: the first good result is kept' }, { label: 'One after the other', description: 'one model at a time' }] })
       const copies = ms.map(() => copyProject(s.root))
@@ -199,6 +247,11 @@ export async function runJob(s, args, signal, id) {
         if (/One after/.test(said)) for (const [i, m] of ms.entries()) if (!results.some((r) => r.answer)) results.push(await attempt(s, job, m, signal, id, copies[i]))
         const good = results.find((r) => r.answer)
         if (good) good.files = await bringBack(s, copies[ms.indexOf(good.m)])
+        for (const r of results) say(s, `    ${r.answer ? c.ok(`✓ ${r.m.model}: done`) : c.err(`✗ ${r.m.model}: ${r.why}`)}`)
+        if (good) {
+          for (const f of good.files) if (!job.files.includes(f)) job.files.push(f)
+          say(s, `  ${c.ok(`✓ kept ${good.m.model}'s`)}${results.length > 1 ? c.faint(` (${results.filter((r) => r !== good).map((r) => `${r.m.model}: ${r.answer ? 'also done, the first good one kept' : r.why}`).join('; ')})`) : ''}`)
+        }
       } finally {
         for (const d of copies) fs.rmSync(d, { recursive: true, force: true })
       }
@@ -208,11 +261,12 @@ export async function runJob(s, args, signal, id) {
       if (r.unavailable) {
         out.set(key(r.m), Date.now() + OUT_MS) // no fault of its work: left out a while, the level goes on without it
         job.tried.delete(key(r.m))
-        job.tries.push({ model: r.m.model, why: `${r.why} (left out for now)` })
+        job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: `${r.why} (left out for now)`, free: freeOf(r.m.provider, r.m.model) })
         continue
       }
-      job.tries.push({ model: r.m.model, why: r.why ?? 'done' })
+      job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: r.why ?? 'done', free: freeOf(r.m.provider, r.m.model) })
       if (!r.answer) record(r.m, 'failed', job.category)
+      if (!r.answer && ms.length === 1) say(s, `  ${c.err(`✗ ${r.m.model}: ${r.why}`)}`)
     }
     const good = results.find((r) => r.answer)
     if (good) {
@@ -220,6 +274,10 @@ export async function runJob(s, args, signal, id) {
       job.by = good.m
       if (job.kind === 'research') s.researchedTurn = s.chat.turns.length // the coding jobs of this message may go
       log('orchestrator', `job #${job.n} (${job.kind}) done by ${key(good.m)} after ${job.tries.length} tr${job.tries.length === 1 ? 'y' : 'ies'}`)
+      job.ended = Date.now()
+      const after = job.tries.slice(0, -1).map((t) => t.model)
+      say(s, `${c.ok(`✓ Job #${job.n} done by ${good.m.model}`)}${after.length ? c.warn(` (after ${[...new Set(after)].join(', ')})`) : ''} ${c.faint(`· ${jobNumbers(job, true)}`)}`)
+      event(s, { subtype: 'job_end', job: job.n, ok: true, model: key(good.m), secs: Math.round((job.ended - job.started) / 1000), steps: job.steps, tokens: job.tok, cost: job.priced ? job.cost : null, files: job.files })
       const before = job.tries.slice(0, -1).filter((t) => t.why !== 'done')
       return `Job #${job.n} (${job.kind}, ${SIZES[Math.min(job.level, 3)]}) done by ${name(good.m)}${before.length ? ` (before it: ${before.map((t) => `${t.model}: ${t.why}`).join('; ')})` : ''}${good.files ? `\nFiles it changed: ${good.files.join(', ') || 'none'}` : ''}\n\n${good.answer}`
     }
@@ -228,6 +286,13 @@ export async function runJob(s, args, signal, id) {
     if (job.stage === 'single') job.stage = 'pair'
     else [job.level, job.stage] = [job.level + 1, 'single']
   }
+  } finally {
+    s.ui.jobs?.delete(job.n)
+    s.ui.render?.()
+  }
   log('orchestrator', `job #${job.n} (${job.kind}): every model failed`, job.tries)
+  job.ended = Date.now()
+  say(s, `${c.err(`✗ Job #${job.n} stopped`)} ${c.faint(`· every model that could take it failed · ${jobNumbers(job, true)}`)}`)
+  event(s, { subtype: 'job_end', job: job.n, ok: false, secs: Math.round((job.ended - job.started) / 1000), steps: job.steps, tokens: job.tok, cost: job.priced ? job.cost : null, files: job.files, tries: job.tries.map((t) => ({ model: t.model, why: t.why })) })
   return prompt('agent/job-stopped', { n: job.n, kind: job.kind, tries: job.tries.map((t) => `- ${t.model}: ${t.why}`).join('\n') || '- (no model of yours can take this job: none calls tools, or all are left out for now)' })
 }

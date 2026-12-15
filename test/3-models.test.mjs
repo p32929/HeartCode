@@ -104,7 +104,10 @@ test('orchestrator: its first model is down, the next takes over; research first
   assert.ok(ev.some((e) => e.type === 'system' && e.subtype === 'model_switch'), 'the orchestrator moved on from a model that failed')
   // research came before code
   const kinds = calls.filter((c) => c.name === 'agent').map((c) => c.input?.kind ?? c.input?.description)
-  assert.ok(results.some((t) => /research first/.test(t)) || kinds.indexOf('research') < kinds.findIndex((k) => ['code', 'bugfix', 'ui'].includes(k)), 'a research job before the coding one')
+  // a coding job (code, bugfix, ui) waits for research: refused first, or a research job came before it (a
+  // shell job, as the orchestrator may call a one-file change, doesn't)
+  const coding = kinds.findIndex((k) => ['code', 'bugfix', 'ui'].includes(k))
+  if (coding >= 0) assert.ok(results.some((t) => /research first/.test(t)) || (kinds.indexOf('research') >= 0 && kinds.indexOf('research') < coding), 'a research job before the coding one')
 })
 
 test('interactive: orchestrating by default, a job shown in the status bar, the file made', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 900_000 }, async () => {
@@ -124,4 +127,37 @@ test('interactive: orchestrating by default, a job shown in the status bar, the 
   assert.ok(fs.existsSync(path.join(cwd, 'note.txt')), 'note.txt made')
   assert.ok(sawJob, 'the status bar showed the job')
   await t.close()
+})
+
+test('jobs on screen: the card (why, steps, the end line with its numbers), the live lines, Alt+O; headless events', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 900_000 }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  t.mark()
+  t.send('Create the file job.txt containing the word ok, using one shell job (it needs no research).' + KEY.enter)
+  const end = Date.now() + 800_000
+  let live = false
+  while (Date.now() < end && !/✓ Job #\d+ done by|✗ Job #\d+ stopped/.test(t.since())) {
+    if (/Jobs at work/.test(t.since())) live = true
+    if (/at the same time\?|Two at once/.test(t.since().slice(-400))) t.send(KEY.enter)
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  const screen = t.since()
+  assert.match(screen, /▸ Job #\d+/, 'the card opens')
+  assert.match(screen, /why: (best|next best)/, 'why that model')
+  assert.ok(live, 'the live lines above the input while it ran')
+  assert.match(screen, /✓ Job #\d+ done by \S+.*?\d+:\d\d · \d+ steps?/s, 'the end line with time and steps')
+  await t.settle({ quiet: 3000, max: 120_000 })
+  const dialog = await t.type(KEY.alt('o'), { quiet: 800 })
+  assert.match(dialog, /Jobs of this (message|conversation)/, 'Alt+O opens the jobs')
+  assert.match(dialog, /why: /)
+  await t.type(KEY.esc, { quiet: 500 })
+  await t.close()
+  // headless: the same as events
+  const r = await heart(['-p', '--orchestrate', '--output-format', 'stream-json', '--verbose', 'Create the file e.txt containing the word ok, using one shell job (it needs no research).'], { cwd: project(), timeout: 840_000 })
+  const ev = events(r.out).filter((e) => e.type === 'system' && /^job_/.test(e.subtype ?? ''))
+  const start = ev.find((e) => e.subtype === 'job_start')
+  assert.ok(start?.model && start?.why, 'job_start with its model and why')
+  assert.ok(ev.some((e) => e.subtype === 'job_step'), 'job_step')
+  const done = ev.find((e) => e.subtype === 'job_end')
+  assert.ok(done && typeof done.secs === 'number' && typeof done.steps === 'number', 'job_end with its numbers')
 })

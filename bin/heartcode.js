@@ -7,7 +7,7 @@ import { loadProfile, strategy, describe, profilePath, profileFrom } from '../sr
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from '../src/context.js'
 import { loadRankings, scoreOf, refreshInBackground, bestFirst } from '../src/rankings.js'
 import { byRecord, useRecords, failedTest } from '../src/record.js'
-import { ORCHESTRATOR_DENY } from '../src/orchestrator.js'
+import { ORCHESTRATOR_DENY, jobNumbers } from '../src/orchestrator.js'
 import { Session, transcript, contextReport } from '../src/agent.js'
 import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ranFor } from '../src/background.js'
 import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, packageDir, whatsNew } from '../src/update.js'
@@ -117,6 +117,7 @@ const SECTIONS = [
   ]],
   ['settings', [
     ['/effort', 'how hard a thinking model thinks: low (the default), medium or high', true],
+    ['/jobs', "the orchestrator's jobs of this message (Alt+O): each model tried and why, its steps with times, the watch's notes, its thinking and answer"],
     ['/workers', "which of your models take the orchestrator's jobs: all (the default), or the ones you tick (type to filter, Alt+A ticks all shown)", true],
     ['/mode', 'orchestrator (the default: one model plans and checks, the best of yours does each job) or manual (your models answer in turn, as /select_model picks them)', true],
     ['/notifications', 'a sound and/or a desktop notification when a task finishes, fails or waits for you: on or off'],
@@ -160,7 +161,7 @@ for (const [, list] of SECTIONS) list.sort(byName) // alphabetical, in /help and
 const COMMANDS = SECTIONS.flatMap(([, list]) => list).sort(byName)
 // Typed while a task works, these run at once, beside it: they leave the conversation alone. The
 // others (/compact, /rewind, /resume, /init…) wait in the queue until it's done.
-const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model', 'effort', 'mode', 'workers'])
+const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model', 'effort', 'mode', 'workers', 'jobs'])
 const helpText = (sections) => sections.map(([title, list]) => `  ${c.bold(title)}\n` + list.map(([n, d]) => `  ${c.cyan(n.padEnd(17))}  ${d}`).join('\n')).join('\n\n')
 const SLASH = helpText(SECTIONS)
 
@@ -178,6 +179,7 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     ['Esc Esc', 'rewind to an earlier message (at the prompt)'],
     ['Shift+Tab', 'change what runs without asking (permissions)'],
     [forAct('show_plan'), 'the whole plan in a box (only three of its steps show while it works)'],
+    [forAct('show_jobs'), "the orchestrator's jobs: each model tried and why, its steps with times, the watch's notes, its thinking and answer"],
     [forAct('background_log'), "the background commands' logs in a dialog, a tab each (←/→ switch, ↑/↓ scroll, K twice stops one, Esc closes); with text in the box it moves back a word instead"],
     [forAct('new_tab'), 'new tab'],
     [forAct('close_tab'), 'close this tab'],
@@ -331,6 +333,29 @@ class App {
     if (this.ui.busySince || this.working) this.later.push(apply)
     else apply()
   }
+  // Alt+O, /jobs: the orchestrator's jobs of this message (all of them when this one has none), each with
+  // the models tried (why each was picked, how it ended), its steps with times, the watch's notes, its thinking, its answer
+  showJobs() {
+    const { ui } = this
+    const all = this.s?.jobs ?? []
+    if (!all.length) return ui.notice(this.orchestrating() ? 'No jobs yet: the orchestrator gives them out as it works' : 'No jobs: /mode orchestrator for the orchestrator', 3000)
+    const now = all.filter((j) => j.turn === this.chat.turns.length)
+    const list = now.length ? now : all
+    const at = (j, t) => c.faint(jobClock(t - j.started).padStart(5))
+    const text = list.map((j) => {
+      const mark = !j.ended ? c.brand('⠋') : j.by ? c.ok('✓') : c.err('✗')
+      const lines = [`${mark} ${c.bold(`#${j.n} ${j.description}`)}  ${c.faint(`${j.kind} · ${j.size ?? ''} · ${jobNumbers(j, true)}`)}`]
+      j.tries.forEach((t, i) => lines.push(`   ${i + 1}. ${c.info(t.model)} ${c.faint(`— why: ${t.chose ?? ''}`)}\n      ${t.why === 'done' ? c.ok('✓ done') : c.warn(`✗ ${t.why}`)}`))
+      if (!j.ended && j.model) lines.push(`   ${c.brand('⠋')} ${c.info(j.model)} ${c.faint(`at work: ${j.now ?? 'starting'}`)}`)
+      for (const x of j.log) lines.push(`   ${at(j, x.at)} ${c.info(x.name)} ${x.detail} ${c.faint(`· ${x.model}`)}`)
+      for (const w of j.watch) lines.push(`   ${at(j, w.at)} ${c.faint(`⏸ watch: ${w.text}`)}`)
+      if (j.thoughts.trim()) lines.push(`   ${c.faint(c.italic(`✻ thinking: ${j.thoughts.trim().replace(/\s+/g, ' ').slice(-600)}`))}`)
+      if (j.answer) lines.push(`   ${c.bold('●')} ${j.answer.replace(/\n/g, '\n     ')}`)
+      return lines.join('\n')
+    }).join('\n\n')
+    ui.showText(`Jobs of ${now.length ? 'this message' : 'this conversation'} · ${list.length}`, text, 'show_jobs')
+  }
+
   // The models that take the orchestrator's jobs: the ones /workers picked here (still in your list,
   // their provider on), else all of yours
   workers() {
@@ -1493,6 +1518,8 @@ function useModel(app, { session }) {
   app.s = null
 }
 
+const jobClock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
+
 // The settings page (/settings): on while its dialog is (one at a time).
 let settingsPage = null
 
@@ -2017,6 +2044,8 @@ async function slash(app, line, working = false) {
       return askAlerts(app)
     case 'workers':
       return app.pickModel(args, working, 'workers')
+    case 'jobs':
+      return app.showJobs()
     case 'mode': {
       const was = app.orchestrating() ? 'orchestrator' : 'manual'
       const v = await choose(ui, 'mode', args[0], 'How HeartCode works', was)
@@ -2150,6 +2179,8 @@ async function repl(app, f = {}) {
   ui.onEscape = stop
   // a command typed while it works: run now, beside the task, if it leaves the conversation alone
   ui.onPanel = () => app.toggleJobs() // Alt+B: the background commands' logs, side by side, live
+  ui.onJobs = () => app.showJobs() // Alt+O: the orchestrator's jobs
+  ui.jobNumbers = jobNumbers // a job's time · steps · tokens · cost, for its live line
   ui.onNow = (line) => {
     if (!RIGHT_AWAY.has(/^\/([\w-]+)/.exec(line)?.[1]) || !app.isCommand(line)) return false
     ownAsk
