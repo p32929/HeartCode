@@ -65,14 +65,15 @@ skipped; the command still exits `0`.
 | that, plus `--fallback-model provider/model` (repeatable) | that model, then the fallbacks in order when it fails (as `claude -p --fallback-model`) |
 
 **Failures:** with `auto` (the list), any failure (an error status of any kind, a timeout, a reply
-that stops coming, a lost connection, an error page from a proxy, a model that keeps replying with
-nothing) makes way for the next model, from another provider first; that provider's other models
-are tried only after every provider has had a go. None of it shows: the run goes on with the model
+that stops coming or breaks off, a lost connection, an error page from a proxy, an empty reply, a
+reply the provider's filter stopped) makes way for the next model, from another provider first; that provider's other models
+are tried only after every provider has had a go. A model whose test on the settings page failed
+in the last 12 hours is skipped too (unless every model's did). None of it shows: the run goes on with the model
 that answers. It stops with exit code `1` only when every model in the list fails: at once if they
 all refused the request outright, else after `--max-retries` (10) whole rounds of them. A single
 model (`-m <model>`) waits out rate limits and outages, up to `--max-retries` tries, and stops at
 any other error. A provider that refuses a part of the request HeartCode can do without (the
-model's thinking sent back, keys in the tools' schemas, images) gets it again without that part,
+model's thinking sent back, the thinking effort, keys in the tools' schemas, images) gets it again without that part,
 and that is remembered for the model for a day. When a conversation takes 85% of the window of the
 model answering (room is kept for the reply), a model of the list with room for all of it takes
 over (the first such one in the list's order); only when none has room is it summarized. When the
@@ -177,7 +178,9 @@ heart -p --effort high "…"                      # how hard a thinking model th
 ```
 
 What a model can do (tool calls, context size, thinking, images) comes from models.dev, at once;
-nothing is sent to the model to find out. A model models.dev doesn't know works with plain
+nothing is sent to the model to find out. The settings page's test checks two of these for real: a
+small job with a tool, and the colour of two pictures for a model said to see images; one that got
+the colours wrong (in the last 12 hours) gets its images described by a model that passed instead. A model models.dev doesn't know works with plain
 assumptions, and the user can set it up on the settings page. Models that can't call tools still
 work, in a slower guided mode.
 
@@ -217,7 +220,8 @@ HEART_API_KEY=… heart -u https://api.groq.com/openai/v1 -m openai/gpt-oss-120b
 A model server on this machine (Ollama on :11434, LM Studio on :1234, llama.cpp on :8080) is
 found on its own while no provider is set up yet. The user can also set everything up in a browser: `heart settings` (served to this machine
 only; over SSH its link has the address you reached the server at, so it opens on your computer), where
-**Test all** under *Models → List* sends each model a short message to show it really answers, and how fast. A run that fails with a wrong key or an unknown model: ask the user to test it there.
+**Test all** under *Models → List* sends each model a short message to show it really answers, and how fast (many at once:
+thousands of models take minutes). A failed test counts for 12 hours. A run that fails with a wrong key or an unknown model: ask the user to test it there.
 
 ## More context for the task
 
@@ -281,7 +285,8 @@ heart -p --input-format stream-json --output-format stream-json
 Stdin: one message per line, `{"type":"user","message":{"role":"user","content":"…"}}`.
 Stop the running one with `{"type":"control_request","request_id":"1","request":{"subtype":"interrupt"}}`;
 `initialize` and `set_permission_mode` (`"mode"`: as `--permission-mode` takes it) are answered with
-`subtype: "success"`; any other control request gets a `control_response` with `subtype: "error"` (not supported).
+`subtype: "success"`, and so is HeartCode's own `set_effort` (`"effort"`: `low`, `medium`, `high` or
+`default`), which changes the thinking effort from the next message on, for this run only (as `--effort`); any other control request gets a `control_response` with `subtype: "error"` (not supported).
 Stdout: one JSON event per line, `system`/`init` (its `tools` include the MCP servers' tools, each
 `mcp__<server>__<tool>`, and `mcp_servers` says which are `connected`), then `assistant` (text, thinking, `tool_use`),
 `user` (`tool_result`), and a `result` after each message. It runs until stdin closes. An MCP
