@@ -72,7 +72,7 @@ ${c.bold('options')}
   -w, --worktree         work in a new git worktree and branch (--worktree=name to name it,
                          or to continue in it); removed on exit if nothing changed
   -c, --continue         continue the last session in this folder
-  -r, --resume [id]      pick an earlier session to continue (or the one with this id)
+  -r, --resume [n]       pick an earlier session to continue (or session n of this folder, or an id)
       --provider <name>  use this provider for this run (or -m provider/model)
 
 ${c.bold('headless')} (for other programs; flags and output as in Claude Code's -p)
@@ -629,13 +629,13 @@ class App {
     if (!chat) {
       const chats = listChats(this.root).filter((x) => x.id !== this.chat.id)
       if (!chats.length) return ui.print('No earlier sessions in this folder yet.')
-      const it = await ui.pick('Resume which session?', chats.map((x) => ({ label: x.title, desc: `${ago(x.updated)} · ${x.turns.length} message${x.turns.length > 1 ? 's' : ''}`, chat: x })))
+      const it = await ui.pick('Resume which session?', chats.map((x) => ({ label: `${x.num ? `#${x.num} ` : ''}${x.title}`, desc: `${ago(x.updated)} · ${x.turns.length} message${x.turns.length > 1 ? 's' : ''}`, chat: x })))
       if (!it) return
       chat = it.chat
     }
     this.setChat(chat)
     ui.setLog(chat.log)
-    ui.notice(`resumed "${chat.title}" · ${chat.turns.length} message${chat.turns.length > 1 ? 's' : ''} · ${ago(chat.updated)}`, 8000)
+    ui.notice(`resumed ${chat.num ? `#${chat.num} ` : ''}"${chat.title}" · ${chat.turns.length} message${chat.turns.length > 1 ? 's' : ''} · ${ago(chat.updated)}`, 8000)
   }
 
   // /rewind: back to before one of your messages; the conversation, the files HeartCode changed, or both.
@@ -1365,12 +1365,19 @@ async function continueTabs(app, saved) {
     { label: 'No, start a new session', desc: '/resume finds it later' },
   ], { quiet: true, fixed: true })
   if (!go?.yes) return
+  // said at once, drawn before the work starts: the screen is never blank while it opens (each step's
+  // time logged, to find what takes long)
+  const t0 = Date.now()
+  ui.notice(many ? `Opening ${open.length} tabs…` : 'Opening the session…', 0)
+  ui.render?.()
+  await new Promise((r) => setImmediate(r))
   // this tab takes the first one in this folder; the rest (and worktree ones) open as tabs
   const here = open.find((t) => !t.worktree) ?? null
   if (here) {
     await app.resume(here.chat)
     useModel(app, here) // after: resuming redraws the screen
   }
+  log('session', `continued "${here?.chat.title ?? ''}" in ${Date.now() - t0}ms (${here?.chat.log?.length ?? 0} screen lines)`)
   const tabOf = new Map(here ? [[here, tabs.at]] : [])
   for (const t of open.filter((x) => x !== here)) {
     try {
@@ -1381,6 +1388,7 @@ async function continueTabs(app, saved) {
     }
   }
   tabs.show(tabOf.get(open.find((t) => t.i === saved?.at)) ?? tabs.list[0])
+  log('session', `${open.length} tab${open.length > 1 ? 's' : ''} open again in ${Date.now() - t0}ms`)
 }
 
 // A continued tab's own model, as it was (unless its provider is gone: then the current one).
@@ -2157,7 +2165,7 @@ async function repl(app, f = {}) {
       else rows.push([kd])
     }
     return [
-      `${c.brand('♥')} ${c.bright(c.bold('HeartCode'))} ${c.faint(VERSION)}  ${c.muted(width(where) > room ? '…' + where.slice(-(room - 1)) : where)}`,
+      `${c.brand('♥')} ${c.bright(c.bold('HeartCode'))} ${c.faint(VERSION)}  ${c.muted(width(where) > room - 12 ? '…' + where.slice(-(room - 13)) : where)}${app.chat?.num ? c.faint(`  · session #${app.chat.num}`) : ''}`,
       ...rows.map((row) => row.map(([k, d]) => `${c.muted(k)} ${c.faint(d)}`).join(c.ghost(' · '))),
       ...(rows.length ? [''] : []),
     ]
@@ -2281,7 +2289,7 @@ async function main() {
   for (let i = 0; i < argv.length; i++) if (argv[i] === '-w' || argv[i] === '--worktree') argv[i] = '--worktree=' // a name only as --worktree=name
   // an id: a saved session's, or (headless) shaped like one: HeartCode's (20261028091723-f44o) or a UUID
   const idShaped = (x) => /^\d{14}-[a-z0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)
-  for (let i = 0; i < argv.length; i++) if ((argv[i] === '--resume' || argv[i] === '-r') && /^[\w.-]{6,}$/.test(argv[i + 1] ?? '') && (loadChat(argv[i + 1]) || (print && idShaped(argv[i + 1])))) argv[i] = '--resume-id'
+  for (let i = 0; i < argv.length; i++) if ((argv[i] === '--resume' || argv[i] === '-r') && /^([\w.-]{6,}|#?\d{1,6})$/.test(argv[i + 1] ?? '') && (loadChat(argv[i + 1]) || (print && idShaped(argv[i + 1])))) argv[i] = '--resume-id'
   const { values: f, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,

@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.171 (2026-12-15)
+
+- **Session numbers**: each folder's sessions are numbered 1, 2, 3… in the order they began. The header
+  shows "session #3", /resume lists them by number, and `heart --resume 3` opens one (ids still work).
+- **"Opening the session…" right after Continue? Yes**: drawn before the work starts, so the screen is
+  never blank while a session (or its tabs) opens; how long it took is in the log, to find what's slow.
+
 ## 0.1.170 (2026-12-15)
 
 - **Providers and the model list, by asking**: "add a provider … with this key", "put X as #2", "take Y off

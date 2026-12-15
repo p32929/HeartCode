@@ -199,13 +199,14 @@ export function saveChat(chat) {
     write(legacy)
   }
   if (dir !== LEGACY) fs.rmSync(legacy, { force: true }) // an older session, now moved into its project
+  if (dir !== LEGACY && !chat.num) chat.num = numbers(chat.root)[chat.id] ?? null // its number, from its first save
   const index = readJson(INDEX, {})
   if (index[chat.id] !== dir) writeJson(INDEX, { ...index, [chat.id]: dir })
 }
 
 // /fork: a copy of the chat to go on with (the original stays as it is, in /resume).
 export function forkChat(chat) {
-  const copy = { ...structuredClone(chat), id: newChat(chat.root).id, created: new Date().toISOString() }
+  const copy = { ...structuredClone(chat), id: newChat(chat.root).id, num: undefined, created: new Date().toISOString() } // its own number when saved
   copy.name = `${chat.name || chat.title || 'chat'} (fork)`
   return copy
 }
@@ -270,13 +271,38 @@ ${body.join('\n')}
 `
 }
 
-// One chat by its id, or null: in this folder's project, wherever the index last saw it, or the old place.
+// A folder's sessions are numbered 1, 2, 3… in the order they began (numbers.json beside them, id →
+// number): the number /resume and the header show, and --resume takes. One not numbered yet gets the
+// next (the ids start with the time, so older ones come first).
+const NUMBERS = 'numbers.json'
+const IS_ID = /^\d{14}-[a-z0-9]+$/
+export function numbers(root) {
+  const dir = projectDir(projectOf(root), 'sessions')
+  const map = readJson(path.join(dir, NUMBERS), {})
+  let ids = []
+  try {
+    ids = fs.readdirSync(dir).map((f) => f.replace(/\.json$/, '')).filter((f) => IS_ID.test(f)).sort()
+  } catch {
+    return map // no sessions here yet
+  }
+  let next = Math.max(0, ...Object.values(map)) + 1
+  const fresh = ids.filter((id) => !(id in map))
+  for (const id of fresh) map[id] = next++
+  if (fresh.length) writeJson(path.join(dir, NUMBERS), map)
+  return map
+}
+const numbered = (chat, root) => (chat && !chat.num && (chat.num = numbers(root)[chat.id]), chat)
+
+// One chat by its id or its number in this folder, or null: in this folder's project, wherever the index
+// last saw it, or the old place.
 export function loadChat(id, root = process.cwd()) {
+  id = String(id ?? '')
+  if (/^#?\d{1,6}$/.test(id)) id = Object.entries(numbers(root)).find(([, n]) => n === Number(id.replace('#', '')))?.[0] ?? ''
   if (!/^[\w.-]+$/.test(id)) return null
   const here = projectDir(projectOf(root), 'sessions')
   for (const dir of new Set([here, readJson(INDEX, {})[id], LEGACY].filter(Boolean))) {
     const chat = fs.existsSync(path.join(dir, `${id}.json`)) && readChatFile(path.join(dir, `${id}.json`))
-    if (chat) return chat
+    if (chat) return numbered(chat, root)
   }
   return null
 }
@@ -294,6 +320,7 @@ export function listChats(root) {
   const seen = new Set()
   return [...chatsIn(projectDir(projectOf(root), 'sessions')), ...chatsIn(LEGACY)]
     .filter((c) => c && c.root === root && (c.turns?.length || c.branches?.length) && !seen.has(c.id) && seen.add(c.id))
+    .map((c) => numbered(c, root))
     .sort((a, b) => b.updated.localeCompare(a.updated))
 }
 
