@@ -2188,6 +2188,7 @@ async function repl(app, f = {}) {
   // a command typed while it works: run now, beside the task, if it leaves the conversation alone
   ui.onPanel = () => app.toggleJobs() // Alt+B: the background commands' logs, side by side, live
   ui.onJobs = () => app.showJobs() // Alt+O: the orchestrator's jobs
+  ui.sessionNumber = () => app.chat?.num // said when quitting a long session: how to get back to it
   ui.jobNumbers = jobNumbers // a job's time · steps · tokens · cost, for its live line
   ui.onNow = (line) => {
     if (!RIGHT_AWAY.has(/^\/([\w-]+)/.exec(line)?.[1]) || !app.isCommand(line)) return false

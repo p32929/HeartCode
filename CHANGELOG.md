@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.183 (2026-12-16)
+
+- **Quitting a long session is instant**: the whole conversation was written into the terminal on the way out
+  (tens of thousands of lines: it kept scrolling for a while). Its last 300 lines are left there, with one line
+  saying how many came before and how to get back to them (heart --resume N).
+
 ## 0.1.182 (2026-12-16)
 
 - **Clearer colors**: what's at work (the spinner, a step running, a job at work) is amber, no longer the

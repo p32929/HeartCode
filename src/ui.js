@@ -1466,10 +1466,15 @@ export class UI {
   }
 
   // Back to the normal screen, leaving the conversation in the terminal's scrollback.
+  // The conversation's last lines are left in the terminal (a long session's thousands of lines kept it
+  // scrolling for a while after quitting): the rest is in the session (/resume, heart --resume).
   leaveFullscreen() {
     if (!this.full) return
     this.full = false
-    this.out.write(MOUSE_OFF + '\x1b[?2004l\x1b[<u\x1b[?1049l' + this.log.join('\n').replace(/\n+$/, '') + '\n')
+    const keep = 300
+    const lines = this.log.join('\n').replace(/\n+$/, '').split('\n')
+    const left = lines.length > keep ? `${c.faint(`… ${lines.length - keep} earlier lines in the session${this.sessionNumber?.() ? ` (heart --resume ${this.sessionNumber()})` : ''}`)}\n` : ''
+    this.out.write(MOUSE_OFF + '\x1b[?2004l\x1b[<u\x1b[?1049l' + left + lines.slice(-keep).join('\n') + '\n')
   }
 
   // After a theme change: what's on screen already, in the new colors (before/after: themeCodes()).

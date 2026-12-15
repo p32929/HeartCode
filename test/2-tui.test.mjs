@@ -160,11 +160,11 @@ test('a burst of keys and wheel turns never freezes it', { skip }, async () => {
 })
 
 // a session of 300 lines with 3 messages of yours, saved in the project: something to scroll through
-async function longSession() {
+async function longSession(length = 300) {
   const { newChat, saveChat } = await import('../src/sessions.js')
   const cwd = project()
   const chat = newChat(cwd)
-  chat.log = Array.from({ length: 300 }, (_, i) => (i % 100 === 0 ? `♥ message ${i / 100 + 1} of mine` : `log line ${i}`))
+  chat.log = Array.from({ length }, (_, i) => (i % 100 === 0 ? `♥ message ${i / 100 + 1} of mine` : `log line ${i}`))
   chat.turns = [0, 1, 2].map((n) => ({ id: `t${n}`, task: `message ${n + 1} of mine`, at: new Date().toISOString(), msgIndex: 0, histIndex: 0, logIndex: n * 100 }))
   chat.history = []
   saveChat(chat)
@@ -358,5 +358,21 @@ test('the settings page sets a color of yours (theme.json), back to the theme\'s
   assert.ok(!fs.existsSync(file), 'all the theme\'s')
   await t.type(KEY.esc, { quiet: 600 })
   await t.alive()
+  await t.close()
+})
+
+test('quitting a long session is quick: its last lines are left in the terminal, not all of them', { skip }, async () => {
+  const cwd = await longSession(20_000)
+  const t = await started(['--resume', '1'], { cwd })
+  t.mark()
+  const t0 = Date.now()
+  t.send('/exit' + KEY.enter)
+  const code = await Promise.race([new Promise((r) => { const i = setInterval(() => t.exited !== null && (clearInterval(i), r(t.exited)), 50) }), new Promise((r) => setTimeout(() => r('still running'), 10_000))])
+  assert.notEqual(code, 'still running', 'it quit')
+  assert.ok(Date.now() - t0 < 5000, `quit in ${Date.now() - t0} ms`)
+  const left = t.since()
+  assert.match(left, /earlier lines in the session/, 'it says where the rest is')
+  assert.match(left, /log line 19999/, 'the last lines are there')
+  assert.ok(!/log line 100\b/.test(left), 'not the whole session')
   await t.close()
 })
