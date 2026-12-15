@@ -2,12 +2,6 @@
 
 What changed in each version of HeartCode, newest first.
 
-## 0.1.172 (2026-12-15)
-
-- **Headless (-p) doesn't let its model set HeartCode up**: no manage tool there (providers, keys, models,
-  settings are the calling program's to set), and the HeartCode guide says not to change them by hand either.
-  An editor (ACP) keeps it: a person is there.
-
 ## 0.1.173 (2026-12-15)
 
 - **Model rankings from many sources**: besides LMArena, HeartCode now reads Terminal-Bench, Aider's polyglot
@@ -23,6 +17,12 @@ What changed in each version of HeartCode, newest first.
 - **Free or paid**: from the provider's own list (a price of zero, billing_mode "free", free: true), ":free" in
   the id, then models.dev. On the settings page, a model's name tooltip shows its scores and levels and which
   sources know it; Update model info's tooltip shows how each source went.
+
+## 0.1.172 (2026-12-15)
+
+- **Headless (-p) doesn't let its model set HeartCode up**: no manage tool there (providers, keys, models,
+  settings are the calling program's to set), and the HeartCode guide says not to change them by hand either.
+  An editor (ACP) keeps it: a person is there.
 
 ## 0.1.171 (2026-12-15)
 
