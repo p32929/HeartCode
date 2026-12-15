@@ -54,6 +54,7 @@ const STATUS_ITEMS = [
   { id: 'autocompact', label: 'Auto-compact off', sample: 'auto-compact off' },
   { id: 'worktree', label: 'Git worktree', sample: '⎇ feature' },
   { id: 'background', label: 'Background commands', sample: '⚙ 2 running' },
+  { id: 'jobs', label: 'Jobs (workers at work)', sample: '2 jobs glm-5.3, qwen3.8' },
   { id: 'update', label: 'Update available', sample: '⬆ 0.1.38 /update' },
   { id: 'permissions', label: 'Permissions', sample: '⏵⏵ all allowed' },
 ]

@@ -2,6 +2,24 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.174 (2026-12-15)
+
+- **Orchestrator mode** (interactive's default; `/mode manual` for the old way, remembered per folder;
+  `heart -p --orchestrate`): one model plans, reads, searches and checks; every change, command and check is
+  a job for a worker. A job has a kind (code, bugfix, ui, review, research, shell, data, writing) and a size
+  (small, medium, big, hardest); HeartCode gives it to the best of your models for it (the new rankings: each
+  category's level, free first when nearly as good, the track record), like Nibedita's ladder:
+  - it fails: the next two of that level try at once, each in a copy of the project (you're asked first),
+    the better result brought over; those fail too: the best one level up; the top fails: stopped, with what
+    each model ran into;
+  - rate-limited, down or out of credit: no failure, the next of the level takes it, that model left out
+    for 30 minutes;
+  - a coding job waits for a research job first (docs, versions, known causes);
+  - several jobs at once: you're asked each time;
+  - the orchestrator's own model: the best of yours for planning and long work that calls tools; the next
+    takes over when it fails.
+- **The status bar** says "orchestrator <model>", and the jobs at work and their models.
+
 ## 0.1.173 (2026-12-15)
 
 - **Model rankings from many sources**: besides LMArena, HeartCode now reads Terminal-Bench, Aider's polyglot

@@ -5,8 +5,9 @@ import { Client, limitSaid, estMessages, failReason } from '../src/client.js'
 import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit } from '../src/config.js'
 import { loadProfile, strategy, describe, profilePath, profileFrom } from '../src/probe.js'
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from '../src/context.js'
-import { loadRankings, scoreOf, refreshInBackground } from '../src/rankings.js'
-import { byRecord, useRecords } from '../src/record.js'
+import { loadRankings, scoreOf, refreshInBackground, bestFirst } from '../src/rankings.js'
+import { byRecord, useRecords, failedTest } from '../src/record.js'
+import { ORCHESTRATOR_DENY } from '../src/orchestrator.js'
 import { Session, transcript, contextReport } from '../src/agent.js'
 import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ranFor } from '../src/background.js'
 import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, packageDir, whatsNew } from '../src/update.js'
@@ -90,6 +91,8 @@ ${c.bold('headless')} (for other programs; flags and output as in Claude Code's 
       --permission-mode <m>          all, commands, ask, plan (or bypassPermissions, acceptEdits, default);
                                      --dangerously-skip-permissions = all. Nothing is asked: the rest is declined
       --session-id <id>              start (or continue) the session with this id
+      --orchestrate                  one model plans and checks, workers (the best of yours for each job)
+                                     change files and run commands (interactive does this by default)
       --effort <level>               low, medium or high, for thinking models
       --no-memory                    don't read or write memory notes
       --max-retries <n>              give up on a failing request after n retries (headless default 10;
@@ -114,6 +117,7 @@ const SECTIONS = [
   ]],
   ['settings', [
     ['/effort', 'how hard a thinking model thinks: low (the default), medium or high', true],
+    ['/mode', 'orchestrator (the default: one model plans and checks, the best of yours does each job) or manual (your models answer in turn, as /select_model picks them)', true],
     ['/notifications', 'a sound and/or a desktop notification when a task finishes, fails or waits for you: on or off'],
     ['/todos', 'the whole plan of the task at work, every step and its state (Alt+L)'],
     ['/voice', 'dictate a message (or Space in an empty box, once voice is set up): it shows in the box while speaking, Enter sends it, Esc cancels · with Hex, whisper-cli or OpenAI (/settings → General)'],
@@ -155,7 +159,7 @@ for (const [, list] of SECTIONS) list.sort(byName) // alphabetical, in /help and
 const COMMANDS = SECTIONS.flatMap(([, list]) => list).sort(byName)
 // Typed while a task works, these run at once, beside it: they leave the conversation alone. The
 // others (/compact, /rewind, /resume, /init…) wait in the queue until it's done.
-const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model', 'effort'])
+const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model', 'effort', 'mode'])
 const helpText = (sections) => sections.map(([title, list]) => `  ${c.bold(title)}\n` + list.map(([n, d]) => `  ${c.cyan(n.padEnd(17))}  ${d}`).join('\n')).join('\n\n')
 const SLASH = helpText(SECTIONS)
 
@@ -249,6 +253,7 @@ const ALL_OFF = `${c.yellow('The providers of all the models are switched off.')
 // Choices for commands that take one (also offered in the "/" menu).
 const ARGS = {
   export: [['md', 'Markdown'], ['html', 'a web page'], ['json', 'the whole session file']],
+  mode: [['orchestrator', 'one model plans and checks; each job goes to the best of yours for it'], ['manual', 'your models answer in turn (all of them, or the ones /select_model picks)']],
   effort: [['default', 'low: a little thinking, shown as it comes'], ['low', 'quick, less thinking'], ['medium', 'balanced'], ['high', 'thinks the longest']],
 }
 
@@ -288,13 +293,31 @@ class App {
     const saved = readJson(path.join(this.root, '.heartcode', 'models.json'), null)
     const valid = (saved?.session ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
     if (valid.length) [this.cfg.session, this.folderModels] = [valid, true]
+    if (saved?.mode === 'manual') this.mode = 'manual' // /mode, remembered here
   }
 
   saveProjectModels() {
     if (TEMP) return // --temp keeps nothing: the choice lasts for this run only
     const file = path.join(this.root, '.heartcode', 'models.json')
-    if (this.cfg.session?.length) writeJson(file, { session: this.cfg.session.map((t) => ({ provider: t.provider, model: t.model })) }), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
-    else fs.rmSync(file, { force: true }) // auto: forget the folder's choice
+    const keep = { ...(this.cfg.session?.length && { session: this.cfg.session.map((t) => ({ provider: t.provider, model: t.model })) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
+    if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
+    else fs.rmSync(file, { force: true }) // auto and orchestrating: forget the folder's choice
+  }
+
+  // Orchestrating (orchestrator.js): interactive does unless /mode manual; a run by a program (-p, an
+  // editor) only with --orchestrate. Models picked with /select_model (or -m) answer as they're picked.
+  orchestrating() {
+    return !this.cfg.session && (this.ui.noUser ? Boolean(this.orchestrate) : this.mode !== 'manual')
+  }
+  // The orchestrator's models, best first for planning and long work (agentic), those that call tools and
+  // passed their test; the next takes over when one fails (the rotation). Built at most every few seconds.
+  orchestratorModels() {
+    const all = this.myModels()
+    if (this.orchMemo?.cfg === this.cfg && this.orchMemo.n === all.length && Date.now() - this.orchMemo.at < 5000) return this.orchMemo.list.slice()
+    const able = all.filter((t) => this.abilities(t).tools && !failedTest(t))
+    const list = able.length ? [...bestFirst(able, 'agentic'), ...all.filter((t) => !able.includes(t))] : all
+    this.orchMemo = { cfg: this.cfg, n: all.length, at: Date.now(), list }
+    return list.slice()
   }
 
   newMcp() {
@@ -848,8 +871,9 @@ class App {
     // the model answering now; a yellow "↻" before it when it's a fallback (rotated to after one failed)
     const rotated = rot && rot.at > 0
     const name = rotated ? c.yellow('↻ ' + now.model) : c.info(now.model)
-    const model =
-      count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
+    const model = this.orchestrating()
+      ? `${c.muted('orchestrator')} ${name} ${c.faint(`(${count} models)`)}`
+      : count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
     const key = `${now.provider}/${now.model}`
     if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? loadProfile(this.client(now.provider, now.model))]
     const profile = this.s?.profile ?? this.profile
@@ -868,6 +892,8 @@ class App {
       worktree: this.worktree ? c.info(`⎇ ${this.worktree.branch}`) : null,
       background: runningJobs(this.root).length ? c.info(`⚙ ${runningJobs(this.root).length} running`) + c.faint(' Alt+B') : null,
       update: this.installed ? c.green(`⬆ ${this.installed}`) + c.faint(' /update') : this.update?.newer ? c.green(`⬆ ${this.update.latest}`) + c.faint(' /update') : null,
+      // the workers at work now (the orchestrator's jobs, or helpers): their models
+      jobs: ui.helpers?.size ? `${c.info(`${ui.helpers.size} job${ui.helpers.size === 1 ? '' : 's'}`)} ${c.faint([...ui.helpers.values()].map((h) => String(h.model ?? '').split('/').pop()).join(', '))}` : null,
       permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission],
     }
     if (strat) {
@@ -884,7 +910,7 @@ class App {
     const vis = (str) => width(str.replace(/\x1b\[[0-9;]*m/g, ''))
     let layout = Array.isArray(cfg.statusBar) && cfg.statusBar.length ? cfg.statusBar : DEFAULT_STATUS
     // background commands and a newer HeartCode are shown also on a bar laid out before there were these items
-    for (const id of ['update', 'background']) if (parts[id] && !JSON.stringify(layout).includes(`"${id}"`)) layout = [...layout.slice(0, -1), ...layout.slice(-1).map((row) => (Array.isArray(row) ? { left: row, right: [id] } : { ...row, right: [id, ...(row.right ?? [])] }))]
+    for (const id of ['update', 'background', 'jobs']) if (parts[id] && !JSON.stringify(layout).includes(`"${id}"`)) layout = [...layout.slice(0, -1), ...layout.slice(-1).map((row) => (Array.isArray(row) ? { left: row, right: [id] } : { ...row, right: [id, ...(row.right ?? [])] }))]
     const line = (row) => {
       const gone = new Set()
       const names = (g) => (g ?? []).filter((t) => !gone.has(t)).map((t) => parts[t]).filter(Boolean).join(sep)
@@ -965,6 +991,12 @@ class App {
     }
     if (this.allowTools?.length) this.s.allowTools = toolNames(this.allowTools) // headless --allowedTools
     if (this.denyTools?.length) this.s.denyTools = toolNames(this.denyTools)
+    if (this.orchestrating()) {
+      // it plans, reads and checks; workers change files and run commands (orchestrator.js)
+      this.s.userDeny = this.s.denyTools ?? new Set()
+      this.s.denyTools = new Set([...this.s.userDeny, ...ORCHESTRATOR_DENY])
+      this.s.orchestrator = { pool: () => this.sessionModels().map((t) => ({ ...t, ...this.abilities(t) })) }
+    }
     if (this.cfg.maxTurns) this.s.maxTurns = this.cfg.maxTurns
     log('session', `${cfg.provider} · ${cfg.model} at ${client.baseUrl}`, { strategy: this.s.strat, effort: client.effort })
     return this.s
@@ -1071,7 +1103,7 @@ class App {
   // else your whole list. One model: no rotation (pinned). Several: it rotates among just those.
   sessionModels(all = false) {
     const { cfg } = this
-    if (!cfg.session) return this.myModels(all)
+    if (!cfg.session) return this.orchestrating() && !all ? this.orchestratorModels() : this.myModels(all)
     const seen = new Set()
     return cfg.session.filter((t) => cfg.providers[t.provider] && (all || cfg.pinned || !cfg.providers[t.provider].off) && t.model && !seen.has(`${t.provider}/${t.model}`) && seen.add(`${t.provider}/${t.model}`))
   }
@@ -1928,6 +1960,16 @@ async function slash(app, line, working = false) {
       return ui.showPlan()
     case 'notifications':
       return askAlerts(app)
+    case 'mode': {
+      const was = app.orchestrating() ? 'orchestrator' : 'manual'
+      const v = await choose(ui, 'mode', args[0], 'How HeartCode works', was)
+      if (!v) return ui.print(c.dim('cancelled'))
+      app.mode = v
+      if (v === 'orchestrator' && cfg.session) delete cfg.session // the models /select_model picked: the orchestrator uses all of yours
+      app.saveProjectModels()
+      app.s = null // the next message starts in this mode
+      return ui.print(c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message'))
+    }
     case 'effort': {
       const v = await choose(ui, 'effort', args[0], 'Thinking effort', app.cfg.effort ?? 'default')
       if (!v) return ui.print(c.dim('cancelled'))
@@ -2337,6 +2379,7 @@ async function main() {
       logs: { type: 'string' },
       'max-retries': { type: 'string' },
       'max-turns': { type: 'string' },
+      orchestrate: { type: 'boolean' },
       all: { type: 'boolean' }, // heart models --all
       json: { type: 'boolean' }, // heart models --json
       'include-partial-messages': { type: 'boolean' }, // stream-json: the replies as they come (thinking too)
@@ -2509,6 +2552,7 @@ async function main() {
   if (headless) {
     app.allowTools = [...(f.allowedTools ?? []), ...(f['allowed-tools'] ?? [])]
     app.denyTools = [...(f.disallowedTools ?? []), ...(f['disallowed-tools'] ?? [])]
+    app.orchestrate = Boolean(f.orchestrate)
     const code = await runHeadless(app, { prompt: positionals.join(' '), input: f['input-format'], output: f['output-format'], appendSystem: f['append-system-prompt'], ownSystem, partial: f['include-partial-messages'] })
     if (wt && worktreeState(wt).empty) removeWorktree(wt) // else kept, for the caller to merge (its path is in the log)
     process.exit(code) // MCP servers are stopped by the exit hooks

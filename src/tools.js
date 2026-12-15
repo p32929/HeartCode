@@ -842,7 +842,11 @@ export function extraTools(s) {
     const model = { type: 'string', description: team.some((t) => t.jobs) ? 'Which helper does the job ("provider model" from "Your helpers"). Left out: the first helper. "list": all of them, nothing started.' : 'Which of your models does the job ("provider model" from "Your other models"). Left out: yours, or with images you can\'t see, the first of yours that can. "list": all of them, nothing started.' }
     const images = { type: 'array', items: str, description: 'Image paths or URLs for the helper to look at. Needs a model that sees images.' }
     const job = { type: 'string', enum: ['ui', 'code', 'hard', 'quick'], description: 'What kind of job: ui (anything people look at), code (logic, bugs, tests, reviews), hard (planning, long or tricky work), quick (searching, reading, small edits). With "model" left out, HeartCode gives it to a helper good at it.' }
-    out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
+    if (s.orchestrator) {
+      // the orchestrator's jobs: the kind of work and its size; HeartCode picks the model (orchestrator.js)
+      const kinds = ['code', 'bugfix', 'ui', 'review', 'research', 'shell', 'data', 'writing', 'other']
+      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['small', 'medium', 'big', 'hardest'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
+    } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
   return [...out, ...(s.director && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
 }
@@ -1124,7 +1128,7 @@ async function comparePart(s, t, brief, signal, id) {
 
 // The project in a folder of its own, for a helper to work in apart (node_modules linked, not copied;
 // .git and HeartCode's own folder left out). ponytail: copies every other file; a huge project is slow to copy.
-function copyProject(root) {
+export function copyProject(root) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heartcode-part-'))
   fs.cpSync(root, dir, { recursive: true, filter: (src) => src === root || !['node_modules', '.git', '.heartcode'].includes(path.basename(src)) })
   if (fs.existsSync(path.join(root, 'node_modules'))) fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction') // a junction: Windows needs no admin rights for it
@@ -1143,7 +1147,7 @@ const listOf = (v) => {
     return v.split('\n')
   }
 }
-async function askUser(s, args) {
+export async function askUser(s, args) {
   const qs = listOf(args.questions ?? [args]).map((q) => ({
     question: String(q?.question ?? '').trim(),
     header: String(q?.header ?? '').trim(),

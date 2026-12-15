@@ -175,6 +175,8 @@ heart -p -m groq/openai/gpt-oss-120b "…"       # that provider and model alone
 heart -p -m groq/openai/gpt-oss-120b --fallback-model openrouter/qwen/qwen3-coder "…"   # and that one when it fails
 heart -p --provider ollama -m qwen3-coder "…"   # the same, written apart
 heart -p --effort high "…"                      # how hard a thinking model thinks (low unless set)
+heart -p --orchestrate "…"                      # one model plans and checks; each job (by kind and size) goes to the
+                                                # best of the user's models for it, and on to others when one fails
 ```
 
 What a model can do (tool calls, context size, thinking, images) comes from models.dev, at once;

@@ -13,7 +13,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote } from './tools.js'
+import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -21,6 +21,7 @@ import { takeConfigErrors, HELPER_JOBS } from './config.js'
 import { c, Block, Markdown, color, diffLines, renderDiff, STEP_NAMES } from './ui.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { detect, guideText, guideVars } from './guides.js'
+import { runJob } from './orchestrator.js'
 
 // Images for a helper (the agent tool's "images"), as data: URLs: image URLs (fetched), data: URLs,
 // or files: in the project, saved screenshots (OUTPUTS), or a path the user gave in a message.
@@ -244,6 +245,7 @@ export class Session {
   // do it, until one does. id: the agent tool call's; the helper's steps go to onEvent (headless,
   // ACP) as that call's.
   async subagent(args, signal, id) {
+    if (this.orchestrator && !args.only && !args.part) return runJob(this, args, signal, id) // the orchestrator's job: HeartCode picks the model (orchestrator.js)
     if (String(args.model ?? '').trim().toLowerCase() === 'list') return teamLines(this).join('\n') || 'No other models.' // all of them (the system prompt has the first few)
     const task = String(args.prompt ?? args.task ?? '').trim()
     if (!task) return 'error: give the helper its job in "prompt"'
@@ -265,6 +267,11 @@ export class Session {
     if (!order.length) return 'error: none of your models can see images'
     const failed = []
     let carry = '' // what a helper that failed had done: the next one is told, not starting over
+    if (args.only) {
+      // one model, chosen by the orchestrator's ladder: what it says, or its error as it came (to tell a
+      // rate limit from bad work); the ladder records how it did
+      return (await this.#helper(first, task, images, args.description, id, signal, args.ownFiles, args.root))?.trim() ?? ''
+    }
     for (const [i, t] of order.entries()) {
       if (args.part) (args.part.by = t.model), (args.part.byProvider = t.provider ?? this.client.provider), sendTodos(this) // a part of the plan: the model doing it, shown beside it
       let answer = ''
@@ -330,7 +337,7 @@ export class Session {
     const helper = new Session({ client, profile, strat, root, ui: helperUI(this.ui, label, client.model), chat: newChat(root) })
     helper.chat.turns = this.chat.turns.slice(-1) // this message's turn: its file changes go there (track), the changes tool reads them
     if (ownFiles?.length) helper.ownFiles = ownFiles.map((f) => path.resolve(root, f)) // a part of the plan: changes only its own files
-    Object.assign(helper, { isSub: true, research: this.research, ran: this.ran, noResearch: this.noResearch, mcp: this.mcp, skills: this.skills, hooks: this.hooks, allowTools: this.allowTools, denyTools: this.denyTools, maxTurns: this.maxTurns, autoCompact: this.autoCompact, appendSystem: this.appendSystem, ownSystem: this.ownSystem, fileCache: this.fileCache, noFormat: this.noFormat, noLsp: this.noLsp })
+    Object.assign(helper, { isSub: true, research: this.research, ran: this.ran, noResearch: this.noResearch, mcp: this.mcp, skills: this.skills, hooks: this.hooks, allowTools: this.allowTools, denyTools: this.userDeny ?? this.denyTools, maxTurns: this.maxTurns, autoCompact: this.autoCompact, appendSystem: this.appendSystem, ownSystem: this.ownSystem, fileCache: this.fileCache, noFormat: this.noFormat, noLsp: this.noLsp })
     helper.track = own ? (rel, before) => this.track(rel, before) : () => {}
     // a helper that can't see, given screenshots by a tool (a browser): one of your models that can
     // describes them for its job (it has no helpers of its own to ask)
@@ -634,7 +641,7 @@ const SYSTEM = (s) => {
     prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' }), // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     instructions && prompt('agent/instructions', { instructions }),
     ...[...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill), // skills that say how to work (use: always), with the files they bring
-    !s.isSub && teamPrompt(s),
+    !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s)), // the orchestrator doesn't pick models: HeartCode does
     s.isSub && prompt('agent/subagent'),
     s.appendSystem && prompt('agent/instructions', { instructions: s.appendSystem, caller: true }),
   ]
@@ -1317,9 +1324,12 @@ async function runNative(s, task, images, signal) {
     // a helper's line: its job, and the model doing it (named once here; its steps go by its job)
     const helperLine = (a) => `${clip(String(a.description ?? '').trim() || 'helper', 70)} ${c.faint(`· ${s.helperModels?.(a, [a.images ?? []].flat().length > 0).order[0]?.model ?? (a.model || client.model)}`)}` // the model that will do it
     const together = new Map()
+    const agents = res.toolCalls.filter((x) => x.function.name === 'agent').length
+    // the orchestrator's jobs side by side: the user says each time (else one after another)
+    const oneByOne = s.orchestrator && agents >= 2 && allowed(s, 'agent') && /One after/.test(await askUser(s, { question: `Run ${agents} jobs at the same time?`, header: 'Jobs', options: [{ label: 'All at once', description: 'faster: each on the model best for it' }, { label: 'One after the other', description: 'one job at a time' }] }))
     for (const call of res.toolCalls) {
       const args = argsOf(call)
-      if (call.function.name !== 'agent' || !args || !allowed(s, 'agent') || res.toolCalls.filter((x) => x.function.name === 'agent').length < 2) continue
+      if (oneByOne || call.function.name !== 'agent' || !args || !allowed(s, 'agent') || agents < 2) continue
       ui.step('agent', helperLine(args))
       together.set(call.id, runTool('agent', args, s, signal, call.id))
     }
