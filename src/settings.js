@@ -958,24 +958,9 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return { ...state(), measured: r }
     },
     'POST /api/setting': ({ name, value }) => {
-      if (name === 'permissions' && !PERMISSIONS.some(([p]) => p === value)) throw new Error('permissions: all, commands, ask or plan')
-      if (name === 'permissions' && value === 'plan') throw new Error("HeartCode doesn't start in plan mode (Shift+Tab gets there)")
-      if (name === 'effort' && !EFFORTS.includes(value)) throw new Error(`effort: ${EFFORTS.join(', ')}`)
-      if (name === 'theme' && !THEMES[value]) throw new Error(`theme: ${Object.keys(THEMES).join(', ')}`)
-      if (name === 'context' && value !== null && !(Number(value) > 0)) throw new Error('context: a number of tokens, or empty for what the model says')
-      if (name in TOGGLES && typeof value !== 'boolean') throw new Error(`${name}: on or off`)
-      if (name === 'logDays' && !(Number.isInteger(value) && value >= 1 && value <= 3650)) throw new Error('logDays: a whole number of days, 1 to 3650')
-      if (name === 'logDetail' && !DETAILS.includes(value)) throw new Error(`logDetail: ${DETAILS.join(' or ')}`)
-      if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
-      if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
-      if (!['permissions', 'effort', 'theme', 'context', 'logDetail', 'logDays', 'testTimeout', ...Object.keys(SPEED_LIMITS), ...Object.keys(TOGGLES)].includes(name)) throw new Error(`no setting "${name}"`)
-      cfg[name] = name === 'effort' && value === 'default' ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
-      const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit, said on the page
+      const notes = setSetting(cfg, name, value)
       save(`setting:${name}`)
-      if (notes.length) return { ...state(), notes }
-      if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
-      if (name === 'logDays') pruneLogs(value) // older ones go now
-      return state()
+      return notes.length ? { ...state(), notes } : state()
     },
     // Each kind of log on or off ({ kind, on }), or all of them off ({ all: false }): written as
     // config.json's "logs" (the older "log" and "logRequests" go), taken in at once by a running HeartCode
@@ -1593,6 +1578,43 @@ export function importSettings(cfg, data, parts, keys = false) { // (tests: merg
     }
   }
   return report
+}
+
+// The settings one value sets (the settings page's General, and the model's manage tool when asked):
+// name → [what it takes, what it does]. The others (providers, models, MCP, hooks, keys, the status
+// bar, logs, Telegram, notifications) have pages of their own.
+export const SETTING_INFO = {
+  permissions: ['all, commands, ask or plan (plan only for this session: Shift+Tab)', 'what runs without asking'],
+  effort: [EFFORTS.join(', '), 'how hard a thinking model thinks (default: low)'],
+  theme: [Object.keys(THEMES).join(', '), 'the colors'],
+  context: ['a number of tokens, or empty for what the model says', "the context window, whatever the model's profile says"],
+  replyStart: [`seconds, ${SPEED_LIMITS.replyStart.join(' to ')}`, "Give up: a model that hasn't started its reply by then failed (the next one takes over)"],
+  replyIdle: [`seconds, ${SPEED_LIMITS.replyIdle.join(' to ')}`, 'Stalled: a reply that stops sending for this long failed'],
+  testTimeout: ['seconds, 1 to 600', "Tests wait: how long a model's test on the settings page waits for its answer"],
+  logDetail: [DETAILS.join(' or '), "how much of each request the requests log keeps"],
+  logDays: ['days, 1 to 3650', 'how long logs are kept'],
+  ...Object.fromEntries(Object.entries(TOGGLES).map(([k, d]) => [k, ['on or off', d]])),
+}
+
+// One setting checked and set in cfg (not saved). Throws what's wrong. Returns notes: other settings
+// moved to fit (Give up, Stalled).
+export function setSetting(cfg, name, value) {
+  if (name === 'permissions' && !PERMISSIONS.some(([p]) => p === value)) throw new Error('permissions: all, commands, ask or plan')
+  if (name === 'permissions' && value === 'plan') throw new Error("HeartCode doesn't start in plan mode (Shift+Tab gets there)")
+  if (name === 'effort' && !EFFORTS.includes(value)) throw new Error(`effort: ${EFFORTS.join(', ')}`)
+  if (name === 'theme' && !THEMES[value]) throw new Error(`theme: ${Object.keys(THEMES).join(', ')}`)
+  if (name === 'context' && value !== null && !(Number(value) > 0)) throw new Error('context: a number of tokens, or empty for what the model says')
+  if (name in TOGGLES && typeof value !== 'boolean') throw new Error(`${name}: on or off`)
+  if (name === 'logDays' && !(Number.isInteger(value) && value >= 1 && value <= 3650)) throw new Error('logDays: a whole number of days, 1 to 3650')
+  if (name === 'logDetail' && !DETAILS.includes(value)) throw new Error(`logDetail: ${DETAILS.join(' or ')}`)
+  if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
+  if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
+  if (!(name in SETTING_INFO)) throw new Error(`no setting "${name}"`)
+  cfg[name] = name === 'effort' && value === 'default' ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
+  const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit
+  if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
+  if (name === 'logDays') pruneLogs(value) // older ones go now
+  return notes
 }
 
 // A small PNG of one colour (64x64, RGB), built here: signature, IHDR, IDAT (zlib), IEND, each with its CRC32.

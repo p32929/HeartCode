@@ -938,7 +938,9 @@ async function runNative(s, task, images, signal) {
   const known = notes.length || pages.length ? prompt('agent/known', { notes: notes.map((n) => `[[${n.name}]] — ${n.description}`).join('\n'), pages: pages.map((r) => `- ${r.title} — ${r.url} (read ${r.fetched}) → ${r.file}`).join('\n') }).trim() : ''
   const text = known ? `${task}\n\n${known}` : task
   if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersOf(s.root), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
-  const said = ui.permission === 'plan' && !s.isSub ? `${text}\n\n${prompt('agent/plan-mode')}` : text
+  // HeartCode named: its own guide with the message, once a conversation (a question about it starts no work, so it can't wait for that)
+  const own = !s.isSub && !s.ownSystem && !(s.chat.sentNotes ??= []).includes('domain:heartcode') && detect(s.root, task).includes('heartcode') ? (s.chat.sentNotes.push('domain:heartcode'), `\n\n${guideText(s, 'heartcode')}`) : ''
+  const said = (ui.permission === 'plan' && !s.isSub ? `${text}\n\n${prompt('agent/plan-mode')}` : text) + own
   const content = images.length ? [{ type: 'text', text: said }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] : said
   s.messages.push({ role: 'user', content })
   const askedAt = s.messages.length // this message's steps start here (what it tried: effortOf)

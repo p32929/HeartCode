@@ -691,7 +691,7 @@ Notes that exist and may be related:
 ## tool-manage
 
 <!-- The tool for setting HeartCode up (the settings page can turn it off). Its formats are in director-help, sent only when asked for. -->
-Set up HeartCode itself. Use it when the user asks to add or change a skill, MCP server or setting. kind: skill, mcp or setting. action "help": the formats (read it before your first save). "list". "show": name. "save": a skill's name and content (the whole markdown file); an mcp server's name and config, like {"command": "npx", "args": ["-y", "pkg"]}; a setting's name and value. "delete": name. scope: "project" (default) or "global".
+Set up HeartCode itself. Use it when the user asks to add or change a skill, MCP server or setting (any of HeartCode's settings: list them). kind: skill, mcp or setting. action "help": the formats (read it before your first save). "list". "show": name. "save": a skill's name and content (the whole markdown file); an mcp server's name and config, like {"command": "npx", "args": ["-y", "pkg"]}; a setting's name and value. "delete": name. scope: "project" (default) or "global".
 
 ## director-help
 
@@ -709,4 +709,4 @@ Skill fields: description (one line, shown to the model and in the / menu); use:
 
 MCP server config: {"command": "npx", "args": ["-y", "package"], "env": {"KEY": "value"}, "description": "what it does"}. Only local (command) servers.
 
-Settings (kind setting, name and value): permissions (all, commands, ask, plan), effort (default, low, medium, high), auto_compact (on, off), director (on, off), model ("provider model" or a model of the current provider).
+Settings (kind setting, name and value): list (kind setting) shows every one, its value now and what it takes (permissions, effort, theme, context, the time limits, on/off features…); model: "provider model" or a model of the current provider. The guide "heartcode" says what else HeartCode has and how the user changes it.

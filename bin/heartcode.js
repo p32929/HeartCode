@@ -33,7 +33,8 @@ import { Director } from '../src/director.js'
 import { createWorktree, worktreeState, removeWorktree } from '../src/worktree.js'
 import { runAcp } from '../src/acp.js'
 import { Tabs } from '../src/tabs.js'
-import { startSettings } from '../src/settings.js'
+import { startSettings, setSetting, SETTING_INFO } from '../src/settings.js'
+import { setOwnGuide } from '../src/guides.js'
 import { loadHooks } from '../src/hooks.js'
 import { RESETS, reset, resetPaths, resetCode } from '../src/reset.js'
 
@@ -197,6 +198,41 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
   return rows
 }
 
+// The guide tool's "heartcode": HeartCode itself, for the model to answer about it and change it when
+// asked. Built from the same lists as /help and --help, and the settings as they are now.
+function ownGuide(app) {
+  const plain = (t) => String(t).replace(/\x1b\[[0-9;]*m/g, '')
+  const rows = (list) => list.map(([k, d]) => `- ${k}: ${d}`).join('\n')
+  return [
+    `# HeartCode ${VERSION}`,
+    'A coding agent in the terminal for any OpenAI-compatible model. The user keeps a list of models (#1 first); when one fails (an error, a rate limit, no answer, a broken reply) the next one takes over. Their settings: ~/.heart (config.json); a project\'s: its .heartcode folder.',
+    '## Changing HeartCode when the user asks',
+    '- A setting below: manage, kind setting, action save, name and value (it is checked, saved and applied at once, in every tab). Allowing more permissions asks the user first.',
+    '- The model of this session: manage setting "model" (provider/model). The whole list, its order, helpers, providers and keys: tell the user to open /settings (Models); never ask for or write a key yourself.',
+    '- Skills and MCP servers: manage, kind skill or mcp (manage help: the formats).',
+    '- What only the user can do (a key press, a slash command): say exactly what to type.',
+    '## Settings now',
+    app.settings(),
+    '## Slash commands (the user types them)',
+    rows(COMMANDS.map(([n, d]) => [n, d])),
+    '## Keys',
+    rows(keysHelp(app.ui.keys ?? {}, app.cfg?.mouse !== false, Boolean(app.ui.voiceReady?.()))),
+    '## The settings page (/settings, or heart settings)',
+    rows([
+      ['Models → List', 'the models in order (#1 first), Test all (a short message to each, many at once; tool calls and images checked too; a failed test counts 12 hours and that model is skipped), Set up… (several at once: helper, jobs, tools, thinking, images, streaming, context), helpers and their jobs'],
+      ['Models → Providers', 'add a provider (its URL and key), switch one off, tick providers and Load models to fetch their model lists, Add CLIs'],
+      ['General', 'the settings above, the time limits, the status bar'],
+      ['Notifications', 'a sound, a desktop notification, Telegram'],
+      ['Skills, MCP servers, System prompt', 'add and edit them'],
+      ['Advanced', 'logs, files, Import & export (to another device: providers, the list, tests, what was learned about each model, track records, model lists; API keys only when ticked)'],
+    ]),
+    '## Without the screen (scripts, other agents)',
+    plain(HELP).trim(),
+  ].join('\n\n')
+}
+
+setOwnGuide((s) => (s.director?.app ? ownGuide(s.director.app) : "HeartCode's own guide comes in the main conversation, not a helper's."))
+
 const HOWTO = `${c.yellow('No model set up yet.')} Add a provider and choose its models in the browser:
 
   ${c.cyan('/settings')}          (or ${c.cyan('heart settings')} in another terminal)
@@ -287,15 +323,15 @@ class App {
   }
 
   // The settings the director can change (manage, kind setting).
+  // Every setting the model may change (manage), with its value now and what it takes
   settings() {
     const { cfg, ui } = this
+    const now = (k) => (k === 'permissions' ? ui.permission : k === 'effort' ? (cfg.effort ?? 'default') : k in cfg && cfg[k] !== undefined ? (typeof cfg[k] === 'boolean' ? (cfg[k] ? 'on' : 'off') : cfg[k]) : '(default)')
     return [
-      `permissions: ${ui.permission}`,
-      `effort: ${cfg.effort ?? 'default'}`,
-      `auto_compact: ${cfg.autoCompact === false ? 'off' : 'on'}`,
-      `director: ${cfg.director === false ? 'off' : 'on'}`,
-      `model: ${this.inUse() ? `${this.inUse().provider} ${this.inUse().model}` : '(none)'}`,
+      ...Object.entries(SETTING_INFO).map(([k, [takes, what]]) => `${k}: ${now(k)} — ${what} (${takes})`),
+      `model: ${this.inUse() ? `${this.inUse().provider} ${this.inUse().model}` : '(none)'} — the model this session uses (provider/model, or a model of the current provider)`,
       `providers: ${Object.keys(cfg.providers).join(', ') || '(none)'}`,
+      'Everything else (providers, keys, the model list and order, helpers, MCP servers, hooks, the status bar, logs, Telegram, notifications): /settings in the browser.',
     ].join('\n')
   }
 
@@ -332,8 +368,22 @@ class App {
         this.later.push(() => this.use(p, m).catch((e) => ui.warn(e.message)))
         return `switching to ${p} · ${m} after this reply`
       }
-      default:
-        return `error: no setting "${name}"; manage list kind setting shows them`
+      default: {
+        // the settings page's General: checked the same way, saved, and taken in at once (every tab)
+        const key = name.replace(/_(\w)/g, (_, ch) => ch.toUpperCase()) // log_days → logDays
+        if (!(key in SETTING_INFO)) return `error: no setting "${name}"; manage list kind setting shows them`
+        const value = bool ?? (/^\d+$/.test(v) ? Number(v) : key === 'context' && /^(|default|none)$/i.test(v) ? null : v)
+        let notes
+        try {
+          notes = setSetting(cfg, key, value)
+        } catch (e) {
+          return `error: ${e.message}`
+        }
+        saveConfig(cfg)
+        log('director', `setting ${key} = ${v}`)
+        applySettings(this.tabs ? this.tabs.list.map((t) => t.app) : [this], cfg, `setting:${key}`)
+        return [`${key}: ${typeof value === 'boolean' ? (value ? 'on' : 'off') : v || 'default'}`, ...notes.map((n) => n.text)].join('\n')
+      }
     }
   }
 

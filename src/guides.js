@@ -25,6 +25,7 @@ export const GUIDES = {
   devops: ['Docker, CI, deploying, servers config', /\b(docker\w*|deploy\w*|ci\/cd|github actions|kubernetes|k8s|nginx|vps)\b/i],
   database: ['databases: schemas, migrations, queries, ORMs', /\b(database|sql|sqlite|postgres\w*|mysql|mongo\w*|migrations?|prisma|orm)\b/i],
   upgrade: ['upgrades and refactors: new versions, moving to another library, restructuring', /\b(upgrade|migrate to|refactor\w*|update (to|the) (version|latest)|port (it )?to)\b/i],
+  heartcode: ['HeartCode itself: its commands, keys, settings (and changing them), settings page, headless mode. Read it when the user asks about HeartCode or wants it changed', /\bheart ?code\b/i], // built from what this HeartCode has (setOwnGuide); added by itself when a message names HeartCode
 }
 export const GUIDE_NAMES = Object.keys(GUIDES)
 
@@ -34,7 +35,10 @@ export const guideList = () => GUIDE_NAMES.map((n) => `${n}: ${GUIDES[n][0]}`).j
 // What a guide (or one of agent.md's guide-*) may use: the browser check's command, a memory tool, nobody to ask
 const BIN = fileURLToPath(new URL('../bin/heartcode.js', import.meta.url))
 export const guideVars = (s) => ({ memory: Boolean(s.memory) && !s.isSub, noUser: Boolean(s.ui?.noUser || s.isSub), page: `"${process.execPath}" "${BIN}" page` })
-export const guideText = (s, name) => prompt(`guides/${name}`, guideVars(s))
+// HeartCode's own guide: built by the CLI from what it has now (commands, keys, settings), so it's never out of date
+let own = () => ''
+export const setOwnGuide = (fn) => (own = fn)
+export const guideText = (s, name) => (name === 'heartcode' ? own(s) : prompt(`guides/${name}`, guideVars(s)))
 
 // What kind of project the folder is, from its files: a guide name or null
 function projectKind(root) {

@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.169 (2026-12-15)
+
+- **HeartCode knows itself**: a `heartcode` guide, built from what this HeartCode has (every slash command,
+  the keys as bound now, each setting with its value and what it takes, the settings page, `--help`). A
+  message that names HeartCode gets it at once, so "which key opens the logs?" is answered right, not guessed.
+- **…and changes itself when asked**: the manage tool now sets every setting of the settings page's
+  General (theme, context, Give up, Stalled, Tests wait, logs, effort, and each on/off feature), checked as the
+  page checks them, saved, and taken in at once in every tab. More permissions still ask first; keys,
+  providers and the model list stay on /settings.
+
 ## 0.1.167 (2026-12-15)
 
 - **SKILL.md up to date**: the `set_effort` control request; models whose test failed in the last 12
