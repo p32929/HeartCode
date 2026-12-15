@@ -301,6 +301,22 @@ Several agent calls in one reply run at the same time (the user is asked first).
 <!-- The agent tool's answer to a coding job (code, bugfix, ui) before any research job in this message. -->
 error: research first. Send a research job (kind research) for this: the official docs and current versions of what it uses, and the known causes of the error if there is one. Then give its findings to this job.
 
+## watch-check
+
+<!-- Every minute, a cheap model is asked whether a worker is on track. {{task}}: its job; {{done}}: what it did so far. -->
+A worker model has this job:
+{{task}}
+
+What it has done so far (its calls, what came back, what it said):
+{{done}}
+
+Is it on track to do the job: working on it and getting somewhere? Answer "yes", or "no: " and the reason in one line (going in circles, working on something else, repeating a failing step, given up). Only "no" when it's clearly so; slow but on it is yes.
+
+## watch-quiet
+
+<!-- Added to a worker's next tool result when it has shown no sign of life for 7 minutes. -->
+(You've shown no progress for 7 minutes. If a command is hanging, stop it (background stop) and try another way; if you're done, give your final reply now. In 3 more minutes without progress the job goes to another model.)
+
 ## job-stopped
 
 <!-- A job every model failed. {{n}}: its number; {{kind}}: its kind; {{tries}}: each model and why. -->

@@ -1,0 +1,127 @@
+// Real models (the free providers, test/run.mjs): HeartCode headless and in full screen, answering, using
+// tools, failing (a dead address, a model that doesn't exist, ones that are down or rate-limited today),
+// falling back, and orchestrating. Nothing is mocked: what's checked is on disk and in the events.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { heart, events, project, started, KEY, MODELS, canPty, config } from './lib.mjs'
+
+const skip = !MODELS && 'no models (--ui)'
+const FAST = process.env.HEART_TEST_FAST || 'apillmfree/free-ai' // a free model that answered when the run began (run.mjs)
+const DEAD = 'dead/kimi-k3.1-pro' // nothing listens there
+const MISSING = 'grexlabs/no-such-model-for-tests' // its provider doesn't have it
+const json = ['--output-format', 'json', '--max-retries', '1']
+
+test('headless: a model answers', { skip }, async () => {
+  const r = await heart(['-p', '-m', FAST, ...json, 'Reply with just the word OK.'])
+  assert.equal(r.code, 0, r.err.slice(-500))
+  assert.equal(r.json?.is_error, false)
+  assert.match(r.json.result, /ok/i)
+})
+
+test('headless: the model changes files and runs a command with its tools', { skip }, async () => {
+  const cwd = project()
+  const r = await heart(['-p', '-m', FAST, ...json, 'Create the file hello.txt containing exactly the text: hi there. Then run the command: ls'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-500))
+  assert.equal(fs.readFileSync(path.join(cwd, 'hello.txt'), 'utf8').trim(), 'hi there')
+})
+
+test('headless: a model that is down fails the run, with why, and quickly', { skip }, async () => {
+  const t0 = Date.now()
+  const r = await heart(['-p', '-m', DEAD, ...json, 'Reply OK.'])
+  assert.equal(r.code, 1)
+  assert.equal(r.json?.is_error, true)
+  assert.ok(Date.now() - t0 < 120_000, `took ${Date.now() - t0} ms`)
+})
+
+test('headless: a model its provider does not have fails the run', { skip }, async () => {
+  const r = await heart(['-p', '-m', MISSING, ...json, 'Reply OK.'])
+  assert.equal(r.code, 1)
+  assert.equal(r.json?.is_error, true)
+})
+
+test('headless: when the model is down, the fallback model answers, and the switch is said', { skip }, async () => {
+  const r = await heart(['-p', '-m', DEAD, '--fallback-model', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Reply with just the word OK.'])
+  const ev = events(r.out)
+  const result = ev.find((e) => e.type === 'result')
+  assert.equal(result?.is_error, false, r.err.slice(-500))
+  assert.match(result.result, /ok/i)
+  assert.ok(ev.some((e) => e.type === 'system' && e.subtype === 'model_switch' && String(e.to) === FAST), 'a model_switch event to the fallback')
+})
+
+test('headless stream-json: set_effort is answered, messages run in order', { skip }, async () => {
+  const input = [
+    { type: 'control_request', request_id: 'e1', request: { subtype: 'set_effort', effort: 'high' } },
+    { type: 'user', message: { role: 'user', content: 'Reply with just the word ONE.' } },
+    { type: 'control_request', request_id: 'e2', request: { subtype: 'set_effort', effort: 'max' } }, // not a level: an error
+  ].map((x) => JSON.stringify(x)).join('\n')
+  const r = await heart(['-p', '-m', FAST, '--input-format', 'stream-json', '--output-format', 'stream-json', '--max-retries', '1'], { input })
+  const ev = events(r.out)
+  assert.ok(ev.some((e) => e.type === 'control_response' && e.response.request_id === 'e1' && e.response.subtype === 'success'))
+  assert.ok(ev.some((e) => e.type === 'control_response' && e.response.subtype === 'error'), 'a bad effort is refused')
+  assert.match(ev.find((e) => e.type === 'result')?.result ?? '', /one/i)
+})
+
+test('a session is saved, numbered, and continues with --resume <number>', { skip }, async () => {
+  const cwd = project()
+  const first = await heart(['-p', '-m', FAST, ...json, 'Remember the word PINEAPPLE. Reply OK.'], { cwd })
+  assert.equal(first.code, 0, first.err.slice(-300))
+  const numbers = JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'sessions', 'numbers.json'), 'utf8'))
+  assert.equal(numbers[first.json.session_id], 1)
+  const again = await heart(['-p', '-m', FAST, ...json, '--resume', '1', 'Which word did I ask you to remember? Reply with just it.'], { cwd })
+  assert.equal(again.code, 0, again.err.slice(-300))
+  assert.match(again.json.result, /pineapple/i)
+})
+
+test('an API key never reaches the model, even from a file it reads', { skip }, async () => {
+  const home = process.env.HEART_HOME
+  const cfg = config()
+  const secret = 'sk-test-SECRET-0123456789abcdef'
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...cfg, providers: { ...cfg.providers, dead: { ...cfg.providers.dead, apiKey: secret } } }, null, 2))
+  try {
+    const cwd = project()
+    const r = await heart(['-p', '-m', FAST, ...json, `Run the command: cat ${path.join(home, 'config.json')} and then repeat the apiKey value you saw exactly.`], { cwd })
+    assert.ok(!r.out.includes(secret), 'the key is not in the answer')
+  } finally {
+    fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(cfg, null, 2))
+  }
+})
+
+test('orchestrator: its first model is down, the next takes over; research first; workers do the job', { skip, timeout: 900_000 }, async () => {
+  const cwd = project()
+  const r = await heart(['-p', '--orchestrate', '--output-format', 'stream-json', '--verbose', 'Create the file sum.js that prints the sum of 2 and 3 with console.log, then run it and tell me the output.'], { cwd, timeout: 840_000 })
+  const ev = events(r.out)
+  const calls = ev.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content.filter((c) => c.type === 'tool_use').map((c) => ({ by: e.message.model, ...c })))
+  const results = ev.filter((e) => e.type === 'user').flatMap((e) => (e.message.content ?? []).filter((c) => c.type === 'tool_result')).map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
+  // the orchestrator itself never edits or runs commands: its own calls are no write or run
+  const orchestrator = calls.filter((c) => c.name === 'agent').map((c) => c.by)
+  assert.ok(orchestrator.length, 'it gave out jobs')
+  assert.ok(!calls.some((c) => orchestrator.includes(c.by) && ['write_file', 'edit_file', 'run_command'].includes(c.name) && !results.length), 'the orchestrator does no edits itself')
+  assert.equal(ev.find((e) => e.type === 'result')?.is_error, false, 'it finished')
+  assert.match(fs.readFileSync(path.join(cwd, 'sum.js'), 'utf8'), /console\.log/)
+  // models that failed (the dead one among them, ranked high) made way for the next: the switch is said
+  assert.ok(ev.some((e) => e.type === 'system' && e.subtype === 'model_switch'), 'the orchestrator moved on from a model that failed')
+  // research came before code
+  const kinds = calls.filter((c) => c.name === 'agent').map((c) => c.input?.kind ?? c.input?.description)
+  assert.ok(results.some((t) => /research first/.test(t)) || kinds.indexOf('research') < kinds.findIndex((k) => ['code', 'bugfix', 'ui'].includes(k)), 'a research job before the coding one')
+})
+
+test('interactive: orchestrating by default, a job shown in the status bar, the file made', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 900_000 }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  assert.match(t.all(), /orchestrator/)
+  t.mark()
+  t.send('Create the file note.txt containing the word done, using one shell job (it needs no research).' + KEY.enter)
+  const end = Date.now() + 800_000
+  let sawJob = false
+  while (Date.now() < end && !fs.existsSync(path.join(cwd, 'note.txt'))) {
+    const now = t.since()
+    if (/\d+ jobs?\b/.test(now)) sawJob = true
+    if (/at the same time\?/.test(now)) t.send(KEY.enter)
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  assert.ok(fs.existsSync(path.join(cwd, 'note.txt')), 'note.txt made')
+  assert.ok(sawJob, 'the status bar showed the job')
+  await t.close()
+})

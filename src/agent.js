@@ -270,7 +270,7 @@ export class Session {
     if (args.only) {
       // one model, chosen by the orchestrator's ladder: what it says, or its error as it came (to tell a
       // rate limit from bad work); the ladder records how it did
-      return (await this.#helper(first, task, images, args.description, id, signal, args.ownFiles, args.root))?.trim() ?? ''
+      return (await this.#helper(first, task, images, args.description, id, signal, args.ownFiles, args.root, args.onHelper))?.trim() ?? ''
     }
     for (const [i, t] of order.entries()) {
       if (args.part) (args.part.by = t.model), (args.part.byProvider = t.provider ?? this.client.provider), sendTodos(this) // a part of the plan: the model doing it, shown beside it
@@ -325,7 +325,7 @@ export class Session {
   // model gets the job).
   // root: a copy of the project to work in instead (a part done by two models to compare): its
   // changes stay there, not this message's, until the better one is brought over (tools.js)
-  async #helper(t, task, images, description, id, signal, ownFiles, root = this.root) {
+  async #helper(t, task, images, description, id, signal, ownFiles, root = this.root, onHelper) {
     const own = root === this.root
     let { client, profile, strat } = this
     if (this.engineFor) {
@@ -345,6 +345,7 @@ export class Session {
     if (seers.length && this.engineFor) helper.describeFor = async (files) => (await this.describeImages(files.map((f) => imageUrl(f)), seers, task, signal, () => prompt('agent/describe-screenshot', { task: clip(task, 1500) }))).trim()
     helper.mcpGate = async () => (await this.#gate(helper), () => {})
     if (this.onEvent) helper.onEvent = (e) => this.onEvent({ ...e, parent: id, helper: label })
+    onHelper?.(helper) // the orchestrator's watch on it (orchestrator.js)
     log('agent', `helper "${label}" (${images.length} image(s)): ${task}`)
     this.ui.helpers?.set(label, { id, model: `${t.provider ?? client.provider}/${t.model ?? client.model}`, what: 'starting' }) // a line under the spinner while it works (helperUI keeps it up to date)
     try {
@@ -657,7 +658,7 @@ export const helpersOf = (team) => (team.some((t) => t.jobs) ? team.filter((t) =
 // What a helper did before it failed, for the one that takes its job over: its calls and what came
 // back (newest kept when it's long), and the files it changed.
 const GUIDE_TEXT = /\n\n(?:How to [^\n]*\(once; keep it in mind\)|Parts on other models \(once)[\s\S]*$/
-function progressOf(h) {
+export function progressOf(h) {
   const out = []
   for (const m of h.messages ?? []) {
     if (m.role === 'assistant' && m.content && typeof m.content === 'string') out.push(`said: ${clip(m.content.replace(/\s+/g, ' '), 300)}`)
@@ -1444,6 +1445,7 @@ async function runNative(s, task, images, signal) {
       }
       const msg = { role: 'tool', tool_call_id: call.id, content: fitResult(s, name, out, s.chat.outputs?.[call.id]) }
       if (args && !refused && !failed(out)) msg.content += guidesFor(s, name) // the fuller guidance for this kind of work, the first time
+      if (s.nudge) (msg.content += `\n\n${s.nudge}`), (s.nudge = null) // the orchestrator's watch: quiet too long
       if (name === 'read_file' && args && !args.start_line && !args.end_line && !failed(out)) replaceCopy(s, args.path, msg)
       s.messages.push(msg)
       s.onEvent?.({ type: 'tool', id: call.id, name, output: out, model: `${client.provider}/${client.model}` })

@@ -259,7 +259,15 @@ export function legacyKeys(text) {
   })
 }
 
-// The terminal's input, passed through legacyKeys (holding back a sequence split across reads).
+// Alt (Option) with an arrow, Home, End, PgUp/PgDn, as some terminals send it, in the one form Node's
+// readline reads as Alt: ESC before the key (macOS Terminal with "Use Option as Meta key": ESC ESC[B,
+// ESC ESC[1;2B for Alt+Shift) and xterm's Meta modifier (ESC[1;10B) both lost the Alt, or split the key.
+export const altKeys = (text) =>
+  text
+    .replace(/\x1b\x1b\[(\d+)?(?:;(\d+))?([A-DHF~])/g, (m, base, mod, end) => `\x1b[${base ?? '1'};${((Number(mod ?? 1) - 1) | 2) + 1}${end}`)
+    .replace(/\x1b\[(\d+);(9|1[0-6])([A-DHF~])/g, (m, base, mod, end) => `\x1b[${base};${(((mod - 1) & 7) | 2) + 1}${end}`) // Meta (8) as Alt (2)
+
+// The terminal's input, passed through legacyKeys and altKeys (holding back a sequence split across reads).
 // Mouse reports (SGR, full screen turns them on) are taken out, to onMouse(button, x, y, released).
 function keyStream(input, onMouse, onPaste) {
   const proxy = new PassThrough()
@@ -274,7 +282,7 @@ function keyStream(input, onMouse, onPaste) {
   let marked = false // inside a paste the terminal marked (bracketed paste)
   let skip = null // the rest of a paste taken from the clipboard (clipPaste): dropped until its end
   const send = (text) => {
-    text = legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse))
+    text = altKeys(legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse)))
     if (skip) {
       clearTimeout(skip)
       const end = text.indexOf('\x1b[201~')
@@ -1072,7 +1080,7 @@ export class UI {
         const top0 = scrolled(intro, Math.max(3, h - tail.length - filter.length - least))
         const room = Math.max(1, h - tail.length - filter.length - top0.length)
         let list
-        if (!choices.length) list = [c.faint(`nothing matches "${rl.line}"`)]
+        if (!m.items.length) list = [c.faint(`nothing matches "${rl.line}"`)] // a group shut while filtering still shows its name
         else if (!cards) list = this.#menuLines(w, Math.max(1, Math.min(room - (m.items.length > room ? 1 : 0), m.items.length))).slice(1)
         else if (blocks.flat().length <= room) list = blocks.flat()
         else {

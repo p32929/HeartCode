@@ -1,0 +1,184 @@
+// What every test uses: HeartCode run for real (headless, or on a pseudo-terminal with keys typed and
+// the screen read), fresh project folders, and the guard that keeps tests out of the user's own files.
+// Run the tests with `npm test` (test/run.mjs): it makes the sandbox this file insists on.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { after } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+export const REPO = fileURLToPath(new URL('..', import.meta.url))
+export const BIN = path.join(REPO, 'bin', 'heartcode.js')
+const PTY = fileURLToPath(new URL('terminal.py', import.meta.url))
+export const SANDBOX = process.env.HEART_TEST_ROOT
+export const MODELS = process.env.HEART_TEST_MODELS === '1' // the free providers are there (not with --ui)
+
+// The guard: HeartCode's folder and the home folder must both be inside this run's sandbox, or nothing
+// runs (a test once deleted the user's real ~/.heart; a model once wrote into it through `~`)
+const inside = (p) => Boolean(SANDBOX && p && path.resolve(p).startsWith(path.resolve(SANDBOX) + path.sep))
+if (!inside(process.env.HEART_HOME) || !inside(os.homedir()) || !inside(process.env.HEART_LOGS)) {
+  console.error('Refusing to run: HEART_HOME, HOME and HEART_LOGS must be inside the test sandbox. Run the tests with: npm test')
+  process.exit(2)
+}
+
+// A new, empty project folder in the sandbox
+let n = 0
+export function project(files = {}) {
+  const dir = path.join(SANDBOX, 'projects', `p${process.pid}-${++n}`)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const [f, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+    fs.writeFileSync(path.join(dir, f), text)
+  }
+  return dir
+}
+
+export const plain = (t) => String(t).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|\x1b[=>78DEHMc]/g, '')
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// HeartCode headless (heart -p …): { code, out, err, json (the last JSON line, if any) }
+export function heart(args, { cwd = project(), input = null, timeout = 300_000, env = {} } = {}) {
+  return new Promise((done) => {
+    const p = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, ...env } })
+    let out = ''
+    let err = ''
+    p.stdout.on('data', (d) => (out += d))
+    p.stderr.on('data', (d) => (err += d))
+    if (input !== null) p.stdin.end(input)
+    else p.stdin.end()
+    const t = setTimeout(() => p.kill('SIGKILL'), timeout)
+    p.on('close', (code, signal) => {
+      clearTimeout(t)
+      let json = null
+      for (const l of out.trim().split('\n').reverse()) {
+        try {
+          json = JSON.parse(l)
+          break
+        } catch {}
+      }
+      done({ code, signal, out, err, json, cwd })
+    })
+  })
+}
+// The JSON lines of a stream-json run
+export const events = (out) => out.split('\n').flatMap((l) => {
+  try {
+    return [JSON.parse(l)]
+  } catch {
+    return []
+  }
+})
+
+// every HeartCode a test started: stopped when the file's tests end, also after a failed one (left
+// running, it would keep the test run from ending)
+const open = new Set()
+after(() => {
+  for (const p of open) p.kill('SIGKILL')
+})
+
+// Named keys, as a terminal sends them
+export const KEY = {
+  enter: '\r', esc: '\x1b', tab: '\t', backspace: '\x7f', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D',
+  pageUp: '\x1b[5~', pageDown: '\x1b[6~', shiftTab: '\x1b[Z', ctrlC: '\x03', ctrlU: '\x15', ctrlV: '\x16',
+  alt: (k) => `\x1b${k}`, wheelUp: '\x1b[<64;10;10M', wheelDown: '\x1b[<65;10;10M',
+  paste: (text) => `\x1b[200~${text}\x1b[201~`,
+}
+
+// HeartCode in full screen on a pseudo-terminal (python3's pty; not on Windows). Keys go in as typed;
+// what it drew comes back. waitFor(text or regex): resolves once it's on screen since the last mark.
+export function tui(args = [], { cwd = project(), rows = 40, cols = 120 } = {}) {
+  const p = spawn('python3', ['-I', PTY, String(rows), String(cols), process.execPath, BIN, ...args], { cwd, env: { ...process.env, TERM: 'xterm-256color' } })
+  let raw = ''
+  let mark = 0
+  let exited = null
+  p.stdout.on('data', (d) => (raw += d.toString('utf8')))
+  p.stderr.on('data', (d) => (raw += d.toString('utf8')))
+  const gone = new Promise((r) => p.on('close', (code) => r((exited = code ?? 0))))
+  open.add(p)
+  p.on('close', () => open.delete(p))
+  const t = {
+    cwd,
+    get raw() {
+      return raw
+    },
+    get exited() {
+      return exited
+    },
+    since: () => plain(raw.slice(mark)),
+    all: () => plain(raw),
+    mark: () => (mark = raw.length),
+    send: (keys) => (exited === null && p.stdin.write(keys), t),
+    // type keys and wait until the screen settles (nothing new for `quiet` ms)
+    async type(keys, { quiet = 250, max = 10_000 } = {}) {
+      t.mark()
+      t.send(keys)
+      return t.settle({ quiet, max })
+    },
+    async settle({ quiet = 250, max = 10_000 } = {}) {
+      const end = Date.now() + max
+      let len = -1
+      let still = Date.now()
+      while (Date.now() < end && exited === null) {
+        if (raw.length !== len) (len = raw.length), (still = Date.now())
+        else if (Date.now() - still >= quiet) break
+        await sleep(25)
+      }
+      return t.since()
+    },
+    async waitFor(what, max = 15_000) {
+      const end = Date.now() + max
+      const hit = () => (typeof what === 'string' ? t.since().includes(what) : what.test(t.since()))
+      while (Date.now() < end) {
+        if (hit()) return t.since()
+        if (exited !== null) break
+        await sleep(50)
+      }
+      throw new Error(`not on screen after ${max} ms: ${what}\n--- screen since the mark (last 1500 characters) ---\n${t.since().slice(-1500)}`)
+    },
+    // the quickest sign it still answers: a key typed shows up (then taken out)
+    async alive() {
+      t.mark()
+      t.send('z')
+      await t.waitFor('z', 5000)
+      await t.type(KEY.backspace)
+      return true
+    },
+    async close() {
+      if (exited === null) p.kill('SIGTERM')
+      const timer = setTimeout(() => p.kill('SIGKILL'), 5000)
+      await gone
+      clearTimeout(timer)
+      return exited
+    },
+  }
+  return t
+}
+// TUI tests need python3's pty (macOS, Linux)
+export const canPty = process.platform !== 'win32' && spawnSync('python3', ['-c', 'import pty'], { stdio: 'ignore' }).status === 0
+
+// HeartCode started in full screen and ready for typing (the header drawn, any first question closed)
+export async function started(args = [], opts) {
+  const t = tui(args, opts)
+  await t.waitFor('HeartCode', 20_000)
+  await t.settle({ quiet: 800, max: 8000 })
+  return t
+}
+
+// Crashes HeartCode logged (its own errors, caught and carried on with) since the run began
+export function crashes() {
+  const out = []
+  const walk = (d) => {
+    if (!fs.existsSync(d)) return
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name)
+      if (e.isDirectory()) walk(f)
+      else if (/\.log$/.test(e.name)) for (const l of fs.readFileSync(f, 'utf8').split('\n')) if (/\[crash\]/.test(l)) out.push(`${path.relative(process.env.HEART_LOGS, f)}: ${l.slice(0, 300)}`)
+    }
+  }
+  walk(process.env.HEART_LOGS)
+  return out
+}
+
+// The config HeartCode uses in the sandbox
+export const config = () => JSON.parse(fs.readFileSync(path.join(process.env.HEART_HOME, 'config.json'), 'utf8'))

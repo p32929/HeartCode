@@ -2,6 +2,24 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.175 (2026-12-15)
+
+- **Alt+arrow keys work in macOS Terminal**: with "Use Option as Meta key", Option+Shift+↓ (to the bottom), Option+↓
+  (a page), Option+PgUp/PgDn arrive as ESC ESC[…; Node's readline dropped the Alt (Option+Shift+↓ scrolled 3
+  lines instead). They're read right now, and so is xterm's Meta modifier (ESC[1;10B, which split in two).
+- **/select_model**: folding the only provider that matches a filter no longer says "nothing matches".
+- **The orchestrator watches its workers** (as Nibedita does): every 30 s what each did is written down; every
+  minute a cheap model says whether it's on track (not: stopped, the next model takes the job with what was
+  done); no sign of life for 7 minutes: nudged; 10: stopped. HEART_WATCH shortens them, to try it out.
+- **A worker that stops without a final answer** counts as failed: the next model takes the job.
+- **A test suite, for real** (`npm test`): HeartCode is run headless and in full screen on a pseudo-terminal
+  (keys typed, the screen read), and real models answer: free providers that need no key, the ones that are
+  down today and two that always fail included. 36 tests: every slash command, the pickers, every scrolling key
+  in every form terminals send, tabs, pasting and dropping, the settings page, saving and resuming, model
+  failures and fallback, key hiding, the orchestrator (its own model failing over, research first, jobs).
+  It runs in a sandbox (its own HEART_HOME and HOME), checks your ~/.heart is untouched and fails on any crash
+  logged. `--ui` without models, `--only`/`--name` for some, `--model` to add one of yours.
+
 ## 0.1.174 (2026-12-15)
 
 - **Orchestrator mode** (interactive's default; `/mode manual` for the old way, remembered per folder;

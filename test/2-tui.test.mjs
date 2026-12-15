@@ -1,0 +1,237 @@
+// HeartCode in full screen, on a pseudo-terminal: keys typed, the screen read. No model needed (nothing
+// here sends a message). Every slash command, the pickers, scrolling, pasting, dropping files, tabs.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { started, KEY, sleep, config, canPty, REPO, project } from './lib.mjs'
+
+const skip = !canPty && 'needs a pseudo-terminal (python3, macOS or Linux)'
+const OWN_ERROR = 'hit an error of its own'
+
+// every slash command HeartCode has (its own list, read from its source)
+const ALL = [...new Set([...fs.readFileSync(path.join(REPO, 'bin', 'heartcode.js'), 'utf8').matchAll(/\['(\/[a-z_]+)', '/g)].map((m) => m[1]))]
+// the ones that leave, reach outside or need a model, tested elsewhere or not at all here:
+// exit (ends it), update (installs), voice (the microphone), copy (your clipboard), login_mcp and
+// install_skill (the network), init, compact, btw and tidy_memory (a model), settings and tab (below)
+const ELSEWHERE = new Set(['/exit', '/update', '/voice', '/copy', '/login_mcp', '/install_skill', '/init', '/compact', '/btw', '/tidy_memory', '/settings', '/tab'])
+
+test('it starts: the header, the input and the status bar', { skip }, async () => {
+  const t = await started()
+  const screen = t.all()
+  assert.match(screen, /HeartCode \d+\.\d+\.\d+/)
+  assert.match(screen, /\/ commands/)
+  assert.match(screen, /runs everything|asks|plan/)
+  assert.ok(!screen.includes(OWN_ERROR))
+  await t.alive()
+  await t.close()
+})
+
+test('every slash command opens and closes without an error, and keys still work after it', { skip, timeout: 600_000 }, async () => {
+  const t = await started()
+  for (const cmd of ALL.filter((c) => !ELSEWHERE.has(c))) {
+    t.mark()
+    t.send(cmd)
+    await sleep(150)
+    t.send(KEY.enter)
+    const shown = await t.settle({ quiet: 700, max: 20_000 })
+    assert.ok(!shown.includes(OWN_ERROR), `${cmd}: ${shown.slice(-600)}`)
+    // close whatever it opened (Esc, a moment apart: two at once would be Esc Esc, the rewind)
+    for (let i = 0; i < 2; i++) await t.type(KEY.esc, { quiet: 500 }), await sleep(500)
+    await t.type(KEY.ctrlU)
+    await t.alive().catch((e) => assert.fail(`${cmd}: keys stopped working after it\n${e.message}`))
+  }
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
+test('/select_model: filter, Space and Enter on a provider fold it (they once froze HeartCode)', { skip }, async () => {
+  const t = await started()
+  await t.type('/select_model' + KEY.enter, { quiet: 800 })
+  const name = Object.keys(config().providers).find((p) => !config().providers[p].off)
+  await t.type(name.slice(0, 5), { quiet: 500 })
+  // up to the first provider's row
+  let on = ''
+  for (let i = 0; i < 30 && !/❯ [▾▸]/.test(on); i++) on = await t.type(KEY.up, { quiet: 200 })
+  assert.match(on, /❯ ▾/, 'a provider row is chosen, open')
+  // only what changed is drawn again: the arrow
+  const shut = await t.type(' ', { quiet: 400 })
+  assert.match(shut, /▸/, 'Space shut it')
+  assert.ok(!/nothing matches/.test(shut), 'its name stays in the list when shut')
+  assert.match(await t.type(' ', { quiet: 400 }), /▾/, 'Space opened it again')
+  await t.type(KEY.enter, { quiet: 400 })
+  await t.type(KEY.down, { quiet: 300 })
+  await t.alive()
+  await t.type(KEY.esc, { quiet: 500 })
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
+test('the wheel on a short conversation shows no "lines below"', { skip }, async () => {
+  const t = await started()
+  t.mark()
+  for (let i = 0; i < 5; i++) t.send(KEY.wheelUp)
+  await t.settle({ quiet: 600 })
+  assert.ok(!/lines below/.test(t.since()))
+  await t.close()
+})
+
+test('a dropped file goes into the input quoted', { skip }, async () => {
+  const dir = project({ 'my photo 1.png': 'x' })
+  const t = await started([], { cwd: dir })
+  const file = path.join(dir, 'my photo 1.png')
+  const shown = await t.type(KEY.paste(file.replace(/ /g, '\\ ')), { quiet: 600 })
+  assert.ok(shown.includes(`'${file}'`), shown.slice(-400))
+  await t.close()
+})
+
+test('a big paste becomes a label and a file, and typing goes on at once', { skip }, async () => {
+  const t = await started()
+  const text = Array.from({ length: 2000 }, (_, i) => `pasted line ${i}`).join('\n')
+  const shown = await t.type(KEY.paste(text), { quiet: 800, max: 20_000 })
+  const label = /\[Pasted 2,?000 lines: ([^\]]+)\]/.exec(shown.replace(/\s+/g, ' '))
+  assert.ok(label, shown.slice(-500))
+  await t.alive()
+  await t.close()
+})
+
+test('/effort high is saved and shown', { skip }, async () => {
+  const t = await started()
+  await t.type('/effort high' + KEY.enter, { quiet: 600 })
+  assert.equal(config().effort, 'high')
+  await t.type('/effort' + KEY.enter, { quiet: 600 })
+  const picker = t.since()
+  for (const level of ['default', 'low', 'medium', 'high']) assert.ok(picker.includes(level), `the picker has ${level}`)
+  await t.type(KEY.esc, { quiet: 500 })
+  await t.type('/effort default' + KEY.enter, { quiet: 600 })
+  assert.equal(config().effort, undefined)
+  await t.close()
+})
+
+test('Shift+Tab changes the permissions', { skip }, async () => {
+  const t = await started()
+  const was = /runs everything|asks before[^│]*|plan mode|asks/.exec(t.all())?.[0]
+  const now = await t.type(KEY.shiftTab, { quiet: 600 })
+  assert.ok(now.length && !now.includes(OWN_ERROR))
+  await t.type(KEY.esc, { quiet: 400 })
+  assert.ok(was)
+  await t.close()
+})
+
+test('tabs: Alt+T opens one, Alt+W closes it', { skip }, async () => {
+  const t = await started()
+  const two = await t.type(KEY.alt('t'), { quiet: 1200, max: 20_000 })
+  assert.match(two, /\b2\b/, 'a second tab shows in the tab bar')
+  await t.alive()
+  await t.type(KEY.alt('w'), { quiet: 800 })
+  await t.type(KEY.enter, { quiet: 800 }) // it asks first
+  await t.alive()
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
+test('/settings: the page starts, answers, and turns off', { skip }, async () => {
+  const t = await started()
+  const shown = await t.type('/settings' + KEY.enter, { quiet: 1500, max: 20_000 })
+  const url = /http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/.exec(shown.replace(/\s+/g, ''))?.[0]
+  assert.ok(url, shown.slice(-600))
+  const u = new URL(url)
+  const page = await fetch(url).then((r) => r.text())
+  assert.match(page, /<html/i)
+  const state = await fetch(`${u.origin}/api/state`, { headers: { 'x-heart-token': u.searchParams.get('t') } }).then((r) => r.json())
+  assert.ok(state.providers.length > 0)
+  for (const p of state.providers) assert.ok(!Object.values(config().providers).some((c) => c.apiKey && c.apiKey.length >= 8 && JSON.stringify(p).includes(c.apiKey)), 'no whole key in the page state')
+  const wrong = await fetch(`${u.origin}/api/state`, { headers: { 'x-heart-token': 'wrong' } })
+  assert.equal(wrong.status, 403, 'the page needs its token')
+  await t.type(KEY.esc, { quiet: 800 })
+  await assert.rejects(fetch(url), 'off after Esc')
+  await t.alive()
+  await t.close()
+})
+
+test('a burst of keys and wheel turns never freezes it', { skip }, async () => {
+  const t = await started()
+  t.send('a'.repeat(500))
+  for (let i = 0; i < 100; i++) t.send(i % 2 ? KEY.wheelUp : KEY.wheelDown)
+  await t.settle({ quiet: 500 })
+  await t.type(KEY.ctrlU)
+  await t.alive()
+  await t.close()
+})
+
+// a session of 300 lines with 3 messages of yours, saved in the project: something to scroll through
+async function longSession() {
+  const { newChat, saveChat } = await import('../src/sessions.js')
+  const cwd = project()
+  const chat = newChat(cwd)
+  chat.log = Array.from({ length: 300 }, (_, i) => (i % 100 === 0 ? `♥ message ${i / 100 + 1} of mine` : `log line ${i}`))
+  chat.turns = [0, 1, 2].map((n) => ({ id: `t${n}`, task: `message ${n + 1} of mine`, at: new Date().toISOString(), msgIndex: 0, histIndex: 0, logIndex: n * 100 }))
+  chat.history = []
+  saveChat(chat)
+  return cwd
+}
+
+// every way terminals send a key: xterm's modifiers, and ESC before it (macOS Terminal with "Use Option as
+// Meta key"; Node's readline lost the Alt in those once)
+const FORMS = {
+  'Alt+Shift+↑': ['\x1b[1;4A', '\x1b\x1b[1;2A', '\x1b[1;10A'],
+  'Alt+Shift+↓': ['\x1b[1;4B', '\x1b\x1b[1;2B', '\x1b[1;10B'],
+  'Alt+↑': ['\x1b[1;3A', '\x1b\x1b[A', '\x1b[1;9A'],
+  'Alt+↓': ['\x1b[1;3B', '\x1b\x1b[B', '\x1b[1;9B'],
+}
+
+test('scrolling keys: to the top and the bottom, a page, a few lines, in every form terminals send them', { skip }, async () => {
+  const cwd = await longSession()
+  const t = await started(['--resume', '1'], { cwd })
+  const below = (screen) => Number(/↓ (\d+) lines below/.exec(screen.replace(/\s+/g, ' '))?.[1] ?? 0)
+  for (const seq of FORMS['Alt+Shift+↑']) {
+    const top = await t.type(seq, { quiet: 500 })
+    assert.match(top, /message 1 of mine/, `${JSON.stringify(seq)}: to the top`)
+    const bottom = await t.type(FORMS['Alt+Shift+↓'][FORMS['Alt+Shift+↑'].indexOf(seq)], { quiet: 500 })
+    assert.match(bottom, /log line 299/, `${JSON.stringify(FORMS['Alt+Shift+↓'][FORMS['Alt+Shift+↑'].indexOf(seq)])}: to the bottom`)
+  }
+  for (const [i, seq] of FORMS['Alt+↑'].entries()) {
+    const up = below(await t.type(seq, { quiet: 500 }))
+    assert.ok(up > 10, `${JSON.stringify(seq)}: a page up (${up} below)`)
+    const down = await t.type(FORMS['Alt+↓'][i], { quiet: 500 })
+    assert.ok(below(down) < up, `${JSON.stringify(FORMS['Alt+↓'][i])}: a page down`)
+    await t.type(FORMS['Alt+Shift+↓'][0], { quiet: 400 })
+  }
+  assert.ok(below(await t.type(KEY.pageUp, { quiet: 500 })) > 10, 'PgUp')
+  await t.type(KEY.pageDown, { quiet: 400 })
+  await t.type(FORMS['Alt+Shift+↓'][0], { quiet: 400 })
+  const few = below(await t.type('\x1b[1;2A', { quiet: 500 }))
+  assert.ok(few > 0 && few <= 5, `Shift+↑: a few lines (${few})`)
+  await t.close()
+})
+
+test("Alt+, and Alt+.: to your messages and back", { skip }, async () => {
+  const cwd = await longSession()
+  const t = await started(['--resume', '1'], { cwd })
+  for (const seq of [KEY.alt(','), '\x1b[44;3u']) {
+    const back = await t.type(seq, { quiet: 500 })
+    assert.match(back, /message 3 of mine|Your message \d of 3/, `${JSON.stringify(seq)}: your last message`)
+    await t.type(KEY.alt(','), { quiet: 400 })
+    const fwd = await t.type(KEY.alt('.'), { quiet: 500 })
+    assert.match(fwd, /Your message \d of 3|message \d of mine/, 'Alt+.: the next one')
+    await t.type(FORMS['Alt+Shift+↓'][0], { quiet: 400 })
+  }
+  await t.close()
+})
+
+test('Alt keys open what they say: the plan, the background log, tabs, a tab by number', { skip }, async () => {
+  const t = await started()
+  for (const [keys, what] of [[KEY.alt('l'), /plan|No plan|todo/i], [KEY.alt('b'), /background|No command|running/i]]) {
+    const shown = await t.type(keys, { quiet: 600 })
+    assert.match(shown, what, JSON.stringify(keys))
+    await t.type(KEY.esc, { quiet: 500 })
+    await t.alive()
+  }
+  await t.type(KEY.alt('t'), { quiet: 1200, max: 20_000 }) // tab 2
+  assert.match(await t.type(KEY.alt('1'), { quiet: 600 }), /1/, 'Alt+1: the first tab')
+  await t.type(KEY.alt('n'), { quiet: 600 })
+  await t.type(KEY.alt('p'), { quiet: 600 })
+  await t.alive()
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})

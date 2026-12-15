@@ -13,6 +13,7 @@ import { bestFirst, levelOf } from './rankings.js'
 import { record, failedTest, unreliable } from './record.js'
 import { copyProject, listFilesAsync, askUser, failed } from './tools.js'
 import { resultBlock } from './result.js'
+import { progressOf } from './agent.js'
 import { prompt } from './prompts.js'
 import { log } from './log.js'
 
@@ -23,6 +24,11 @@ const CODING = new Set(['code', 'bugfix', 'ui'])
 // what the orchestrator doesn't do itself: workers do (it reads, searches, plans, asks and checks)
 export const ORCHESTRATOR_DENY = ['write_file', 'edit_file', 'apply_patch', 'run_command', 'background', 'mcp']
 const OUT_MS = 30 * 60_000 // a model that's out (rate limit, down, no credit): left out this long
+// The watch on a worker (as Nibedita's): every 30 s what it did is written down; every 60 s a cheap model
+// reads it and says whether it's on track (not: stopped, the next model takes the job); no sign of life
+// for 7 minutes: nudged; for 10: stopped
+// HEART_WATCH="update,check,warn,stop" (seconds) shortens them, to try the watch out; not a setting
+const [UPDATE_MS, CHECK_MS, WARN_MS, KILL_MS] = ((w) => (w.length === 4 && w.every((x) => x > 0) ? w.map((x) => x * 1000) : [30_000, 60_000, 7 * 60_000, 10 * 60_000]))(String(process.env.HEART_WATCH ?? '').split(',').map(Number))
 const out = new Map() // 'provider/model' → until
 const key = (m) => `${m.provider}/${m.model}`
 const name = (m) => `${m.provider} ${m.model}`
@@ -88,17 +94,64 @@ async function bringBack(s, dir) {
   return changed
 }
 
-// One model on the job: its answer, or why it didn't do it (unavailable: no fault of its work)
+// One model on the job: its answer, or why it didn't do it (unavailable: no fault of its work). Watched
+// while it works (above).
 async function attempt(s, job, m, signal, id, root) {
   const label = `${job.description} · ${job.kind}·${SIZES[Math.min(job.level, 3)]}`
+  const own = new AbortController()
+  const watch = { helper: null, seen: '', life: Date.now(), checked: '', at: Date.now(), busy: false, nudged: false, stopped: null }
+  const tick = setInterval(() => look(s, job, m, watch, own).catch((e) => log('orchestrator', `watch: ${e.message}`)), UPDATE_MS)
+  tick.unref?.()
   try {
-    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, root }, signal, id)
-    const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : resultBlock(answer)?.failed ? 'its result says it failed' : null
+    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, root, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
+    const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : answer.includes(prompt('agent/no-final-answer', { model: m.model }).split('.')[0]) ? 'it stopped without a final answer' : resultBlock(answer)?.failed ? 'its result says it failed' : null
     return bad ? { m, why: bad } : { m, answer }
   } catch (e) {
-    if (e.name === 'AbortError' || signal?.aborted) throw e
-    if (e.progress) job.carry = prompt('agent/helper-progress', { model: m.model, why: clip(e.message, 150), done: e.progress })
+    if (signal?.aborted) throw e
+    if (e.progress || watch.helper) job.carry = prompt('agent/helper-progress', { model: m.model, why: clip(watch.stopped ?? e.message, 150), done: e.progress ?? progressOf(watch.helper) })
+    if (watch.stopped) return { m, why: watch.stopped } // the watch stopped it: its work, not its provider
+    if (e.name === 'AbortError') throw e
     return { m, why: clip(e.message, 200), unavailable: unavailable(e) }
+  } finally {
+    clearInterval(tick)
+  }
+}
+
+// One look of the watch (every 30 s): what's new since the last look; quiet too long: a nudge, then
+// stopped; every minute, with something new, a cheap model says whether it's on track
+async function look(s, job, m, w, own) {
+  if (!w.helper || w.stopped) return
+  const now = progressOf(w.helper)
+  if (now !== w.seen) [w.seen, w.life] = [now, Date.now()]
+  const quiet = Date.now() - w.life
+  if (quiet >= KILL_MS) {
+    w.stopped = `no sign of life for ${Math.round(KILL_MS / 60_000) || `${KILL_MS / 1000} s`}${KILL_MS >= 60_000 ? ' minutes' : ''}: stopped`
+    log('orchestrator', `job #${job.n}: ${m.model} ${w.stopped}`)
+    return own.abort()
+  }
+  if (quiet >= WARN_MS && !w.nudged) {
+    w.nudged = true
+    w.helper.nudge = prompt('agent/watch-quiet')
+    log('orchestrator', `job #${job.n}: ${m.model} quiet for 7 minutes: nudged`)
+  }
+  if (w.busy || Date.now() - w.at < CHECK_MS || w.seen === w.checked) return
+  // a cheap model (the best of the lowest research level that isn't this one) reads what it did
+  const checker = Object.values(ladder(s.orchestrator.pool(), 'research')).flat().find((x) => key(x) !== key(m))
+  if (!checker) return
+  ;[w.busy, w.at, w.checked] = [true, Date.now(), w.seen]
+  try {
+    const { client } = await s.engineFor(checker)
+    const said = (await client.chat({ messages: [{ role: 'user', content: prompt('agent/watch-check', { task: clip(job.prompt, 3000), done: clip(w.seen, 6000) }) }] }, { signal: AbortSignal.timeout(60_000), once: true })).content.trim()
+    const no = /^\W*no\b[\s:.,-]*(.*)/is.exec(said)
+    log('orchestrator', `job #${job.n}: ${checker.model} says ${m.model} is ${no ? 'off track' : 'on track'}`, said)
+    if (no && !w.stopped) {
+      w.stopped = `off track (${checker.model}: ${clip(no[1].split('\n')[0] || 'not doing the job', 150)}): stopped`
+      own.abort()
+    }
+  } catch (e) {
+    log('orchestrator', `watch check by ${checker.model}: ${e.message}`) // no verdict: it goes on
+  } finally {
+    w.busy = false
   }
 }
 
