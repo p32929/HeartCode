@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.167 (2026-12-15)
+
+- **SKILL.md up to date**: the `set_effort` control request; models whose test failed in the last 12
+  hours are skipped; the tool and image tests; Test all's speed; replies that break off, come back empty
+  or are stopped by a filter go to the next model; the thinking effort dropped for a provider that refuses it.
+
 ## 0.1.165 (2026-12-15)
 
 - **/effort**: changes the thinking effort right in the CLI: `/effort high` (or low, medium, default), or
