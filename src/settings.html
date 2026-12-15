@@ -602,6 +602,11 @@
   .mt-actions .seg label { padding: 0 11px; font-size: 12.5px; }
   .mt-sets { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 18px 4px; } /* with the filters below: one toolbar, 8px between its two lines */
   .mt-mode-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .colors { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; align-items: center; }
+  .colors label.color { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+  .colors input[type=color] { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+  .colors label.own span { font-weight: 600; }
+  .colors label.own span::after { content: ' •'; color: var(--accent); }
   .mt-pick { display: inline-flex; align-items: center; gap: 4px; height: 34px; }
   .mt-pick b { font-weight: 600; white-space: nowrap; }
   .mt-pick button { padding: 0 6px; min-height: 0; height: 22px; }
@@ -1019,8 +1024,9 @@
         </div>
         <div class="card">
           <h2>Terminal colors</h2>
-          <p class="sub">Custom colors on top of one: theme.json in <a href="#files">Advanced → Files</a>.</p>
+          <p class="sub">A theme, then any color of it your own (HeartCode takes it at once).</p>
           <div class="choices four" id="g-theme"></div>
+          <div class="colors" id="g-colors"></div>
         </div>
         <div class="card">
           <h2>Behavior</h2>
@@ -3458,6 +3464,13 @@ function choices(id, list, cur, name) {
 }
 function drawGeneral(s) {
   choices('g-perm', ['all', 'commands', 'ask'].map((p) => [p, ...PERM_INFO[p]]), s.settings.permissions, 'permissions')
+  // each kind of thing's color: the theme's, or yours (a dot marks yours; ↺ back to the theme's)
+  const COLOR_NAMES = { running: ['Running', 'the spinner, a step at work, a job at work'], ok: ['Done', '✓ a step, a job done'], err: ['Failed', '✗ a step, an error, a job stopped'], brand: ['You', '♥, your messages, the selection marker'], accent: ['Steps', 'Read, Edit, Run…'], info: ['Model names', 'and file paths'], job: ['Jobs', '▸ Job #2, a job\'s number'], warn: ['Hand-overs', '↻ takes over, warnings'], think: ['Thinking', 'the model\'s thinking'], faint: ['Hints', 'times, numbers, the watch'] }
+  put($('g-colors'), ...(s.colors ?? []).map(({ role, theme, own }) => h('label', { className: 'color' + (own ? ' own' : ''), title: `${COLOR_NAMES[role]?.[0]}: ${COLOR_NAMES[role]?.[1]}${own ? `\nyours (the theme's: ${theme})` : ''}` },
+    h('input', { type: 'color', value: own ?? theme ?? '#888888', onchange: (e) => act('/api/color', { role, value: e.target.value }, `${COLOR_NAMES[role]?.[0]}: ${e.target.value}`) }),
+    h('span', { textContent: COLOR_NAMES[role]?.[0] ?? role }),
+    own ? h('button', { type: 'button', className: 'small ghost', textContent: '↺', 'aria-label': "the theme's again", title: `the theme's again (${theme})`, onclick: (e) => (e.preventDefault(), act('/api/color', { role, value: null }, `${COLOR_NAMES[role]?.[0]}: the theme's`)) }) : null)),
+    (s.colors ?? []).some((x) => x.own) ? h('button', { type: 'button', className: 'small ghost', textContent: 'All the theme\'s', onclick: () => act('/api/color', { reset: true }, 'colors: the theme\'s') }) : null)
   choices('g-theme', s.choices.theme.map((t) => [t, t[0].toUpperCase() + t.slice(1), ...(THEME_INFO[t] ?? ['', null])]), s.settings.theme, 'theme')
   put($('g-effort'), s.choices.effort.map((e) => h('option', { value: e, textContent: { default: 'Low (the default): a little thinking, shown as it comes', low: 'Low: quick, less thinking', medium: 'Medium', high: 'High: thinks the longest' }[e] ?? e })))
   $('g-effort').value = s.settings.effort

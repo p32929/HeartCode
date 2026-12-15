@@ -10,7 +10,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { bestFirst, levelOf, categoryScore, freeOf } from './rankings.js'
-import { c } from './ui.js'
+import { c, modelName } from './ui.js'
 import { record, failedTest, unreliable } from './record.js'
 import { copyProject, listFilesAsync, askUser, failed } from './tools.js'
 import { resultBlock } from './result.js'
@@ -123,6 +123,7 @@ async function attempt(s, job, m, signal, id, root) {
   tick.unref?.()
   try {
     job.model = m.model
+    job.provider = m.provider
     const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, root, job, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
     if (root === s.root) for (const f of watch.helper?.changed ?? []) if (!job.files.includes(f)) job.files.push(f)
     const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : answer.includes(prompt('agent/no-final-answer', { model: m.model }).split('.')[0]) ? 'it stopped without a final answer' : resultBlock(answer)?.failed ? 'its result says it failed' : null
@@ -205,7 +206,7 @@ export async function runJob(s, args, signal, id) {
     else [job.level, job.stage] = [job.level + 1, 'single']
     if (args.prompt) job.prompt = String(args.prompt)
     Object.assign(job, { started: Date.now(), ended: null, steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' })
-    say(s, `${c.accent(`▸ Job #${job.n} again`)} ${c.faint(`· ${job.kind} · its result wasn't good enough${args.unhappy ? ' (you said so)' : ''}: the next model`)}`)
+    say(s, `${c.job(`▸ Job #${job.n} again`)} ${c.faint(`· ${job.kind} · its result wasn't good enough${args.unhappy ? ' (you said so)' : ''}: the next model`)}`)
   } else {
     const task = String(args.prompt ?? '').trim()
     if (!task) return 'error: give the job in "prompt": everything the worker needs (it sees nothing of this conversation)'
@@ -226,18 +227,18 @@ export async function runJob(s, args, signal, id) {
     for (const m of ms) m.why = ms.length === 2 ? whyOf(m, job, 'next best two') : job.tries.length ? whyOf(m, job, 'next best') : whyOf(m, job)
     if (!opened.done) {
       opened.done = true
-      say(s, `${c.accent(`▸ Job #${job.n}`)} ${c.faint('·')} ${job.kind} ${c.faint('·')} ${level} ${c.faint('—')} ${c.info(ms[0].model)}  ${c.faint(job.description)}\n  ${c.faint(`why: ${ms[0].why}`)}`)
+      say(s, `${c.job(`▸ Job #${job.n}`)} ${c.faint('·')} ${job.kind} ${c.faint('·')} ${level} ${c.faint('—')} ${c.info(modelName(ms[0].provider, ms[0].model))}  ${c.faint(job.description)}\n  ${c.faint(`why: ${ms[0].why}`)}`)
       event(s, { subtype: 'job_start', job: job.n, kind: job.kind, size: level, model: `${ms[0].provider}/${ms[0].model}`, why: ms[0].why, task: clip(job.prompt, 500) })
     } else if (ms.length === 1) {
       const last = job.tries.at(-1)
-      say(s, `  ${c.warn(`↻ ${ms[0].model} takes over · ${last ? `${last.model} ${/left out/.test(last.why) ? last.why.replace(/ \(left out for now\)$/, '') : last.why}` : 'the next'}${/left out/.test(last?.why ?? '') ? ' (left out for 30 min)' : ''}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
+      say(s, `  ${c.warn(`↻ ${modelName(ms[0].provider, ms[0].model)} takes over · ${last ? `${last.model} ${/left out/.test(last.why) ? last.why.replace(/ \(left out for now\)$/, '') : last.why}` : 'the next'}${/left out/.test(last?.why ?? '') ? ' (left out for 30 min)' : ''}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
       event(s, { subtype: 'job_switch', job: job.n, from: last?.model, to: `${ms[0].provider}/${ms[0].model}`, why: last?.why, chose: ms[0].why })
     }
     let results
     if (ms.length === 1) {
       results = [await attempt(s, job, ms[0], signal, id, s.root)]
     } else {
-      say(s, `  ${c.warn(`⇉ two at once, each in a copy of the project: ${ms.map((m) => m.model).join(' and ')}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
+      say(s, `  ${c.warn(`⇉ two at once, each in a copy of the project: ${ms.map((m) => modelName(m.provider, m.model)).join(' and ')}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
       event(s, { subtype: 'job_switch', job: job.n, from: job.tries.at(-1)?.model, to: ms.map((m) => `${m.provider}/${m.model}`), why: job.tries.at(-1)?.why, chose: ms[0].why })
       // two at once, each in a copy of the project; asked first (one after the other if not)
       const said = await askUser(s, { question: `Job #${job.n} didn't work on ${job.tries.at(-1)?.model ?? 'its first model'}. Try ${ms.map((m) => m.model).join(' and ')} at the same time (each in a copy of the project)?`, header: 'Two at once', options: [{ label: 'Both at once', description: 'faster: the first good result is kept' }, { label: 'One after the other', description: 'one model at a time' }] })
@@ -247,10 +248,10 @@ export async function runJob(s, args, signal, id) {
         if (/One after/.test(said)) for (const [i, m] of ms.entries()) if (!results.some((r) => r.answer)) results.push(await attempt(s, job, m, signal, id, copies[i]))
         const good = results.find((r) => r.answer)
         if (good) good.files = await bringBack(s, copies[ms.indexOf(good.m)])
-        for (const r of results) say(s, `    ${r.answer ? c.ok(`✓ ${r.m.model}: done`) : c.err(`✗ ${r.m.model}: ${r.why}`)}`)
+        for (const r of results) say(s, `    ${r.answer ? c.ok(`✓ ${modelName(r.m.provider, r.m.model)}: done`) : c.err(`✗ ${modelName(r.m.provider, r.m.model)}: ${r.why}`)}`)
         if (good) {
           for (const f of good.files) if (!job.files.includes(f)) job.files.push(f)
-          say(s, `  ${c.ok(`✓ kept ${good.m.model}'s`)}${results.length > 1 ? c.faint(` (${results.filter((r) => r !== good).map((r) => `${r.m.model}: ${r.answer ? 'also done, the first good one kept' : r.why}`).join('; ')})`) : ''}`)
+          say(s, `  ${c.ok(`✓ kept ${modelName(good.m.provider, good.m.model)}'s`)}${results.length > 1 ? c.faint(` (${results.filter((r) => r !== good).map((r) => `${r.m.model}: ${r.answer ? 'also done, the first good one kept' : r.why}`).join('; ')})`) : ''}`)
         }
       } finally {
         for (const d of copies) fs.rmSync(d, { recursive: true, force: true })
@@ -266,7 +267,7 @@ export async function runJob(s, args, signal, id) {
       }
       job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: r.why ?? 'done', free: freeOf(r.m.provider, r.m.model) })
       if (!r.answer) record(r.m, 'failed', job.category)
-      if (!r.answer && ms.length === 1) say(s, `  ${c.err(`✗ ${r.m.model}: ${r.why}`)}`)
+      if (!r.answer && ms.length === 1) say(s, `  ${c.err(`✗ ${modelName(r.m.provider, r.m.model)}: ${r.why}`)}`)
     }
     const good = results.find((r) => r.answer)
     if (good) {
@@ -275,8 +276,8 @@ export async function runJob(s, args, signal, id) {
       if (job.kind === 'research') s.researchedTurn = s.chat.turns.length // the coding jobs of this message may go
       log('orchestrator', `job #${job.n} (${job.kind}) done by ${key(good.m)} after ${job.tries.length} tr${job.tries.length === 1 ? 'y' : 'ies'}`)
       job.ended = Date.now()
-      const after = job.tries.slice(0, -1).map((t) => t.model)
-      say(s, `${c.ok(`✓ Job #${job.n} done by ${good.m.model}`)}${after.length ? c.warn(` (after ${[...new Set(after)].join(', ')})`) : ''} ${c.faint(`· ${jobNumbers(job, true)}`)}`)
+      const after = job.tries.slice(0, -1).map((t) => modelName(t.provider, t.model))
+      say(s, `${c.ok(`✓ Job #${job.n} done by ${modelName(good.m.provider, good.m.model)}`)}${after.length ? c.warn(` (after ${[...new Set(after)].join(', ')})`) : ''} ${c.faint(`· ${jobNumbers(job, true)}`)}`)
       event(s, { subtype: 'job_end', job: job.n, ok: true, model: key(good.m), secs: Math.round((job.ended - job.started) / 1000), steps: job.steps, tokens: job.tok, cost: job.priced ? job.cost : null, files: job.files })
       const before = job.tries.slice(0, -1).filter((t) => t.why !== 'done')
       return `Job #${job.n} (${job.kind}, ${SIZES[Math.min(job.level, 3)]}) done by ${name(good.m)}${before.length ? ` (before it: ${before.map((t) => `${t.model}: ${t.why}`).join('; ')})` : ''}${good.files ? `\nFiles it changed: ${good.files.join(', ') || 'none'}` : ''}\n\n${good.answer}`

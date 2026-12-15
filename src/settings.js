@@ -263,6 +263,16 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     return clip(`${e.status ? `${e.status}: ` : ''}${said}`, 300)
   }
 
+  // The terminal's colors, one kind of thing each: the theme's, or yours from ~/.heart/theme.json (the
+  // settings page's color pickers write it; HeartCode recolors at once)
+  const THEME_FILE = path.join(HOME, 'theme.json')
+  const ROLES = ['running', 'ok', 'err', 'brand', 'accent', 'info', 'job', 'warn', 'think', 'faint']
+  const colorsOf = () => {
+    const own = readJson(THEME_FILE, {})
+    const base = THEMES[cfg.theme] ?? THEMES.dark
+    return ROLES.map((k) => ({ role: k, theme: base[k]?.[0] ?? null, own: /^#[0-9a-f]{6}$/i.test(own[k] ?? '') ? own[k] : null }))
+  }
+
   // The folder HeartCode was opened in (its .heartcode/models.json): orchestrator or manual, the orchestrator's
   // model(s), the workers, manual mode's models. None picked: auto (the best), all, the whole list.
   const FOLDER = path.join(root, '.heartcode', 'models.json')
@@ -592,6 +602,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     version: VERSION,
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
     testFresh: TEST_FRESH_MS, // how long a failed test counts (the page marks older ones as old)
+    colors: colorsOf(), // each kind of thing's color: the theme's, or yours (theme.json)
     folder: folderOf(), // the folder HeartCode was opened in: its mode and picks (/mode, /select_model, /workers)
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
     order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),
@@ -988,6 +999,21 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return { ...state(), measured: r }
     },
     'POST /api/folder': (body = {}) => (setFolder(body), state()),
+    // one color of yours ({ role, value: "#rrggbb" }), or the theme's again (value null); all of them again: { reset: true }
+    'POST /api/color': ({ role, value, reset } = {}) => {
+      const own = readJson(THEME_FILE, {})
+      if (reset) for (const k of ROLES) delete own[k]
+      else {
+        if (!ROLES.includes(role)) throw new Error(`no color "${role}"`)
+        if (value === null || value === undefined) delete own[role]
+        else if (/^#[0-9a-f]{6}$/i.test(String(value))) own[role] = String(value).toLowerCase()
+        else throw new Error('a color like #e0af68')
+      }
+      if (Object.keys(own).length) writeJson(THEME_FILE, own)
+      else fs.rmSync(THEME_FILE, { force: true })
+      changed('theme') // HeartCode recolors what's on screen at once
+      return state()
+    },
     'POST /api/setting': ({ name, value }) => {
       const notes = setSetting(cfg, name, value)
       save(`setting:${name}`)

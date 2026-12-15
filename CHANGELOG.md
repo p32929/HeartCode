@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.182 (2026-12-16)
+
+- **Clearer colors**: what's at work (the spinner, a step running, a job at work) is amber, no longer the
+  brand's pink, and a running step's name is no longer drawn in the error color (it looked failed); failed is a
+  clearer red, apart from the pink; the pink is yours (♥, your messages, the cursor); jobs are violet; thinking a
+  softer grey. Each color can be your own on the settings page (General → Terminal colors: a picker each, ↺ back
+  to the theme's), and HeartCode takes it at once.
+- **The status bar keeps the context**: when its line doesn't fit, it becomes two (the model, its context and
+  speed; then the mode, jobs, permissions…) before anything is dropped; never more than two rows below the input.
+  The context shows before the first message too (from models.dev when the model has no profile yet).
+- **Models with their provider**: "local/qwen4-35b-a3b…nvfp4" in the status bar, the job cards, the live lines
+  and the jobs dialog (a long name cut in the middle).
+
 ## 0.1.181 (2026-12-16)
 
 - **You see who's doing what** (orchestrator mode):

@@ -12,7 +12,7 @@ import { Session, transcript, contextReport } from '../src/agent.js'
 import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ranFor } from '../src/background.js'
 import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, packageDir, whatsNew } from '../src/update.js'
 import { treeItems, codePlan, move, leaving, leftText, leftFiles } from '../src/tree.js'
-import { UI, c, PERMISSIONS, duration, copyText, overSsh, prettyKey, rank, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from '../src/ui.js'
+import { UI, c, modelName, PERMISSIONS, duration, copyText, overSsh, prettyKey, rank, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from '../src/ui.js'
 import { listFiles, runCommand, clip, declined } from '../src/tools.js'
 import { notify as telegram } from '../src/telegram.js'
 import { alert, playSound } from '../src/alert.js'
@@ -343,10 +343,10 @@ class App {
     const list = now.length ? now : all
     const at = (j, t) => c.faint(jobClock(t - j.started).padStart(5))
     const text = list.map((j) => {
-      const mark = !j.ended ? c.brand('⠋') : j.by ? c.ok('✓') : c.err('✗')
+      const mark = !j.ended ? c.running('⠋') : j.by ? c.ok('✓') : c.err('✗')
       const lines = [`${mark} ${c.bold(`#${j.n} ${j.description}`)}  ${c.faint(`${j.kind} · ${j.size ?? ''} · ${jobNumbers(j, true)}`)}`]
-      j.tries.forEach((t, i) => lines.push(`   ${i + 1}. ${c.info(t.model)} ${c.faint(`— why: ${t.chose ?? ''}`)}\n      ${t.why === 'done' ? c.ok('✓ done') : c.warn(`✗ ${t.why}`)}`))
-      if (!j.ended && j.model) lines.push(`   ${c.brand('⠋')} ${c.info(j.model)} ${c.faint(`at work: ${j.now ?? 'starting'}`)}`)
+      j.tries.forEach((t, i) => lines.push(`   ${i + 1}. ${c.info(modelName(t.provider, t.model))} ${c.faint(`— why: ${t.chose ?? ''}`)}\n      ${t.why === 'done' ? c.ok('✓ done') : c.warn(`✗ ${t.why}`)}`))
+      if (!j.ended && j.model) lines.push(`   ${c.running('⠋')} ${c.info(modelName(j.provider, j.model))} ${c.faint(`at work: ${j.now ?? 'starting'}`)}`)
       for (const x of j.log) lines.push(`   ${at(j, x.at)} ${c.info(x.name)} ${x.detail} ${c.faint(`· ${x.model}`)}`)
       for (const w of j.watch) lines.push(`   ${at(j, w.at)} ${c.faint(`⏸ watch: ${w.text}`)}`)
       if (j.thoughts.trim()) lines.push(`   ${c.faint(c.italic(`✻ thinking: ${j.thoughts.trim().replace(/\s+/g, ' ').slice(-600)}`))}`)
@@ -936,17 +936,18 @@ class App {
     const count = this.sessionModels().length
     // the model answering now; a yellow "↻" before it when it's a fallback (rotated to after one failed)
     const rotated = rot && rot.at > 0
-    const name = rotated ? c.yellow('↻ ' + now.model) : c.info(now.model)
+    const name = rotated ? c.warn('↻ ' + modelName(now.provider, now.model)) : c.info(modelName(now.provider, now.model))
     const model = this.orchestrating()
       ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked)` : '(auto)')}${cfg.workers === 'orchestrators' ? c.faint(' · workers: the orchestrator') : cfg.workers?.length ? c.faint(` · workers: ${this.workers().length} picked`) : ''}`
       : count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
     const key = `${now.provider}/${now.model}`
-    if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? loadProfile(this.client(now.provider, now.model))]
+    // its saved profile, else what models.dev says (or the usual guess): the context is shown before the first message too
+    if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? ((cl) => loadProfile(cl) || profileFrom(cl, limitsOf(now.provider, cl.baseUrl, now.model)))(this.client(now.provider, now.model))]
     const profile = this.s?.profile ?? this.profile
     const strat = profile && (this.s?.strat ?? strategy(profile, cfg))
     // each item, rendered (or null when it doesn't apply)
     const parts = {
-      provider: `${c.brand('●')} ${c.muted(now.provider)}`,
+      provider: c.brand('●'), // the provider is in the model's name: "local/qwen4…"
       model,
       mode: strat && strat.actions !== 'tools' ? c.muted('no tools') : null, // what it can do: known once it's been asked
       thinking: strat?.thinking ? c.think(`thinking${cfg.effort ? ` · ${cfg.effort}` : ''}`) : null, // the effort only when it was set
@@ -959,7 +960,7 @@ class App {
       background: runningJobs(this.root).length ? c.info(`⚙ ${runningJobs(this.root).length} running`) + c.faint(' Alt+B') : null,
       update: this.installed ? c.green(`⬆ ${this.installed}`) + c.faint(' /update') : this.update?.newer ? c.green(`⬆ ${this.update.latest}`) + c.faint(' /update') : null,
       // the workers at work now (the orchestrator's jobs, or helpers): their models
-      jobs: ui.helpers?.size ? `${c.info(`${ui.helpers.size} job${ui.helpers.size === 1 ? '' : 's'}`)} ${c.faint([...ui.helpers.values()].map((h) => String(h.model ?? '').split('/').pop()).join(', '))}` : null,
+      jobs: ui.helpers?.size ? `${c.job(`${ui.helpers.size} job${ui.helpers.size === 1 ? '' : 's'}`)} ${c.faint([...ui.helpers.values()].map((h) => { const [p, ...m] = String(h.model ?? '').split('/'); return modelName(p, m.join('/'), 28) }).join(', '))}` : null,
       permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission],
     }
     if (strat) {
@@ -989,7 +990,14 @@ class App {
       const pad = cols - 1 - vis(left) - vis(right) - 1 // the renderer adds a leading space; keep 1 to spare on the right
       return pad > 0 ? left + ' '.repeat(pad) + right : `${left}${sep}${right}` // too narrow to split: just join
     }
-    return layout.map(line).filter((l) => l.replace(/\x1b\[[0-9;]*m/g, '').trim()).join('\n')
+    // one row that doesn't fit: two (its left part, then its right part), before anything is dropped;
+    // never more than two rows below the input
+    const fits = (row) => {
+      const names = (g) => (g ?? []).map((t) => parts[t]).filter(Boolean).join(sep)
+      return vis([names(Array.isArray(row) ? row : row?.left), names(Array.isArray(row) ? null : row?.right)].filter(Boolean).join(sep)) <= cols - 2
+    }
+    if (layout.length === 1 && !Array.isArray(layout[0]) && layout[0]?.right?.length && !fits(layout[0])) layout = [{ left: layout[0].left }, { left: layout[0].right }]
+    return layout.map(line).filter((l) => l.replace(/\x1b\[[0-9;]*m/g, '').trim()).slice(0, 2).join('\n')
   }
 
   client(name, model) {

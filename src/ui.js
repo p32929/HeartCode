@@ -34,13 +34,15 @@ export const THEMES = {
     muted: ['#9aa0aa', 37], // secondary: labels, descriptions, the spinner
     faint: ['#6b7280', 90], // hints, tool results, line numbers
     ghost: ['#3f4451', 90], // rules and borders
-    brand: ['#ff6b9d', 35], // HeartCode's ♥, the selection marker
+    brand: ['#ff6b9d', 35], // HeartCode's ♥: you (your messages), the selection marker
     accent: ['#7aa2f7', 34], // tool steps, headings
     info: ['#7dcfff', 36], // file paths, model names
-    think: ['#a8a29e', 37], // the model's thinking
-    ok: ['#9ece6a', 32],
-    warn: ['#e0af68', 33],
-    err: ['#f7768e', 31],
+    think: ['#8b8f99', 37], // the model's thinking
+    running: ['#e0af68', 33], // what's at work: the spinner, a step running, a job at work
+    job: ['#bb9af7', 35], // the orchestrator's jobs: ▸ Job #2, a job's number
+    ok: ['#9ece6a', 32], // done
+    warn: ['#e0af68', 33], // hand-overs (↻), warnings
+    err: ['#ff5f6d', 31], // failed, errors (apart from the brand's pink)
     select: ['#2a2f3a', 47], // the highlighted row in menus and pickers (a background)
   },
   light: {
@@ -54,6 +56,8 @@ export const THEMES = {
     accent: ['#0969da', 34],
     info: ['#0b6e8a', 36],
     think: ['#6e7781', 90],
+    running: ['#9a6700', 33],
+    job: ['#8250df', 35],
     ok: ['#1a7f37', 32],
     warn: ['#9a6700', 33],
     err: ['#cf222e', 31],
@@ -70,12 +74,14 @@ export const THEMES = {
     accent: ['#7aa2f7', 34],
     info: ['#7dcfff', 36],
     think: ['#a9b1d6', 37],
+    running: ['#e0af68', 33],
+    job: ['#bb9af7', 35],
     ok: ['#9ece6a', 32],
     warn: ['#e0af68', 33],
-    err: ['#f7768e', 31],
+    err: ['#ff5f6d', 31],
     select: ['#2f3549', 47],
   },
-  mono: Object.fromEntries(['bright', 'text', 'muted', 'faint', 'ghost', 'brand', 'accent', 'info', 'think', 'ok', 'warn', 'err', 'select'].map((k) => [k, [null, { bright: 1, faint: 2, ghost: 2, select: 7 }[k] ?? 39]])), // no colors, just bold and dim
+  mono: Object.fromEntries(['bright', 'text', 'muted', 'faint', 'ghost', 'brand', 'accent', 'info', 'think', 'running', 'job', 'ok', 'warn', 'err', 'select'].map((k) => [k, [null, { bright: 1, faint: 2, ghost: 2, select: 7 }[k] ?? 39]])), // no colors, just bold and dim
 }
 export const c = { bold: sgr(1, 22), italic: sgr(3, 23) }
 export let background = '' // the theme's background, as an escape sequence ('' = the terminal's)
@@ -826,6 +832,13 @@ export function markdownRows(lines) {
   })
 }
 
+// A model as people read it: its provider first ("local/qwen4-35b-a3b"), a long one cut in the middle
+// (the start and the end tell models apart): "local/qwen4-35b-a3b-unc…ed-nvfp4"
+export const modelName = (provider, model, max = 34) => {
+  const s = provider ? `${provider}/${model ?? ''}` : String(model ?? '')
+  return s.length > max ? `${s.slice(0, max - 11)}…${s.slice(-10)}` : s
+}
+
 const MENU_ROWS = 8
 const INPUT_ROWS = 10 // the input box shows at most this many rows; the rules say what's hidden
 const FIELD_ROWS = 3 // what's typed inside a question's dialog (a filter, an answer): the dialog's room is small
@@ -1498,7 +1511,7 @@ export class UI {
   // said once, by the spinner under the conversation.
   #rows(cols) {
     if (this.wrapCols !== cols) [this.wrapped, this.wrapCols] = [[], cols]
-    const spin = this.timer && !this.asking ? c.brand(FRAMES[this.frame % FRAMES.length]) : null
+    const spin = this.timer && !this.asking ? c.running(FRAMES[this.frame % FRAMES.length]) : null
     let last = this.log.length - 1
     while (last >= 0 && !this.log[last]) last--
     const live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
@@ -1554,7 +1567,7 @@ export class UI {
       const what = plainOf(status).split(' › ')[0]
       const tail = [...extra, timer].filter(Boolean).join(' · ')
       const room = Math.max(10, cols - 3 - width(tail) - (tail ? 3 : 0))
-      bottom.push(fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: one empty row (below)
+      bottom.push(fit(`${c.running(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: one empty row (below)
     }
     // the orchestrator's jobs at work: a line each (its number, kind and size, model, what it's doing, how
     // long, how many steps, tokens, cost), the newest few when there are many
@@ -1568,7 +1581,7 @@ export class UI {
         const nums = this.jobNumbers?.(j) ?? ''
         const room = Math.max(10, cols - 8 - width(tag) - width(j.model ?? '') - width(nums) - 8)
         const now = j.now ? (width(j.now) > room ? `${fit(j.now, room - 1)}…` : j.now) : 'starting'
-        bottom.push(fit(`  ${c.accent(`#${j.n}`)} ${tag}  ${c.info(j.model ?? '')}  ${now}  ${c.faint(nums)}`, cols))
+        bottom.push(fit(`  ${c.job(`#${j.n}`)} ${tag}  ${c.info(modelName(j.provider, j.model))}  ${c.running('⠋')} ${now}  ${c.faint(nums)}`, cols))
       }
       bottom.push(fit(`  ${c.faint(`${all.length} job${all.length === 1 ? '' : 's'} · ${this.keyFor('show_jobs') || '/jobs'} all of them`)}`, cols))
     }
@@ -2869,13 +2882,13 @@ export class UI {
     const who = st.who ? c.faint(` · ${st.who}`) : ''
     const items = st.items
     const running = items.find((i) => !i.done)
-    const icon = (x) => (running ? c.accent('●') : !x.ok ? c.err('✗') : x.refused ? c.warn('⊘') : x.none ? c.faint('✓') : c.ok('✓'))
+    const icon = (x) => (running ? c.running('●') : !x.ok ? c.err('✗') : x.refused ? c.warn('⊘') : x.none ? c.faint('✓') : c.ok('✓'))
     const words = (x) => (x.texts.length ? x.texts.join(' · ') : '')
     if (items.length === 1) {
       const x = items[0]
       const said = words(x)
       const paint = !x.ok ? c.err : x.refused ? c.warn : c.faint
-      return [`${pad}${icon(x)} ${(x.ok ? c.accent : c.err)(c.bold(name))}${x.detail ? ` ${c.info(x.detail)}` : ''}${st.count > 1 ? c.faint(` ×${st.count}`) : ''}${said && !running ? paint(` · ${said}`) : ''}${who}`]
+      return [`${pad}${icon(x)} ${(running || x.ok ? c.accent : c.err)(c.bold(name))}${x.detail ? ` ${c.info(x.detail)}` : ''}${st.count > 1 ? c.faint(` ×${st.count}`) : ''}${said && !running ? paint(` · ${said}`) : ''}${who}`]
     }
     // a group: how many, what they got in all; then what each was at, on one row
     const [verb, one, many, doing] = GROUPS[st.name]
@@ -2920,7 +2933,7 @@ export class UI {
     const tick = () => {
       this.frame++
       if (this.full) this.render()
-      else this.out.write(`\r\x1b[K${c.magenta(FRAMES[i++ % FRAMES.length])} ${c.dim(this.#label())}`)
+      else this.out.write(`\r\x1b[K${c.running(FRAMES[i++ % FRAMES.length])} ${c.dim(this.#label())}`)
     }
     this.timer = setInterval(tick, 80)
     tick()

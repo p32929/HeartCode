@@ -143,6 +143,8 @@ test('jobs on screen: the card (why, steps, the end line with its numbers), the 
   }
   const screen = t.since()
   assert.match(screen, /▸ Job #\d+/, 'the card opens')
+  assert.ok(t.raw.includes('\x1b[38;2;224;175;104m'), 'what runs is amber (#e0af68), not the brand pink')
+  assert.ok(!/\x1b\[38;2;255;95;109m\x1b\[1m[^\x1b]*›/.test(t.raw), 'a running step is not drawn in the failed red')
   assert.match(screen, /why: (best|next best)/, 'why that model')
   assert.ok(live, 'the live lines above the input while it ran')
   assert.match(screen, /✓ Job #\d+ done by \S+.*?\d+:\d\d · \d+ steps?/s, 'the end line with time and steps')
