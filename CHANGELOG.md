@@ -8,7 +8,7 @@ What changed in each version of HeartCode, newest first.
   settings are the calling program's to set), and the HeartCode guide says not to change them by hand either.
   An editor (ACP) keeps it: a person is there.
 
-## 0.1.172 (2026-12-15)
+## 0.1.173 (2026-12-15)
 
 - **Model rankings from many sources**: besides LMArena, HeartCode now reads Terminal-Bench, Aider's polyglot
   list, BigCodeBench, SWE-bench Verified, EQ-Bench (and its creative writing list) and Epoch AI's index, each
