@@ -609,6 +609,8 @@
   .mt-setl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
   .mt-setl .icon { width: 14px; height: 14px; color: var(--faint); }
   .mt-sets.few .mt-setl .lt { display: inline !important; } /* only the time limits: room for their names */
+  @media (max-width: 2299px) { .mt-sets.folder .mt-setl .lt { display: none; } }
+  @media (max-width: 1400px) { .mt-sets.folder .mt-setc select { padding-left: 8px; padding-right: 24px; background-position: right 6px center; } .mt-sets.folder .mt-setl { gap: 3px; } } /* with the folder's mode and picks too: the icons only (each says what it is on hover), so it stays one line */
   .mt-div { width: 1px; height: 22px; background: var(--line-strong); margin: 0 4px; } /* between the fail-over settings and the helpers' */
   .mt-mode-sets .h-order select { height: 34px; }
   .mt-mode-sets .seg { height: 34px; }
@@ -3142,13 +3144,13 @@ function drawMine(s) {
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
-         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nThe orchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (tick models in the table and press Workers above it).",
+         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nOrchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (tick models in the table and press Workers above it).",
            h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: all of your models') },
-             [['all', 'all'], ['same', 'the orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
+             [['all', 'all'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
     h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
   ]
-  const settings = h('div', { className: `mt-sets${single ? ' few' : ''}`, inert: busy },
+  const settings = h('div', { className: `mt-sets${single ? ' few' : ''}${folderCells.length ? ' folder' : ''}`, inert: busy },
     h('div', { className: 'mt-mode-sets' },
       ...folderCells,
       !single && cell('swap', 'If one fails', 'What happens when a model errors, doesn\'t answer in time, or is rate-limited.\n\nSwitch model: another of your models takes over at once (the best-ranked one not tried yet).\nRetry it first: when the model is only busy or briefly down (a rate limit, an outage), the same one is tried again, up to the number of tries set here; any other error switches at once.',

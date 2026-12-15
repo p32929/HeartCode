@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.180 (2026-12-15)
+
+- **The Models page's settings stay one line again** (with the filters: two rows), on a wide screen and a
+  laptop: with the folder's mode and picks there, the settings show their icons only below 2300 px (each says
+  what it is on hover), and the lists are a little tighter below 1400 px.
+
 ## 0.1.179 (2026-12-15)
 
 - **Workers: "the orchestrator"**: only the orchestrator's model(s) do the jobs, so one model (or the few you
