@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.178 (2026-12-15)
+
+- **The folder's mode and picks on the settings page** (Models, the first settings): orchestrator or manual;
+  orchestrating, the orchestrator ("auto" or N picked) and the workers ("all" or N picked), each with × to go
+  back; manual, the models that answer. Tick models in the table and press Orchestrator or Workers (manual:
+  Use these) to pick them. The HeartCode open in that folder takes it at once (after the task at work), every
+  tab of it. Orchestrating, the helper picks (manual mode's) are left out: the row stays one line.
+
 ## 0.1.177 (2026-12-15)
 
 - **/workers**: which of your models take the orchestrator's jobs, per folder: all (the default) or the ones

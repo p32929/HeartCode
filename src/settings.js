@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
-import { HOME, saveConfig, readJson, writeJson, byName, takeIn, whatOf, VERSION, speedOf, SPEED_LIMITS, HELPER_JOBS, helpersOf, testWaitOf, fitTimes } from './config.js'
+import { HOME, saveConfig, readJson, writeJson, outOfGit, byName, takeIn, whatOf, VERSION, speedOf, SPEED_LIMITS, HELPER_JOBS, helpersOf, testWaitOf, fitTimes } from './config.js'
 import { newer } from './update.js'
 import { DEFAULT_SERVERS, mcpAuth, serverName } from './mcp.js'
 import { sections, BUILTIN_PROMPTS, prompt, reloadPrompts } from './prompts.js'
@@ -174,7 +174,7 @@ function forgetList(...names) {
   writeJson(LISTS, all)
 }
 
-export function startSettings({ cfg, apply = () => {}, port = 0, root = process.cwd(), onLoginMcp = null } = {}) {
+export function startSettings({ cfg, apply = () => {}, port = 0, root = process.cwd(), onLoginMcp = null, onFolder = () => {} } = {}) {
   let importCache = [] // the last /api/imports listing, so /api/imports/run can execute by id
   const token = crypto.randomBytes(16).toString('hex') // short enough for the link to stay on one row of an 80-column dialog, to select it
   const changed = (what) => {
@@ -261,6 +261,33 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     } catch {}
     if (!said || /^\s*</.test(said)) said = e.message.replace(/^\d+ from \S+: /, '')
     return clip(`${e.status ? `${e.status}: ` : ''}${said}`, 300)
+  }
+
+  // The folder HeartCode was opened in (its .heartcode/models.json): orchestrator or manual, the orchestrator's
+  // model(s), the workers, manual mode's models. None picked: auto (the best), all, the whole list.
+  const FOLDER = path.join(root, '.heartcode', 'models.json')
+  const LISTS = ['orchestrators', 'workers', 'session']
+  const folderOf = () => {
+    const f = readJson(FOLDER, {})
+    return { root, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(LISTS.map((k) => [k, (f[k] ?? []).map(({ provider, model }) => ({ provider, model }))])) }
+  }
+  const setFolder = ({ mode, set, list }) => {
+    const f = folderOf()
+    if (mode !== undefined) {
+      if (!['orchestrator', 'manual'].includes(mode)) throw new Error('mode: orchestrator or manual')
+      f.mode = mode
+    }
+    if (set !== undefined) {
+      if (!LISTS.includes(set)) throw new Error(`no list "${set}"`)
+      const mine = new Set(orderOf().map((t) => `${t.provider}/${t.model}`))
+      const clean = (Array.isArray(list) ? list : []).map((t) => ({ provider: String(t?.provider ?? ''), model: String(t?.model ?? '') }))
+      for (const t of clean) if (!mine.has(`${t.provider}/${t.model}`)) throw new Error(`${t.provider} · ${t.model} isn't in your list`)
+      f[set] = clean
+    }
+    const keep = { ...Object.fromEntries(LISTS.filter((k) => f[k].length).map((k) => [k, f[k]])), ...(f.mode === 'manual' && { mode: 'manual' }) }
+    if (Object.keys(keep).length) writeJson(FOLDER, keep), outOfGit(path.dirname(FOLDER), 'models.json')
+    else fs.rmSync(FOLDER, { force: true })
+    onFolder(root) // the HeartCode open in it takes it now (from the next message while it works)
   }
 
   // Model tests: one short message to a model, to see that it really answers (key, access, name, the
@@ -564,6 +591,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     version: VERSION,
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
     testFresh: TEST_FRESH_MS, // how long a failed test counts (the page marks older ones as old)
+    folder: folderOf(), // the folder HeartCode was opened in: its mode and picks (/mode, /select_model, /workers)
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
     order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),
     rankings: ranked && { fetched: ranked.fetched, source: ranked.source, sources: sourceReport() }, // sources: how each ranking source went
@@ -958,6 +986,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       testNews(`${provider}/${t.model}`, t)
       return { ...state(), measured: r }
     },
+    'POST /api/folder': (body = {}) => (setFolder(body), state()),
     'POST /api/setting': ({ name, value }) => {
       const notes = setSetting(cfg, name, value)
       save(`setting:${name}`)

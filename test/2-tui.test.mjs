@@ -280,3 +280,28 @@ test('/workers: only the ticked models take jobs (filter, Alt+A ticks all it sho
   await t.alive()
   await t.close()
 })
+
+test('the settings page sets the folder: mode, orchestrator, workers; the open HeartCode takes it at once', { skip }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  const shown = await t.type('/settings' + KEY.enter, { quiet: 1500, max: 20_000 })
+  const url = new URL(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/.exec(shown.replace(/\s+/g, ''))[0])
+  const api = (body) => fetch(`${url.origin}/api/folder`, { method: 'POST', headers: { 'x-heart-token': url.searchParams.get('t'), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }))
+  const mine = config()
+  const w = { provider: mine.rotation.then[1].provider, model: mine.rotation.then[1].model }
+  let r = await api({ set: 'workers', list: [w] })
+  assert.equal(r.status, 200)
+  assert.deepEqual(r.json.folder.workers, [w])
+  assert.equal(r.json.folder.mode, 'orchestrator')
+  assert.equal((await api({ set: 'workers', list: [{ provider: 'nope', model: 'x' }] })).status, 400, 'a model not in your list is refused')
+  r = await api({ mode: 'manual' })
+  assert.equal(r.json.folder.mode, 'manual')
+  const file = JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
+  assert.equal(file.mode, 'manual')
+  assert.deepEqual(file.workers, [w], 'the workers are kept for when it orchestrates again')
+  await t.type(KEY.esc, { quiet: 800 }) // the page off
+  const bar = await t.type(' ', { quiet: 600 })
+  assert.ok(!/orchestrator/.test(bar.split('\n').pop() ?? ''), 'the status bar follows: manual')
+  await api({ mode: 'orchestrator' }).catch(() => {}) // (the page is off now: no change)
+  await t.close()
+})

@@ -315,6 +315,21 @@ class App {
   orchestrating() {
     return this.ui.noUser ? Boolean(this.orchestrate) : this.mode !== 'manual'
   }
+  // The folder's mode and picks again, from .heartcode/models.json (the settings page changed them):
+  // at once, or after the task at work
+  reloadFolder() {
+    const f = readJson(path.join(this.root, '.heartcode', 'models.json'), {})
+    const valid = (l) => (l ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    const apply = () => {
+      this.mode = f.mode === 'manual' ? 'manual' : undefined
+      for (const k of ['orchestrators', 'workers']) valid(f[k]).length ? (this.cfg[k] = valid(f[k])) : delete this.cfg[k]
+      if (!this.cfg.pinned) valid(f.session).length ? (this.cfg.session = valid(f.session)) : delete this.cfg.session
+      this.s = null
+      this.ui.render?.()
+    }
+    if (this.ui.busySince || this.working) this.later.push(apply)
+    else apply()
+  }
   // The models that take the orchestrator's jobs: the ones /workers picked here (still in your list,
   // their provider on), else all of yours
   workers() {
@@ -1714,7 +1729,7 @@ async function slash(app, line, working = false) {
       return ui.print(`${c.ok('✓')} ${c.muted(`reset: ${it.label.toLowerCase()}`)}${it.level === 'settings' ? '' : c.dim(' · add a provider on /settings')}`)
     }
     case 'settings': {
-      settingsPage ??= startSettings({ cfg, root: app.root, onLoginMcp: (name) => signInMcp(app, name, null), apply: (what) => applySettings(app.tabs ? app.tabs.list.map((t) => t.app) : [app], cfg, what) })
+      settingsPage ??= startSettings({ cfg, root: app.root, onLoginMcp: (name) => signInMcp(app, name, null), apply: (what) => applySettings(app.tabs ? app.tabs.list.map((t) => t.app) : [app], cfg, what), onFolder: (root) => (app.tabs ? app.tabs.list.map((t) => t.app) : [app]).filter((a) => a.root === root).forEach((a) => a.reloadFolder()) })
       const { url, local, close } = await settingsPage
       openBrowser(local)
       if (!ui.full) ui.print(`${c.info('↗')} ${c.bold('settings')} ${c.muted(overSsh ? 'open this link in a browser:' : 'opened in the browser:')}\n  ${c.faint(url)}`)
