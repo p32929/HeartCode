@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.172 (2026-12-15)
+
+- **Headless (-p) doesn't let its model set HeartCode up**: no manage tool there (providers, keys, models,
+  settings are the calling program's to set), and the HeartCode guide says not to change them by hand either.
+  An editor (ACP) keeps it: a person is there.
+
 ## 0.1.171 (2026-12-15)
 
 - **Session numbers**: each folder's sessions are numbered 1, 2, 3… in the order they began. The header

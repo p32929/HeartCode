@@ -20,7 +20,9 @@ export class Director {
   }
 
   toolDefs(s) {
-    if (this.app.cfg.director === false) return []
+    // off on the settings page; and never for a program driving HeartCode (-p): it sets HeartCode up
+    // itself, its model doesn't change providers, keys, models or settings
+    if (this.app.cfg.director === false || s.ui?.program) return []
     const str = { type: 'string' }
     const obj = (properties, required = []) => ({ type: 'object', properties, required })
     return [

@@ -19,6 +19,7 @@ const plain = (s) => String(s ?? '').replace(/\x1b\[[0-9;]*m/g, '')
 
 // The screen for one session: everything goes to the editor as session/update.
 class AcpUI extends HeadlessUI {
+  program = false // a person in an editor, not a program
   constructor(conn, permission) {
     super({ permission })
     Object.assign(this, { conn, sessionId: null, calls: [] })

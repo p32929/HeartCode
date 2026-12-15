@@ -232,7 +232,11 @@ function ownGuide(app) {
   ].join('\n\n')
 }
 
-setOwnGuide((s) => (s.director?.app ? ownGuide(s.director.app) : "HeartCode's own guide comes in the main conversation, not a helper's."))
+setOwnGuide((s) =>
+  s.ui?.program
+    ? "This run is driven by a program (heart -p): HeartCode's settings, providers, keys and models are the program's to set, not yours. Don't change them, by any tool or by hand (~/.heart, .heartcode). Say what to change instead; the user changes it with heart settings."
+    : s.director?.app ? ownGuide(s.director.app) : "HeartCode's own guide comes in the main conversation, not a helper's.",
+)
 
 const HOWTO = `${c.yellow('No model set up yet.')} Add a provider and choose its models in the browser:
 

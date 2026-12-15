@@ -38,7 +38,7 @@ export const PERMISSION_MODES = { all: 'all', commands: 'commands', ask: 'ask', 
 // by stream-json: a system message each) as data.
 export class HeadlessUI {
   constructor({ permission = 'all', verbose = false } = {}) {
-    Object.assign(this, { permission, verbose, log: [], full: false, noUser: true, event: null })
+    Object.assign(this, { permission, verbose, log: [], full: false, noUser: true, event: null, program: true }) // program: driven by a program (-p), not a person in an editor (ACP)
     // helpers at work (agent.js: label → { id, model, what }): each change sent as a "helper" event
     const ui = this
     this.helpers = new (class extends Map {
