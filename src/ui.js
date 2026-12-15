@@ -1786,7 +1786,9 @@ export class UI {
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
       // In a multi-select: Alt+A ticks all, Alt+N unticks all (before Alt+A sends and Alt+N switches tabs)
       if (this.menu.pick?.multi && key.meta && (key.name === 'a' || key.name === 'n')) {
-        for (const x of this.menu.pick.items) if (!x.only) x.checked = key.name === 'a'
+        // with a filter typed: the ones it shows ("uncensored", Alt+A: all of those)
+        const shown = this.rl.line ? new Set(this.menu.items.filter((r) => r.item).map((r) => r.item)) : null
+        for (const x of this.menu.pick.items) if (!x.only && (!shown || shown.has(x))) x.checked = key.name === 'a'
         return this.refreshMenu()
       }
       // Option+← sends what Alt+B does in many terminals (Esc b): with text in the box, it's the word jump

@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.177 (2026-12-15)
+
+- **/workers**: which of your models take the orchestrator's jobs, per folder: all (the default) or the ones
+  you tick. Only uncensored ones for this folder: /workers, type "uncensored", Alt+A, Enter. `/workers all`
+  goes back. The same model ticked in /workers and /select_model: that one model does everything. The status
+  bar says "workers: N picked".
+- **Alt+A / Alt+N in a picker with a filter typed**: tick or untick only the ones it shows (was: all of them).
+- The orchestrator's and the workers' pickers start with nothing ticked (auto / all until you pick).
+
 ## 0.1.176 (2026-12-15)
 
 - **Pick the orchestrator's model**: in orchestrator mode, /select_model now picks the orchestrator (one, or

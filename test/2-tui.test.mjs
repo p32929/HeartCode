@@ -259,3 +259,24 @@ test('orchestrator mode: /select_model picks the orchestrator and stays in orche
   assert.deepEqual(folder().session?.map((x) => `${x.provider}/${x.model}`), [other], "manual's pick stays")
   await t.close()
 })
+
+test('/workers: only the ticked models take jobs (filter, Alt+A ticks all it shows), per folder; all goes back', { skip }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  const folder = () => JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
+  // the picker: filter "nemotron", Alt+N none, Alt+A all it shows, Enter
+  await t.type('/workers' + KEY.enter, { quiet: 800 })
+  await t.type('nemotron', { quiet: 500 })
+  await t.type(KEY.alt('a'), { quiet: 300 }) // nothing is ticked yet: all that the filter shows
+  await t.type(KEY.enter, { quiet: 800 }) // the cursor is on the first match (a model)
+  // Enter on one while others are ticked: the ticked ones
+  if (/or the \d+ ticked/.test(t.since())) await t.type(KEY.down + KEY.enter, { quiet: 800 })
+  const workers = folder().workers?.map((x) => x.model) ?? []
+  assert.ok(workers.length >= 2 && workers.every((m) => /nemotron/.test(m)), `only the nemotron ones: ${workers.join(', ')}`)
+  assert.match(t.all(), /workers/)
+  // by name, and all again
+  await t.type('/workers all' + KEY.enter, { quiet: 800 })
+  assert.equal(fs.existsSync(path.join(cwd, '.heartcode', 'models.json')) ? folder().workers : undefined, undefined)
+  await t.alive()
+  await t.close()
+})
