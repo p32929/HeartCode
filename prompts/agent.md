@@ -99,6 +99,21 @@ How to research (once; keep it in mind):
 {{#if caller}}Instructions from the program that started you. Where they differ from anything above (your role, where to work, paths, how to finish), follow them:{{else}}Instructions from the user. Follow them:{{/if}}
 {{instructions}}
 
+## conventions
+
+<!-- Asks a cheap model to write the project's conventions file from a sample of its files. {{root}}: the project's folder name; {{files}}: its other files; {{sample}}: the manifest and config files, and the first lines of some source and test files. -->
+Write the coding conventions of the project "{{root}}" from this sample of its files, for a coding assistant that will add to it. Only what the sample shows; no guesses, no general advice.
+Markdown, under 35 lines, one short bullet each, in these sections (leave one out when the sample doesn't show it): Naming, Errors, Tests (where, how to run, the style), Layout (where things go), Libraries (what is used for what, and what is not), Style (formatting, imports, comments).
+Reply with the markdown only.
+Other files: {{files}}
+{{sample}}
+
+## conventions-rules
+
+<!-- The project's conventions in the system prompt. {{conventions}}: the file's text (.heartcode/conventions.md, which the user may edit). -->
+The conventions of this project (from .heartcode/conventions.md; the user may edit it). Follow them in new code, and match the code around an edit when they differ:
+{{conventions}}
+
 ## how-to-call
 
 <!-- Added to the system prompt for a model that sent a tool's arguments wrong in earlier sessions (its track record, record.js): only for those tools. {{examples}}: one correct call each, made from the tool's schema, "name {json}" per line. -->

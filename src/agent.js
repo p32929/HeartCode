@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family } from './client.js'
 import { scoreOf, rankIn, loadRankings } from './rankings.js'
-import { record, byRecord, recordOf, unreliable, records, fumble, fumbled } from './record.js'
+import { record, byRecord, recordOf, unreliable, failedTest, records, fumble, fumbled } from './record.js'
 import { repairCall, exampleCall } from './repair.js'
 import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
@@ -31,6 +31,7 @@ import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { closeBrowser } from './browser.js'
 import { startServer, stopServer, look, UI_FILE } from './uilook.js'
+import { conventionsText, learnConventions } from './conventions.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
 // A file to send to another model: in the project, a saved screenshot (OUTPUTS), or a path the user gave
@@ -99,6 +100,8 @@ export class Session {
     // the system prompt's parts are built (and the project map started) a moment after the start, while the user is
     // still typing, so the first message doesn't wait for them
     setTimeout(() => { try { if (!this.mapAt) SYSTEM(this) } catch {} }, 100).unref()
+    // the project's conventions are learned beside the work, a few seconds after the session starts, with the first message (a person's session; not a program's run, a helper's or a one-off folder's)
+    setTimeout(() => { if (!this.isSub && !this.ownSystem && !this.ui?.noUser && this.root && !this.client?.cli && !this.maxTurns) learnConventions(this, chore, (m) => this.ui.step('conventions', m, '', { note: true })).catch((e) => log('conventions', `failed: ${e.message}`)) }, 4000).unref()
   }
 
   // A conversation with messages already (resumed, forked, another tab's): its size estimated until
@@ -780,6 +783,13 @@ const mapOf = (s) => {
   return s.mapText ?? ''
 }
 
+// The project's conventions (conventions.js), read once a session: the file written in an earlier one, or edited by the user
+const conventionsOf = (s) => {
+  if (s.isSub || s.ownSystem) return ''
+  s.conventions ??= conventionsText(s.root)
+  return s.conventions && prompt('agent/conventions-rules', { conventions: s.conventions })
+}
+
 // The project's check commands, once a session (main agent only)
 const checksOf = (s) => {
   if (s.isSub || s.ownSystem) return ''
@@ -805,6 +815,7 @@ export const systemParts = (s) => {
   return [
     ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: cutoffOf(s), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     ['instructions', instructions && prompt('agent/instructions', { instructions })],
+    ['conventions', conventionsOf(s)],
     ['project map', mapOf(s)],
     ['how to call', howToCall(s)],
     ['check commands', checksOf(s)],
@@ -2201,33 +2212,43 @@ export function reviewersOf(s) {
 // Chores (a lesson, a note, a summary, the memory tidied, a correction saved) go to the cheapest, then fastest, of your
 // other models that has room for them (need: tokens; tools: it can call tools), not the model doing the work: they cost
 // less and don't wait for it. This model's own client when none fits or the other can't be reached.
-export async function choreClient(s, need = 0, tools = false) {
+export function choreModels(s, need = 0, tools = false) {
   const own = { provider: s.client.provider, model: s.client.model }
-  const [t] = (s.team?.() ?? []).filter((x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`)).sort((a, b) => costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9))
+  const ok = (x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`) && !failedTest(x) && !unreliable(x)
+  const by = (s.team?.() ?? []).filter(ok).sort((a, b) => costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9)).slice(0, 3) // three at most, then this model
+  return [...by, { ...own, self: true }]
+}
+async function choreClientOf(s, t) {
   if (!s.engineFor) return s.client
-  if (t) {
+  const { client } = await s.engineFor({ provider: t.provider, model: t.model })
+  if (!t.self) client.retryIf = (e, attempt) => attempt < 2 && !e.notStarted
+  return client
+}
+// the first one that can be reached (a client of its own, so the task's stays the task's)
+export async function choreClient(s, need = 0, tools = false) {
+  for (const t of choreModels(s, need, tools)) {
     try {
-      const { client } = await s.engineFor(t)
-      client.retryIf = (e, attempt) => attempt < 2 && !e.notStarted
-      return client
+      return await choreClientOf(s, t)
     } catch (e) {
-      log('chore', `${t.model} not usable (${e.message}); this model does it`)
+      log('chore', `${t.model} not usable (${e.message})`)
     }
   }
-  return (await s.engineFor(own)).client
+  return s.client
 }
 
-// A chat request as a chore, on its own client; null (logged) when it fails: a chore is never worth stopping for
+// A chat request as a chore: the cheap models in turn, then this one; null (logged) when all fail: a chore is never worth stopping for
 export async function chore(s, purpose, messages, signal, need = 0) {
-  try {
-    const client = await choreClient(s, need)
-    client.purpose = purpose
-    return (await client.chat({ messages }, { signal })).content.trim()
-  } catch (e) {
-    if (e.name === 'AbortError' || signal?.aborted) throw e
-    log('chore', `${purpose} failed: ${e.message}`)
-    return null
+  for (const t of choreModels(s, need)) {
+    try {
+      const client = await choreClientOf(s, t)
+      client.purpose = purpose
+      return (await client.chat({ messages }, { signal })).content.trim()
+    } catch (e) {
+      if (e.name === 'AbortError' || signal?.aborted) throw e
+      log('chore', `${purpose} by ${t.model} failed: ${e.message}`)
+    }
   }
+  return null
 }
 
 // The user's correction ("no, don't use tabs", "always run the linter") is saved as a project memory, from their

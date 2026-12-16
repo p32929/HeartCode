@@ -507,3 +507,17 @@ test('a correction in the user\'s message is saved as a project memory, and said
   const notes = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')) : []
   assert.ok(notes.some((n) => /correction/.test(n) && /digit|spell|word/i.test(n)), `memory: ${notes.join('\n---\n').slice(0, 600)}`)
 })
+
+test('conventions: a session in a project learns .heartcode/conventions.md in the background', { skip: skip || (!canPty && 'needs a pseudo-terminal') }, async () => {
+  const mods = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`src/mod${i}.js`, `// Money helpers\nexport function formatPrice${i}(cents) {\n  if (typeof cents !== 'number') throw new TypeError('cents must be a number')\n  return \`$\${(cents / 100).toFixed(2)}\`\n}\n`]))
+  const cwd = project({ 'package.json': '{"name":"shop","type":"module","scripts":{"test":"node --test"}}', 'test/price.test.js': 'import test from "node:test"\nimport assert from "node:assert"\ntest("price", () => assert.ok(true))\n', ...mods })
+  const t = await started([], { cwd })
+  t.send('Reply with just the word OK.' + KEY.enter) // the session starts with the first message
+  const file = path.join(cwd, '.heartcode', 'conventions.md')
+  for (let i = 0; i < 90 && !fs.existsSync(file); i++) await sleep(1000)
+  assert.ok(fs.existsSync(file), `the conventions file was written in the background: ${t.all().replace(/\s+/g, ' ').slice(-3500)}`)
+  const text = fs.readFileSync(file, 'utf8')
+  assert.match(text, /^<!-- heartcode:conventions files=8 hash=/)
+  assert.ok(text.length > 120, text)
+  await t.close()
+})

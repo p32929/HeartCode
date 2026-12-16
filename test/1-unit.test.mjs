@@ -893,3 +893,47 @@ test('each model\'s strengths from its own results, per kind of job: the orchest
   const first = Object.values(lad).find((l) => l.length > 1) ?? Object.values(lad).flat()
   assert.ok(first.findIndex((m) => m.provider === 'sb') < first.findIndex((m) => m.provider === 'sc') || !first.some((m) => m.provider === 'sc'))
 })
+
+test('conventions: learned once from a sample by a cheap model, in the system prompt from then; edits are never overwritten', async () => {
+  const { learnConventions, conventionsPath, conventionsText } = await import('../src/conventions.js')
+  const { systemParts } = await import('../src/agent.js')
+  const files = (n, from = 0) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`src/mod${from + i}.js`, `export function doThing${from + i}() {\n  return ${i}\n}\n`]))
+  const dir = project({ 'package.json': '{"name":"x","scripts":{"test":"node --test"}}', 'test/a.test.js': 'import test from "node:test"\ntest("a", () => {})\n', ...files(6) })
+  const asked = []
+  const chore = async (s, purpose, messages) => (asked.push(messages[0].content), '## Naming\n- Functions are camelCase verbs, like doThing.\n## Tests\n- node --test, files in test/.')
+  const said = []
+  const s = { root: dir, strat: {}, ui: {}, client: { provider: 'p', model: 'm' } }
+  assert.equal((await learnConventions(s, chore, (m) => said.push(m))).action, 'write')
+  assert.match(asked[0], /--- src\/mod\d\.js/)
+  assert.match(asked[0], /--- package\.json/)
+  assert.match(asked[0], /test\/a\.test\.js/)
+  assert.match(fs.readFileSync(conventionsPath(dir), 'utf8'), /^<!-- heartcode:conventions files=7 hash=[0-9a-f]+ -->\n## Naming/)
+  assert.match(said[0], /wrote \.heartcode\/conventions\.md from 7 code files/)
+  assert.match(conventionsText(dir), /^## Naming/)
+  assert.ok(systemParts(s).some(([name, t]) => name === 'conventions' && /camelCase verbs/.test(t)))
+  assert.equal(await learnConventions(s, chore), null) // nothing changed: nothing asked
+  assert.equal(asked.length, 1)
+  for (const [f, t] of Object.entries(files(20, 50))) fs.writeFileSync(path.join(dir, f), t) // the project grew a lot
+  assert.equal((await learnConventions(s, chore)).action, 'write') // unedited: written again
+  fs.appendFileSync(conventionsPath(dir), '- Use tabs. (the user\'s own line)\n')
+  for (const [f, t] of Object.entries(files(30, 100))) fs.writeFileSync(path.join(dir, f), t)
+  assert.equal((await learnConventions(s, chore)).action, 'beside') // edited: a fresh one goes beside it
+  assert.match(fs.readFileSync(conventionsPath(dir), 'utf8'), /Use tabs/)
+  assert.ok(fs.existsSync(conventionsPath(dir, 'conventions.new.md')))
+  fs.writeFileSync(conventionsPath(dir), '# My own rules\n- tabs\n') // no first line: the user's own
+  for (const [f, t] of Object.entries(files(60, 200))) fs.writeFileSync(path.join(dir, f), t)
+  assert.equal(await learnConventions(s, chore), null)
+  const small = project({ 'a.js': 'x', 'b.js': 'y' })
+  assert.equal(await learnConventions({ root: small }, chore), null) // too little to learn from
+})
+
+test('a chore goes to the next model when the cheapest can not be reached, ending with this model', async () => {
+  const { chore } = await import('../src/agent.js')
+  const tried = []
+  const engineFor = async (t) => ({ client: { model: t.model, chat: async () => (tried.push(t.model), t.model === 'down' ? Promise.reject(new Error('refused')) : { content: ` by ${t.model} ` }) } })
+  const s = { client: { provider: 'p', model: 'me' }, engineFor, team: () => [{ provider: 'p', model: 'down', price: { input: 0, output: 0 }, context: 9e4 }, { provider: 'p', model: 'ok', price: { input: 1, output: 1 }, context: 9e4 }] }
+  assert.equal(await chore(s, 'x', []), 'by ok')
+  assert.deepEqual(tried, ['down', 'ok'])
+  const alone = { client: { provider: 'p', model: 'me' }, engineFor, team: () => [{ provider: 'p', model: 'down', context: 9e4 }] }
+  assert.equal(await chore(alone, 'x', []), 'by me')
+})

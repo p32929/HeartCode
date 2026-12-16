@@ -109,6 +109,29 @@ test('speed: Batch D, the orchestrator ladder with each model\'s strengths (a po
   assert.ok(median(runs) < LIMIT.ladder)
 })
 
+test('speed: Batch D, the conventions sample of this repo (background; not in front of a message)', async () => {
+  const { learnConventions } = await import('../src/conventions.js')
+  const home = fs.mkdtempSync(path.join(SANDBOX, 'conv-'))
+  fs.cpSync(path.join(REPO, 'src'), path.join(home, 'src'), { recursive: true })
+  fs.copyFileSync(path.join(REPO, 'package.json'), path.join(home, 'package.json'))
+  let asked = 0
+  const t0 = performance.now()
+  const r = await learnConventions({ root: home }, async (s, p, m) => ((asked = m[0].content.length), '## Naming\n- camelCase functions, like readFile and loadAll.\n## Tests\n- node --test'))
+  const took = performance.now() - t0
+  console.log(`  SPEED conventions: sample of ${asked} characters from ${r?.count} code files`)
+  show('conventions: list files, sample and write (background, once a project)', took, LIMIT.conv)
+  assert.ok(took < LIMIT.conv)
+  // the part of a session that every message passes: the cached text
+  const { systemParts } = await import('../src/agent.js')
+  const s = { root: home, strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
+  systemParts(s)
+  const runs = []
+  for (let i = 0; i < 20; i++) runs.push(ms(() => systemParts(s)))
+  assert.ok(systemParts(s).some(([n]) => n === 'conventions'))
+  show('system prompt with the conventions part (median of 20)', median(runs), LIMIT.promptWarm)
+  assert.ok(median(runs) < LIMIT.promptWarm)
+})
+
 test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
   const { extraTools } = await import('../src/tools.js')
   const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))
@@ -164,4 +187,4 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
-const LIMIT = { ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }
+const LIMIT = { conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }
