@@ -155,8 +155,9 @@ export class Session {
     // as text) instead of summarizing: so it's told what it is, and a reply that isn't a summary
     // is asked for again once; then the compaction fails (the conversation is trimmed instead).
     const request = (extra) => prompt('compact/summarize', { conversation: cut(), focus, branch: false, files: '' }) + extra
+    const side = await choreClient(this, Math.ceil(Math.min(conversation.length, room) / 3.5 * (strat.ratio ?? 1)) + 2000) // the summary: a cheap, fast model with room for it
     const send = (extra) =>
-      client.chat({ messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request(extra) }] }, { signal })
+      side.chat({ messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request(extra) }] }, { signal })
     const ask = (extra = '') => send(extra)
     let summary = notSummary((await ask()).content)
     if (!summary) {
@@ -231,6 +232,11 @@ export class Session {
     const epoch = chat.epoch ?? 0
     chat.turns.push({ id: Math.random().toString(36).slice(2, 10), task, at: new Date().toISOString(), epoch, msgIndex: chat.messages?.length ?? 0, histIndex: chat.history.length, logIndex: ui.inputMark ?? Math.max(0, ui.log.length - 1), files: {} })
     const turn = chat.turns.at(-1)
+    if (!this.isSub && chat.history.length) { // beside the work, in the wrap-ups' line (a headless run waits for it at the end)
+      const before = chat.history.at(-1)
+      const job = (this.wrapping ?? Promise.resolve()).then(() => learnCorrection(this, task, before)).catch((e) => log('learn', `correction: ${e.message}`)).finally(() => this.wrapping === job && (this.wrapping = null))
+      this.wrapping = job
+    }
     // both taken beside the first request, not in front of it (git runs in the background); a tool waits for the snapshot (tools.js)
     const stateBefore = this.isSub ? null : fileState(this.root).catch(() => null) // for the files summary under the answer
     this.snapPending = this.isSub ? null : snapshot(this.root, chat.id, turn.id).then((c) => (turn.snap = c)) // the project as it is now, for /rewind (snapshots.js)
@@ -557,7 +563,7 @@ export class Session {
     const text = conversation.length > room ? `[… the earliest part is cut]\n${conversation.slice(-room)}` : conversation
     const request = prompt('compact/summarize', { conversation: text, files: files.join(', '), branch: true, focus: '' })
     const messages = [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request }]
-    const summary = notSummary((await client.chat({ messages }, { signal })).content)
+    const summary = notSummary((await (await choreClient(this, Math.ceil(request.length / 3))).chat({ messages }, { signal })).content)
     if (!summary) throw new Error('the model did not write a summary')
     return summary
   }
@@ -594,7 +600,7 @@ export class Session {
         try {
           args = JSON.parse(call.function.arguments || '{}')
         } catch {}
-        const out = (await extra?.run(call.function.name, args)) ?? (call.function.name === 'memory' ? await runTool('memory', args, this, signal) : `error: there is no tool named ${call.function.name}`)
+        const out = (await extra?.run?.(call.function.name, args)) ?? (call.function.name === 'memory' ? await runTool('memory', args, this, signal) : `error: there is no tool named ${call.function.name}`)
         if (call.function.name === 'memory' && (args.action === 'write' || args.action === 'delete') && !failed(out)) this.ui.step('memory', `${args.action === 'write' ? 'saved' : 'deleted'} ${out.match(/\[\[[^\]]+\]\]/)?.[0] ?? ''}${args.scope === 'global' ? ' (global)' : ''}`, '', { note: true })
         messages.push({ role: 'tool', tool_call_id: call.id, content: out })
       }
@@ -681,9 +687,8 @@ export class Session {
         return `Deleted ${rel}.`
       }
     }
-    const own = { provider: this.client.provider, model: this.client.model }
     try {
-      const { client } = this.engineFor ? await this.engineFor(own) : { client: this.client }
+      const client = await choreClient(this, 0, true)
       const said = await this.memoryTask(prompt('agent/wrapup'), request, signal, { defs, run, client, purpose: 'wrapup' })
       log('wrapup', `${said} | pages kept ${kept.length}, deleted ${dropped.length}; files removed ${removed.length}`)
       if (kept.length || dropped.length) this.ui.step('research', `kept ${kept.length} page${kept.length === 1 ? '' : 's'}${dropped.length ? `, deleted ${dropped.length} as junk` : ''}`, '', { note: true })
@@ -701,7 +706,7 @@ export class Session {
     const room = Math.floor(this.strat.context * 0.5 * 3.5)
     const text = notes.map((n) => `## [[${n.name}]] (${n.scope}, ${n.type}; tags: ${n.tags.join(', ') || 'none'}) — ${n.description}\n${n.body}`).join('\n\n').slice(0, room)
     const broken = this.memory.brokenLinks().map((b) => `[[${b.to}]] in [[${b.from}]]`).join(', ')
-    const summary = await this.memoryTask(this.#extractPrompt(''), prompt('agent/memory-tidy', { notes: text, broken }), signal)
+    const summary = await this.memoryTask(this.#extractPrompt(''), prompt('agent/memory-tidy', { notes: text, broken }), signal, { client: await choreClient(this, Math.ceil(text.length / 3), true), purpose: 'memory' })
     this.ui.stopSpin()
     this.ui.print(`${c.faint('✻')} ${c.muted(`Tidied the memory${summary && summary !== 'NONE' ? `: ${clip(summary.split('\n')[0], 140)}` : ''}`)}`)
     return summary
@@ -1867,7 +1872,7 @@ async function learnFromFixes(s, fixed, signal, { unsolved = false, task = '' } 
     let scope = 'global'
     try {
       // a client of its own (the same model): not the one the task is using, its state stays the task's
-      const { client } = s.engineFor ? await s.engineFor({ provider: s.client.provider, model: s.client.model }) : { client: s.client }
+      const client = await choreClient(s) // the cheap model: a client of its own, not the one the task is using
       const was = client.purpose
       client.purpose = 'lesson'
       let reply
@@ -2182,14 +2187,64 @@ const REVIEW_LINES = 20
 // Who reviews: not the model that made the changes; the ones ticked for Code & logic first, then a different family
 // than the worker's (its name before the first - or /), then the cheapest and fastest. Two at most, then this one.
 const familyOf = (m) => String(m ?? '').split('/').pop().split(/[-_:.\d]/)[0].toLowerCase()
+const costOf = (t) => (t.price && (t.price.input != null || t.price.output != null) ? (t.price.input ?? 0) + (t.price.output ?? 0) : 1e3) // unknown: after the priced ones
 export function reviewersOf(s) {
   const self = { provider: s.client.provider, model: s.client.model, self: true }
   const worker = familyOf(s.workBy?.model ?? s.client.model)
-  const cost = (t) => (t.price && (t.price.input != null || t.price.output != null) ? (t.price.input ?? 0) + (t.price.output ?? 0) : 1e3) // unknown: after the priced ones
+  const cost = costOf
   const others = (s.team?.() ?? []).filter((t) => t.tools !== false && !(t.provider === self.provider && t.model === self.model))
   const rank = (t) => [t.jobs?.includes('code') ? 0 : 1, familyOf(t.model) === worker ? 1 : 0, cost(t), t.ms ?? 1e9]
   others.sort((a, b) => ((x, y) => { const i = x.findIndex((v, k) => v !== y[k]); return i < 0 ? 0 : x[i] - y[i] })(rank(a), rank(b)))
   return [...others.slice(0, 2), self]
+}
+
+// Chores (a lesson, a note, a summary, the memory tidied, a correction saved) go to the cheapest, then fastest, of your
+// other models that has room for them (need: tokens; tools: it can call tools), not the model doing the work: they cost
+// less and don't wait for it. This model's own client when none fits or the other can't be reached.
+export async function choreClient(s, need = 0, tools = false) {
+  const own = { provider: s.client.provider, model: s.client.model }
+  const [t] = (s.team?.() ?? []).filter((x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`)).sort((a, b) => costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9))
+  if (!s.engineFor) return s.client
+  if (t) {
+    try {
+      const { client } = await s.engineFor(t)
+      client.retryIf = (e, attempt) => attempt < 2 && !e.notStarted
+      return client
+    } catch (e) {
+      log('chore', `${t.model} not usable (${e.message}); this model does it`)
+    }
+  }
+  return (await s.engineFor(own)).client
+}
+
+// A chat request as a chore, on its own client; null (logged) when it fails: a chore is never worth stopping for
+export async function chore(s, purpose, messages, signal, need = 0) {
+  try {
+    const client = await choreClient(s, need)
+    client.purpose = purpose
+    return (await client.chat({ messages }, { signal })).content.trim()
+  } catch (e) {
+    if (e.name === 'AbortError' || signal?.aborted) throw e
+    log('chore', `${purpose} failed: ${e.message}`)
+    return null
+  }
+}
+
+// The user's correction ("no, don't use tabs", "always run the linter") is saved as a project memory, from their
+// message and the answer before it: a cheap model decides (NONE when it isn't one), beside the work, never in front of it.
+const CORRECTION = /\b(no|not|don'?t|do not|doesn'?t|didn'?t|stop|never|always|instead|wrong|rather|prefer|shouldn'?t|should|i said|i asked|i meant|again|actually|must)\b/i // only to skip a request for a message that can't be one
+export async function learnCorrection(s, task, before) {
+  if (!s.memory || s.isSub || s.ownSystem || s.ui.permission === 'plan' || task.length > 1500 || !CORRECTION.test(task) || !before) return
+  const said = await chore(s, 'correction', [{ role: 'user', content: prompt('agent/correction', { earlier: clip(String(before.answer ?? ''), 1200), request: clip(String(before.task ?? ''), 600), message: clip(task, 1500) }) }], undefined, 1500)
+  if (!said || /^\W*none\b/i.test(said)) return
+  const lines = said.split('\n').map((l) => l.trim()).filter(Boolean)
+  const rule = (lines.find((l) => !/^\W*scope\s*:/i.test(l)) ?? '').replace(/^\s*(?:\d+[.)]|[-*])\s*/, '').replace(/^["'\s-]+|["']+$/g, '').slice(0, 220)
+  if (rule.length < 10) return
+  const scope = /scope\s*:\W*global/i.test(said) ? 'global' : 'project'
+  if (s.memory.list().some((n) => n.description === rule)) return
+  const name = s.memory.write({ description: rule, type: 'feedback', tags: ['correction'], content: `${rule}\n\nYou said so on ${new Date().toISOString().slice(0, 10)}: "${clip(task, 300)}"`, scope })
+  s.ui.step('memory', `saved: ${clip(rule, 90)}${scope === 'global' ? ' (global)' : ' (this project)'}`, '', { note: true })
+  log('learn', `saved correction [[${name}]] (${scope}): ${rule}`)
 }
 
 // One reviewer's verdict, or null when it couldn't. content: the review prompt (text, or text and screenshots)

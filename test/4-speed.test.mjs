@@ -90,6 +90,16 @@ test('speed: Batch D, the tool list for a small model (more_tools) and a big one
   assert.ok(median(a) < LIMIT.tools && median(b) < LIMIT.tools)
 })
 
+test('speed: Batch D, picking the chore model from a team of 20 (beside the work)', async () => {
+  const { choreClient } = await import('../src/agent.js')
+  const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, price: { input: 20 - i, output: 3 }, context: 8000 * (i + 1), ms: 100 * i }))
+  const s = { client: { provider: 'p', model: 'me' }, team: () => team, engineFor: async (t) => ({ client: { model: t.model } }) }
+  const runs = []
+  for (let i = 0; i < 50; i++) runs.push(await ms(() => choreClient(s, 1000)))
+  show('chore model pick (median of 50)', median(runs), LIMIT.guard)
+  assert.ok(median(runs) < LIMIT.guard)
+})
+
 test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
   const { extraTools } = await import('../src/tools.js')
   const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))

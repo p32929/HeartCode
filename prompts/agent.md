@@ -739,6 +739,18 @@ Reply in exactly two lines:
 Nothing else.
 Not a lesson anyone could use again (a typo, a one-off slip, nothing learned)? Reply only NONE.
 
+## correction
+
+<!-- Decides whether the user's message corrects or sets a preference, to save it as a memory. {{earlier}}: the answer before; {{request}}: the request it answered; {{message}}: the user's new message. -->
+The user was answered, then wrote a new message. Is the new message a correction of how the work was done, or a lasting preference or rule for working with them ("don't use tabs", "always run the linter", "no, we use pnpm here")? A new request, a question, or a one-off fix of this answer is not.
+Their earlier request: "{{request}}"
+The answer: "{{earlier}}"
+Their new message: "{{message}}"
+If it is, reply in exactly two lines:
+1. ONE short sentence, the rule for next time (what to do or not do), with the technology named.
+2. "scope: project" if it holds only for this project, else "scope: global".
+Nothing else. If it isn't, reply only NONE.
+
 ## part
 
 <!-- The job of a helper doing one part of the plan. {{task}}: the user's request; {{plan}}: the whole plan; {{part}}: this part; {{files}}: the files only it changes; {{choices}}: what the user said about how to do it. -->

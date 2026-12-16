@@ -496,3 +496,14 @@ test('headless: a small model is sent the core tools and more_tools only', { ski
   assert.ok(names.includes('more_tools') && names.includes('edit_file'), names.join())
   assert.ok(!names.includes('browser') && !names.includes('web_fetch'), names.join())
 })
+
+test('a correction in the user\'s message is saved as a project memory, and said', { skip }, async () => {
+  const cwd = project()
+  const first = await heart(['-p', '-m', FAST, ...json, 'Reply with the number 7 written as digits.'], { cwd })
+  assert.equal(first.code, 0, first.err.slice(-300))
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', '--resume', '1', "No, don't write numbers as digits in this project, always spell numbers out in words. Reply OK."], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const dir = path.join(cwd, '.heartcode', 'memory')
+  const notes = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')) : []
+  assert.ok(notes.some((n) => /correction/.test(n) && /digit|spell|word/i.test(n)), `memory: ${notes.join('\n---\n').slice(0, 600)}`)
+})

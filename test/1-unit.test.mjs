@@ -850,3 +850,28 @@ test('a small model (by its level in the rankings) gets the core tools and more_
   assert.ok(toolsFor(big).some((f) => f.name === 'browser') && !toolsFor(big).some((f) => f.name === 'more_tools'))
   assert.ok(toolsFor(small).length < toolsFor(big).length)
 })
+
+test('chores and corrections: the cheapest model with room does them, a correction is saved as a project memory, a plain request is not', async () => {
+  const { choreClient, learnCorrection } = await import('../src/agent.js')
+  const { Memory } = await import('../src/memory.js')
+  const dir = project()
+  const asked = []
+  const replies = ['1. Use pnpm, not npm, in this project.\n2. scope: project', 'NONE']
+  const engineFor = async (t) => ({ client: { model: t.model, chat: async ({ messages }) => (asked.push([t.model, messages[0].content]), { content: replies.shift() ?? 'NONE' }) } })
+  const steps = []
+  const s = { root: dir, memory: new Memory(dir), client: { provider: 'p', model: 'big' }, ui: { step: (...a) => steps.push(a) }, engineFor, team: () => [{ provider: 'p', model: 'big', price: { input: 5, output: 15 }, context: 100000 }, { provider: 'p', model: 'pricey', price: { input: 2, output: 8 }, context: 100000 }, { provider: 'p', model: 'cheap', price: { input: 0.1, output: 0.3 }, context: 100000, ms: 500 }, { provider: 'p', model: 'tiny', price: { input: 0, output: 0 }, context: 4000 }] }
+  assert.equal((await choreClient(s)).model, 'tiny') // free
+  assert.equal((await choreClient(s, 20000)).model, 'cheap') // tiny has no room
+  assert.equal((await choreClient(s, 500000)).model, 'big') // none has: this model's own
+  await learnCorrection(s, "no, don't use npm here, we use pnpm", { task: 'install it', answer: 'ran npm install' })
+  assert.equal(asked[0][0], 'tiny')
+  const note = s.memory.list().find((n) => n.type === 'feedback')
+  assert.match(note.description, /pnpm/)
+  assert.equal(note.scope, 'project')
+  assert.match(steps.at(-1)[1], /saved: Use pnpm/)
+  await learnCorrection(s, 'now add a footer, and also the header', { task: 'a', answer: 'b' }) // no correction word: no request at all
+  assert.equal(asked.length, 1)
+  await learnCorrection(s, 'no, add a footer to the page', { task: 'a', answer: 'b' }) // asked, the model says NONE
+  assert.equal(asked.length, 2)
+  assert.equal(s.memory.list().length, 1)
+})

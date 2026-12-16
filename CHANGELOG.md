@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.214 (2026-12-16)
+
+- **Your corrections become memory (31)**: when you write a message after an answer and it holds a correction or a rule for working with you ("no, we use pnpm here", "always run the linter", "don't use tabs"), it is saved as a project memory (or a global one when it isn't about this project), and a line says so: `memory  saved: Use pnpm, not npm, in this project. (this project)`. Which messages are corrections is decided by a cheap model (the cheapest, then fastest, of your other models; this one if none), asked beside the work: it starts with your message and is never waited for (a headless run waits for it at the end, with the wrap-up). Only a message with a word like no, not, don't, never, always, instead, wrong, should, actually is asked about at all (so most messages cost no request). A request, a question or a one-off fix of the last answer is not saved; the same rule isn't saved twice. Added time: none per message; one small request in the background.
+- **A cheap model for chores (36, first part)**: the lesson after a fixed mistake, the memory notes after a task, tidying the memory, the summary of a branch, and the summary when the conversation is compacted now go to the cheapest, then fastest, of your other models that has room for them (free ones first; for the summary it must hold the conversation to be summarized), instead of the model doing the work. This model does it when none fits or the other can't be reached.
+
 ## 0.1.213 (2026-12-16)
 
 - **Fewer tools for small models (30)**: a model whose level in the rankings is "small" for agentic work (the same levels the orchestrator uses; a model the rankings don't know is placed by its name) is sent the core tools only (read, search, list files, edit, write, run command, todo, ask) and a `more_tools` tool whose description lists the others in one line each; calling it with names (`["browser"]`) turns them on for the rest of the session. A bigger model gets everything as before. The level is asked once per model. Measured: the tool list is 6,300 characters instead of 10,900 (about 1,100 tokens saved on every request, more with MCP servers or skills). Added time: under 0.1 ms per step.
