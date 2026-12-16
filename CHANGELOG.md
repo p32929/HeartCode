@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.212 (2026-12-16)
+
+- **Stuck is noticed: a note, a new approach, then the next model (29)**: the same error 3 times (paths and numbers ignored), the same lines of a file edited back and forth (an edit puts back text an earlier edit took out, 3 times), or 8 calls in a row that found nothing new (an answer already had, or a failure). The first sign adds a note to the tool result: write "Tried:" and "Know:" and change the approach completely. The next sign after it hands over to the next model in your list (the existing handover), with the model's own note in the message the next model gets (else a line of what was seen). The old limits (5 identical calls, 8 failed commands, 10 repeats) hand over as before. Added time: under 0.1 ms per tool result.
+
 ## 0.1.211 (2026-12-16)
 
 - **The app is run and looked at after a UI change (22)**: when a UI file (`.jsx .tsx .vue .svelte .astro .html .css .scss`) is edited in a project whose package.json has a `dev`, `start` or `serve` script (run with the project's own package manager) and a Chrome, Chromium or Edge is found, the dev server starts right then, in the background (its own job, stopped when the message ends; the address it prints is used, no fixed port). Before "done", the browser tool opens the changed page (a route the request names, like `/shop`, else the root), reads the console, takes a screenshot, and a model that can see compares it with the request: your other models that can, the cheapest and fastest first, then this one. Only a problem goes back to the model (console errors, or what the screen shows wrong), once a message; a match says nothing. Not run without a dev script, without a browser or in plan mode. Added time: none until "done"; then about 3 s (the browser's start) plus one small vision request.

@@ -1158,14 +1158,14 @@ async function runNative(s, task, images, signal) {
   // it); with no other model, a warning, and it goes on being told what it repeats — only Esc stops it.
   // A helper has only the model it was given and maybe nobody to press Esc: it ends, failed, and
   // the job goes to your next model.
-  const handOver = (why) => {
+  const handOver = (why, note = '') => {
     const was = client.model
     record(client, 'handover') // its track record (record.js)
     s.gaveUp.add(`${client.provider}/${was}`) // not gone back to this message, nor asked for a second opinion
     if (strongest(s, client, `${was} ${why}`) || client.moveOn?.(`${was} ${why}`, s.gaveUp)) {
       ui.handover(client.model, `${was} ${why}`)
       // the next model sees the whole conversation: told it's taking over, and not to repeat what didn't work
-      s.messages.push({ role: 'user', content: prompt('agent/taken-over', { was, why, plan: (s.chat.todos ?? []).filter((t) => t.status !== 'completed').map((t) => `- ${t.content}${t.why ? ` (stuck: ${t.why})` : ''}`).join('\n') }) })
+      s.messages.push({ role: 'user', content: prompt('agent/taken-over', { was, why, note: clip(note, 1500), plan: (s.chat.todos ?? []).filter((t) => t.status !== 'completed').map((t) => `- ${t.content}${t.why ? ` (stuck: ${t.why})` : ''}`).join('\n') }) })
       s.stuckReports = 0
       s.troubles?.push({ model: was, step: 'handed over', why })
     }
@@ -1292,6 +1292,7 @@ async function runNative(s, task, images, signal) {
       continue
     }
     s.messages.push({ role: 'assistant', content: res.content || '', ...(res.toolCalls.length && { tool_calls: res.toolCalls }), ...(res.reasoning && res.toolCalls.length && { reasoning_content: res.reasoning }) }) // client.js sends it by the name the provider uses, or not at all
+    if (guard.asked && !guard.said && res.content.trim().length > 20) guard.said = res.content // its "tried / know" note, for the next model
     s.counted = { tokens: client.lastTokens, upTo: s.messages.length } // the server's count: up to this reply (auto-compact)
     s.messages.at(-1).writer = client.model // its thinking goes back to this model only (client.js; the field isn't sent)
     // a tool call written out as text instead of made (some models do, after a long conversation): made
@@ -1643,7 +1644,7 @@ async function runNative(s, task, images, signal) {
       s.messages.push({ role: 'user', content: prompt('agent/background-ended', { jobs: ended.map(jobLine).join('\n') }) })
     }
     if (stuck) {
-      handOver(stuck)
+      handOver(stuck, guard.note())
       stuck = null
       inRow = 0
       guard.calm()
@@ -1739,12 +1740,34 @@ export function newGuard() {
   let epoch = 0 // goes up with each change (an edit, a command that can change things)
   let failing = 0
   let repeats = 0
-  const g = { stuck: null }
+  const errors = new Proxy({}, { get: (o, k) => o[k] ?? 0 }) // each error (errorOf) → how many times it came
+  const g = { stuck: null, asked: false, said: '', tried: [] } // asked: the nudge was sent (the next signal hands over); said: the model's own "tried / know" note
+  let idle = 0 // calls in a row that found nothing new: an answer already had, or a failure
+  let flips = 0 // edits that put back text an earlier edit of that file took out
+  const edited = {} // path → the texts its edits replaced
   g.calm = () => { // after a handover or a warning: counted again from nothing
     g.stuck = null
+    g.asked = false
+    g.said = ''
+    g.tried = []
     repeats = 0
     failing = 0
+    idle = 0
+    flips = 0
+    for (const k in errors) delete errors[k]
+    for (const k in edited) delete edited[k]
   }
+  // Stuck (the same error 3 times, the same lines edited back and forth, many calls finding nothing new):
+  // first a note to write (what was tried, what is known) and a different approach; the next signal after it: the next model takes over
+  const signal = (why) => {
+    g.tried.push(why)
+    if (g.asked) return void (g.stuck ??= why)
+    g.asked = true
+    idle = flips = 0
+    for (const k in errors) delete errors[k]
+    return `\n\n${prompt('agent/stuck-note', { why })}`
+  }
+  g.note = () => g.said.trim() || `tried: ${g.tried.join('; ')}`
   const words = (q) => [...new Set(String(q ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].sort().join(' ')
   const keyOf = (name, a) => {
     if (name === 'web_search') return `search: ${words(a.query)}${a.fresh ? ' (fresh)' : ''}`
@@ -1759,13 +1782,23 @@ export function newGuard() {
     if (!was || (name === 'run_command' && Date.now() - was.at > 20_000)) return null
     repeats++
     if (repeats >= 10) g.stuck = 'kept making calls it had already made (10 repeats)' // going round, not finding anything new
-    return prompt('agent/already-done', { result: was.out, circling: repeats >= 3 })
+    const note = ++idle >= 8 ? signal('made 8 calls in a row that found nothing new') ?? '' : ''
+    return prompt('agent/already-done', { result: was.out, circling: repeats >= 3 }) + note
   }
-  const errors = new Proxy({}, { get: (o, k) => o[k] ?? 0 }) // each error (errorOf) → how many times it came
   let sameTool = null // the tool (an MCP server's own tool by name) whose calls failed in a row
   let sameFails = 0
   g.after = (name, a, out) => {
     let note = ''
+    const bad = failed(out)
+    idle = bad ? idle + 1 : 0
+    if (bad && idle >= 8) note += signal('made 8 calls in a row that found nothing new') ?? ''
+    if (EDITS.has(name) && !bad) { // an edit that puts back what an earlier one took out: going back and forth
+      const file = String(a.path ?? a.file_path ?? a.file ?? '')
+      const [from, to] = [a.search ?? a.old_string ?? a.old_str, a.replace ?? a.new_string ?? a.new_str].map((x) => String(x ?? '').trim())
+      const was = (edited[file] ??= [])
+      if (to && was.includes(to) && ++flips >= 3) note += signal(`edited ${file} back and forth ${flips} times`) ?? ''
+      if (from) was.push(from)
+    }
     // any other tool (a browser's wait, click…) failing again and again: told at the third to stop and think
     const tool = name === 'mcp' ? `${a.server} · ${a.tool}` : name
     if (name !== 'run_command') {
@@ -1778,6 +1811,7 @@ export function newGuard() {
       failing = code ? failing + 1 : 0
       const err = code && errorOf(out)
       if (err && ++errors[err.key] === 2) note += `\n\n${prompt('agent/same-error', { error: err.shown })}` // the same error again: search its exact message first
+      else if (err && errors[err.key] === 3) note += signal(`got the same error 3 times: ${err.shown}`) ?? ''
       if (failing >= 4) note += `\n\n${prompt('agent/repeating', { n: failing, failed: true })}`
       if (failing >= 8) g.stuck = 'had eight commands in a row fail'
       if (!readOnlyCommand(String(a.command ?? ''))) epoch++ // it may have changed things: what came before can be done again

@@ -644,10 +644,12 @@ Why, in its words: {{why}}
 
 ## taken-over
 
-<!-- Sent to the next model when the one before went round in circles or said it was stuck. {{was}}: that model. {{why}}: what happened. {{plan}}: the steps not done (may be empty). -->
+<!-- Sent to the next model when the one before went round in circles or said it was stuck. {{was}}: that model. {{why}}: what happened. {{plan}}: the steps not done (may be empty). {{note}}: its "tried / know" note (may be empty). -->
 (You're taking over from {{was}}, which {{why}}. The conversation above is what it did. Don't repeat the approach that failed: find why it failed, then do the rest in a different way.{{#if plan}}
 Steps not done:
-{{plan}}{{/if}})
+{{plan}}{{/if}}{{#if note}}
+What it wrote down:
+{{note}}{{/if}})
 
 ## same-tool-failing
 
@@ -700,6 +702,11 @@ Fix them before you go on, unless one was there before your change.)
 
 <!-- Added to an edit's result when a new top-level function has a name close to one in another file (from the project map). {{found}}: "new → existing in file", up to three, separated by "; ". -->
 (Similar names already exist: {{found}}. If one does what you need, call it instead of writing a new one, and remove yours.)
+
+## stuck-note
+
+<!-- Added to a tool's result when the model looks stuck: the same error 3 times, the same lines edited back and forth, or 8 calls in a row finding nothing new. Once; the next such sign hands over to the next model with its note. {{why}}: what was seen. -->
+(You look stuck: you {{why}}. Stop and write a short note in your reply: "Tried:" what you did and why it didn't work, "Know:" what you've learned for sure. Then change the approach completely: question an assumption, read the error's source, or search the exact message. Don't repeat what failed.)
 
 ## same-error
 

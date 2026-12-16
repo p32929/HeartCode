@@ -439,6 +439,27 @@ test('the same error twice: found by its message (paths, line numbers and counts
   assert.equal(g.after('run_command', { command: 'x' }, 'ok\n'), '') // a command that worked
 })
 
+test('stuck: the same error 3 times, an edit going back and forth, or 8 calls finding nothing: a note first, the next sign hands over', async () => {
+  const { newGuard } = await import('../src/agent.js')
+  const g = newGuard()
+  const run = (out) => g.after('run_command', { command: 'npm run build' }, out)
+  assert.doesNotMatch(run('exit code 1\nTypeError: x is not a function'), /look stuck/)
+  run('exit code 1\nTypeError: x is not a function')
+  assert.match(run('exit code 1\nTypeError: x is not a function'), /You look stuck: you got the same error 3 times.*"Tried:"/s)
+  assert.equal(g.asked, true)
+  assert.equal(g.stuck, null) // the nudge first
+  g.said = 'Tried: A. Know: B.'
+  const edit = (from, to) => g.after('edit_file', { path: 'a.js', search: from, replace: to }, 'edited a.js')
+  edit('x', 'y'); edit('y', 'x'); edit('x', 'y'); edit('y', 'x') // the lines put back: 3 times
+  assert.match(g.stuck, /back and forth/) // the next sign: handed over
+  assert.equal(g.note(), 'Tried: A. Know: B.')
+  g.calm()
+  assert.equal(g.asked, false)
+  const h = newGuard()
+  for (let i = 0; i < 7; i++) h.after('read_file', { path: 'x' }, 'error: nope')
+  assert.match(h.after('read_file', { path: 'x' }, 'error: nope'), /look stuck/)
+})
+
 test('the code guide tells to find a working example for a new library, and to try an uncertain call in a scratch folder first', async () => {
   const { prompt } = await import('../src/prompts.js')
   const guide = prompt('agent/guide-code', { memory: false, noUser: false })

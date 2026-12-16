@@ -68,6 +68,15 @@ test('speed: the checks Batch C adds to an edit (new-function scan, similar name
   assert.ok(median(scan) < LIMIT.newFns && median(similar) < LIMIT.similar && left < LIMIT.leftovers)
 })
 
+test('speed: Batch D, the stuck watch on a tool result (a guard step, with edits and errors)', async () => {
+  const { newGuard } = await import('../src/agent.js')
+  const g = newGuard()
+  const runs = []
+  for (let i = 0; i < 200; i++) runs.push(ms(() => (g.after('edit_file', { path: 'a.js', search: `a${i}`, replace: `b${i}` }, 'edited'), g.after('run_command', { command: 'npm test' }, `exit code 1\nError: failure ${i}`))))
+  show('stuck watch, an edit and a failed command (median of 200)', median(runs), LIMIT.guard)
+  assert.ok(median(runs) < LIMIT.guard)
+})
+
 test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
   const { extraTools } = await import('../src/tools.js')
   const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))
@@ -123,4 +132,4 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
-const LIMIT = { newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }
+const LIMIT = { guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }
