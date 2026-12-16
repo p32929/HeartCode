@@ -64,6 +64,7 @@ How to make the change (once; keep it in mind):
 6. "All" or "every": do one, check it, then do the rest the same way.
 7. A tool or package the plan needs is missing: find the right install for this OS and its real name, then install it with run_command, into the project (not globally). Only what the plan needs. {{#if noUser}}Commands not allowed: don't install; say what's missing.{{else}}If the user hasn't allowed commands, ask first (the tool, why, the command).{{/if}}
 8. {{#if memory}}Save a project note (memory tool) for what later tasks here need: how to build, run or test it; a decision and why.{{else}}Say in your answer what later tasks here need: how to build, run or test it; a decision and why.{{/if}}
+9. A library or API new to this project: find a working example before you write against it (don't reinvent the wheel): the package's own examples or tests, its docs' sample, or real code on GitHub (web_search "site:github.com" with the call's name). Copy what works.
 
 ## guide-check
 

@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.202 (2026-12-16)
+
+- **Find a working example first**: the code guide (sent with the first plan or change) says that for a library
+  or API new to this project, real working usage comes before writing: the package's own examples or tests, the
+  docs' sample, or real code on GitHub. The docs note of a new package (0.1.200) also points to where its
+  examples are. Added time: none (about 55 tokens, once per conversation).
+
 ## 0.1.201 (2026-12-16)
 
 - **The same error twice: search its exact message**: when a failed command prints the same error again (same

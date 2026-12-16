@@ -438,3 +438,9 @@ test('the same error twice: found by its message (paths, line numbers and counts
   assert.doesNotMatch(run('exit code 1\nError: something else'), /came back/) // a different error
   assert.equal(g.after('run_command', { command: 'x' }, 'ok\n'), '') // a command that worked
 })
+
+test('the code guide tells to find a working example for a new library', async () => {
+  const { prompt } = await import('../src/prompts.js')
+  const guide = prompt('agent/guide-code', { memory: false, noUser: false })
+  assert.match(guide, /find a working example before you write against it/)
+})
