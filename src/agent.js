@@ -1621,6 +1621,17 @@ const DOC_FILE = /\.(md|mdx|txt|rst|adoc)$/i
 
 // Tools that only look (nothing changes): several in one reply run at the same time.
 const LOOKUPS = new Set(['web_search', 'web_fetch', 'read_file', 'search', 'list_files', 'find_command', 'lsp', 'changes'])
+// The error a failed command printed: its message ("shown": paths and line numbers left out, to search for) and
+// the same without numbers or case ("key": the same error however the lines moved). Python's last line is
+// its exception; elsewhere the first line that says error, failed, cannot…
+export function errorOf(out) {
+  const lines = String(out).replace(/\x1b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim()).filter(Boolean)
+  const line = /^Traceback/m.test(out) ? lines.at(-1) : lines.find((l, i) => i && /error|exception|fail|\bERR_|\b(cannot|can't|unable|not found|no such|denied|undefined|panic|fatal)\b/i.test(l))
+  if (!line) return null
+  const shown = line.replace(/(?:[A-Za-z]:)?[\\/]?[\w.@~-]+(?:[\\/][\w.@~-]+)+/g, '').replace(/:\d+(?::\d+)?/g, '').replace(/\(\)/g, '').replace(/\s+/g, ' ').replace(/^[\s:,-]+/, '').trim().slice(0, 200)
+  const key = shown.toLowerCase().replace(/\d+/g, '#')
+  return key.length > 5 ? { shown, key } : null
+}
 export function newGuard() {
   const seen = new Map() // what a call is → { out, at }
   let epoch = 0 // goes up with each change (an edit, a command that can change things)
@@ -1648,6 +1659,7 @@ export function newGuard() {
     if (repeats >= 10) g.stuck = 'kept making calls it had already made (10 repeats)' // going round, not finding anything new
     return prompt('agent/already-done', { result: was.out, circling: repeats >= 3 })
   }
+  const errors = new Proxy({}, { get: (o, k) => o[k] ?? 0 }) // each error (errorOf) → how many times it came
   let sameTool = null // the tool (an MCP server's own tool by name) whose calls failed in a row
   let sameFails = 0
   g.after = (name, a, out) => {
@@ -1662,6 +1674,8 @@ export function newGuard() {
     if (name === 'run_command') {
       const code = Number(/^exit code (-?\d+)/.exec(out)?.[1] ?? 0)
       failing = code ? failing + 1 : 0
+      const err = code && errorOf(out)
+      if (err && ++errors[err.key] === 2) note += `\n\n${prompt('agent/same-error', { error: err.shown })}` // the same error again: search its exact message first
       if (failing >= 4) note += `\n\n${prompt('agent/repeating', { n: failing, failed: true })}`
       if (failing >= 8) g.stuck = 'had eight commands in a row fail'
       if (!readOnlyCommand(String(a.command ?? ''))) epoch++ // it may have changed things: what came before can be done again

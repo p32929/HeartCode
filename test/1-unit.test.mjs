@@ -421,3 +421,20 @@ test('docs for the installed version: packages found in code, the version from t
   assert.equal((await lookUp(dir, { eco: 'npm', name: 'foo' })).again, true) // saved once per project and version
   assert.equal(changesSince('# Log\n## 1.2.0\n- a\n## 1.1.0\n- b', '2025-01-01').includes('- a'), true) // no dates: the top
 })
+
+test('the same error twice: found by its message (paths, line numbers and counts ignored), the exact search asked for once', async () => {
+  const { errorOf, newGuard } = await import('../src/agent.js')
+  assert.equal(errorOf('exit code 1\nbuilding\n/Users/a/app/src/x.js:12:5: TypeError: y is not a function').shown, 'TypeError: y is not a function')
+  assert.equal(errorOf('exit code 1\nTraceback (most recent call last):\n  File "/a/b.py", line 3, in <module>\nValueError: bad value 42').key, 'valueerror: bad value #')
+  assert.equal(errorOf('exit code 2\nERR_REQUIRE_ESM: require() of ES Module /p/a/index.js not supported').shown, 'ERR_REQUIRE_ESM: require of ES Module not supported')
+  assert.equal(errorOf('exit code 1\nall fine'), null)
+  const g = newGuard()
+  const run = (out) => g.after('run_command', { command: 'npm run build' }, out)
+  assert.equal(run('exit code 1\n/a/x.js:3:1: SyntaxError: bad token'), '') // once: nothing yet
+  const second = run('exit code 1\n/b/y.js:40:9: SyntaxError: bad token') // other file and line, the same error
+  assert.match(second, /came back: "SyntaxError: bad token"/)
+  assert.match(second, /web_search that exact message in quotes/)
+  assert.doesNotMatch(run('exit code 1\n/b/y.js:41:9: SyntaxError: bad token'), /came back/) // said once
+  assert.doesNotMatch(run('exit code 1\nError: something else'), /came back/) // a different error
+  assert.equal(g.after('run_command', { command: 'x' }, 'ok\n'), '') // a command that worked
+})

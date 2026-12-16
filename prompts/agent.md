@@ -629,6 +629,11 @@ Steps not done:
 {{changes}}{{/if}}{{#if examples}}
 Find a working example before you write more against it: {{examples}}.{{/if}})
 
+## same-error
+
+<!-- Added to a command's result when the same error comes back (same message, ignoring numbers and paths) after a change: the second time it shows, once per message. {{error}}: the message, cleaned. -->
+(This error came back: "{{error}}". Before you try another fix, web_search that exact message in quotes, read the top results (the project's GitHub issues, Stack Overflow), then fix it from what they say.)
+
 ## same-spot
 
 <!-- Added to an edit's result at the third change to the same spot (same file, within a few lines) in this message. {{file}}, {{line}}: where. -->

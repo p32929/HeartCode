@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.201 (2026-12-16)
+
+- **The same error twice: search its exact message**: when a failed command prints the same error again (same
+  message, ignoring paths, line numbers and counts), its result says to web_search that exact message in quotes
+  and read the top issues and answers before another fix. Once per error. Added time: under 0.1 ms per failed
+  command (one line read and cleaned); a search happens only when stuck.
+
 ## 0.1.200 (2026-12-16)
 
 - **Docs for the exact installed version, found by itself**: the first time code uses a package that's new to
