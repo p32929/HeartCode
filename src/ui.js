@@ -1586,7 +1586,7 @@ export class UI {
         const nums = this.jobNumbers?.(j) ?? ''
         const room = Math.max(10, cols - 8 - width(tag) - width(j.model ?? '') - width(nums) - 8)
         const now = j.now ? (width(j.now) > room ? `${fit(j.now, room - 1)}…` : j.now) : 'starting'
-        bottom.push(fit(`  ${c.job(`#${j.n}`)} ${tag}  ${c.info(modelName(j.provider, j.model))}  ${c.running('⠋')} ${now}  ${c.faint(nums)}`, cols))
+        bottom.push(fit(`  ${c.job(`#${j.n}`)} ${tag}  ${c.info(modelName(j.provider, j.model))}  ${c.running(FRAMES[this.frame % FRAMES.length])} ${now}  ${c.faint(nums)}`, cols)) // its spinner turns with the main one
       }
       bottom.push(fit(`  ${c.faint(`${all.length} job${all.length === 1 ? '' : 's'} · ${this.keyFor('show_jobs') || '/jobs'} all of them`)}`, cols))
     }
@@ -2893,7 +2893,11 @@ export class UI {
       const x = items[0]
       const said = words(x)
       const paint = !x.ok ? c.err : x.refused ? c.warn : c.faint
-      return [`${pad}${icon(x)} ${(running || x.ok ? c.accent : c.err)(c.bold(name))}${x.detail ? ` ${c.info(x.detail)}` : ''}${st.count > 1 ? c.faint(` ×${st.count}`) : ''}${said && !running ? paint(` · ${said}`) : ''}${who}`]
+      // one row: a long detail (a command) is cut so the rest (its result, the model's name) stays on it
+      const rest = width(`${pad}  ${name} `) + width(plainOf(who)) + (said && !running ? width(` · ${said}`) : 0) + (st.count > 1 ? 4 : 0)
+      const room = Math.max(20, (this.out.columns || 100) - 2 - rest)
+      const detail = x.detail && width(x.detail) > room ? `${fit(x.detail.replace(/\s+/g, ' '), room - 1)}…` : x.detail
+      return [`${pad}${icon(x)} ${(running || x.ok ? c.accent : c.err)(c.bold(name))}${detail ? ` ${c.info(detail)}` : ''}${st.count > 1 ? c.faint(` ×${st.count}`) : ''}${said && !running ? paint(` · ${said}`) : ''}${who}`]
     }
     // a group: how many, what they got in all; then what each was at, on one row
     const [verb, one, many, doing] = GROUPS[st.name]

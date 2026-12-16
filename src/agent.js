@@ -264,14 +264,16 @@ export class Session {
     }
     const name = (t) => `${t.provider} ${t.model}`
     const { order, first, all, helpers } = this.helperModels(args, images.length > 0)
-    if (!first) return `error: no model "${String(args.model).trim()}". ${helpers ? 'Your helpers' : 'Yours'}: ${all.map(name).join(', ')}`
-    if (!order.length) return 'error: none of your models can see images'
+    if (!first && !args.worker) return `error: no model "${String(args.model).trim()}". ${helpers ? 'Your helpers' : 'Yours'}: ${all.map(name).join(', ')}`
+    if (!order.length && !args.worker) return 'error: none of your models can see images'
     const failed = []
     let carry = '' // what a helper that failed had done: the next one is told, not starting over
     if (args.only) {
       // one model, chosen by the orchestrator's ladder: what it says, or its error as it came (to tell a
       // rate limit from bad work); the ladder records how it did
-      return (await this.#helper(first, task, images, args.description, id, signal, args.ownFiles, args.root, args.onHelper, args.job))?.trim() ?? ''
+      // exactly the model the ladder picked (args.worker), not one looked up among this session's (with
+      // one orchestrator picked, the others aren't there: it went to the orchestrator's own model)
+      return (await this.#helper(args.worker ?? first, task, images, args.description, id, signal, args.ownFiles, args.root, args.onHelper, args.job))?.trim() ?? ''
     }
     for (const [i, t] of order.entries()) {
       if (args.part) (args.part.by = t.model), (args.part.byProvider = t.provider ?? this.client.provider), sendTodos(this) // a part of the plan: the model doing it, shown beside it
@@ -2015,7 +2017,10 @@ function helperUI(ui, label, model, job) {
         ui.render?.()
       }
     },
-    result: (text, opts) => ui.result(text, { ...opts, sub: label }),
+    result: (text, opts) => {
+      if (job) job.now = `thinking (after ${job.now?.split(' ')[0] ?? 'its step'})` // its step done: waiting for its model, not still on that step
+      return ui.result(text, { ...opts, sub: label })
+    },
     response,
     spinner: (text) => {
       status(typeof text === 'function' ? text() : text)

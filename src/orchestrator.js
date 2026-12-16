@@ -124,7 +124,7 @@ async function attempt(s, job, m, signal, id, root) {
   try {
     job.model = m.model
     job.provider = m.provider
-    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, root, job, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
+    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, worker: { provider: m.provider, model: m.model }, root, job, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
     if (root === s.root) for (const f of watch.helper?.changed ?? []) if (!job.files.includes(f)) job.files.push(f)
     const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : answer.includes(prompt('agent/no-final-answer', { model: m.model }).split('.')[0]) ? 'it stopped without a final answer' : resultBlock(answer)?.failed ? 'its result says it failed' : null
     return bad ? { m, why: bad } : { m, answer }

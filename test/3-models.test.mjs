@@ -163,3 +163,17 @@ test('jobs on screen: the card (why, steps, the end line with its numbers), the 
   const done = ev.find((e) => e.subtype === 'job_end')
   assert.ok(done && typeof done.secs === 'number' && typeof done.steps === 'number', 'job_end with its numbers')
 })
+
+test('one orchestrator picked: each job runs on the model its card names, not on the orchestrator', { skip, timeout: 900_000 }, async () => {
+  const cwd = project()
+  const [p, ...m] = FAST.split('/')
+  fs.mkdirSync(path.join(cwd, '.heartcode'), { recursive: true })
+  fs.writeFileSync(path.join(cwd, '.heartcode', 'models.json'), JSON.stringify({ orchestrators: [{ provider: p, model: m.join('/') }] }))
+  const r = await heart(['-p', '--orchestrate', '--output-format', 'stream-json', '--verbose', 'Create the file w.txt containing the word ok, using one shell job (it needs no research).'], { cwd, timeout: 840_000 })
+  const ev = events(r.out).filter((e) => e.type === 'system' && /^job_/.test(e.subtype ?? ''))
+  const starts = ev.filter((e) => e.subtype === 'job_start' || e.subtype === 'job_switch')
+  const named = new Set(starts.flatMap((e) => [].concat(e.model ?? e.to ?? [])).map((x) => String(x).split('/').slice(1).join('/')))
+  const ran = new Set(ev.filter((e) => e.subtype === 'job_step').map((e) => e.model))
+  assert.ok(ran.size, 'its steps came')
+  for (const x of ran) assert.ok(named.has(x), `a step by ${x}, which no card named (${[...named].join(', ')})`)
+})

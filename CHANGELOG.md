@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.184 (2026-12-16)
+
+- **A job runs on the model its card names**: with one orchestrator model picked, the job went to the
+  orchestrator's own model while the card named another (the workers weren't among the ones it looked in).
+- **A step stays on one row**: a long command is cut with … so its result and the model's name stay beside it
+  (the whole command is in Alt+O).
+- **The job's live line turns** with the spinner, and says "thinking" once its step is done, instead of the
+  finished command as if it still ran.
+
 ## 0.1.183 (2026-12-16)
 
 - **Quitting a long session is instant**: the whole conversation was written into the terminal on the way out
