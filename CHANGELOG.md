@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.192 (2026-12-16)
+
+- **Checks before "done"**: the project's check commands (test, build, lint and type-check scripts, Makefile
+  test/check/build, cargo, go, pytest), found on disk, are listed in the system prompt. A model that changed
+  files and finishes without running any of them (or anything test-like) is sent back once: run it, or say in one
+  line why it isn't needed.
+
 ## 0.1.191 (2026-12-16)
 
 - **Broken tool calls are mended, and a model that gets a tool wrong is shown how**: arguments in markdown fences,

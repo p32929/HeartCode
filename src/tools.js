@@ -411,6 +411,24 @@ export function runCommand(root, cmd, { signal, timeout = 120_000, stdin, env, s
   })
 }
 
+// The commands that check a project's work, from what's on disk: test, build, lint and type-check
+// scripts, Makefile targets, and the usual one for Cargo, Go and Python projects.
+export function checkCommands(root) {
+  const out = []
+  const has = (f) => fs.existsSync(path.join(root, f))
+  const pkg = readJson(path.join(root, 'package.json'), null)
+  const run = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') ? 'bun run' : 'npm'
+  for (const k of ['test', 'build', 'lint', 'typecheck', 'tsc']) if (pkg?.scripts?.[k]) out.push(k === 'test' && run === 'npm' ? 'npm test' : `${run} ${run === 'npm' ? 'run ' : ''}${k}`.replace('bun run run', 'bun run'))
+  try {
+    const mk = fs.readFileSync(path.join(root, 'Makefile'), 'utf8')
+    for (const t of ['test', 'check', 'build']) if (new RegExp(`^${t}\\s*:`, 'm').test(mk)) out.push(`make ${t}`)
+  } catch {}
+  if (has('Cargo.toml')) out.push('cargo test')
+  if (has('go.mod')) out.push('go test ./...')
+  if (has('pyproject.toml') || has('pytest.ini') || has('setup.cfg')) out.push('pytest')
+  return out
+}
+
 export function suggestCommands(root) {
   const out = []
   const has = (f) => fs.existsSync(path.join(root, f))

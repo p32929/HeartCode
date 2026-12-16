@@ -224,3 +224,11 @@ test('a wrong call gets a correct example, and the model is remembered for it', 
   const rec = JSON.parse(fs.readFileSync(path.join(process.env.HEART_HOME, 'records.json'), 'utf8'))
   assert.ok(Object.values(rec).some((x) => x.tools?.run_command >= 1), JSON.stringify(rec).slice(0, 500))
 })
+
+test('a fix is checked: the project\'s test command runs before it says done', { skip, timeout: 300_000 }, async () => {
+  const cwd = project({ 'package.json': JSON.stringify({ scripts: { test: 'node test.js' } }), 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "const { add } = require('./add')\nif (add(2, 3) !== 5) { console.error('FAIL: add(2, 3) is ' + add(2, 3)); process.exit(1) }\nconsole.log('ok')\n" })
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'add() in add.js returns the wrong result. Fix the bug.'], { cwd, timeout: 280_000 })
+  const calls = events(r.out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use')
+  assert.match(fs.readFileSync(path.join(cwd, 'add.js'), 'utf8'), /a \+ b/)
+  assert.ok(calls.some((c) => /npm (run )?test|node test\.js/.test(JSON.stringify(c.input))), JSON.stringify(calls.map((c) => [c.name, c.input])).slice(0, 800))
+})

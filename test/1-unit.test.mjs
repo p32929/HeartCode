@@ -242,3 +242,11 @@ test('a broken tool call is mended where it is clear, and said exactly where it 
   const lsp = { name: 'lsp', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['hover'] }, line: { type: 'integer' }, files: { type: 'array', items: { type: 'string' } } }, required: ['action', 'line', 'files'] } }
   assert.equal(exampleCall(lsp), 'lsp {"action":"hover","line":1,"files":["src/index.js"]}')
 })
+
+test('a project\'s check commands are found from what is on disk', async () => {
+  const { checkCommands } = await import('../src/tools.js')
+  const dir = project({ 'package.json': JSON.stringify({ scripts: { test: 'x', build: 'y', start: 'z', lint: 'l' } }), Makefile: 'test:\n\techo\ndeploy:\n\techo\n', 'Cargo.toml': '', 'pytest.ini': '' })
+  assert.deepEqual(checkCommands(dir), ['npm test', 'npm run build', 'npm run lint', 'make test', 'cargo test', 'pytest'])
+  assert.deepEqual(checkCommands(project({ 'go.mod': 'module x' })), ['go test ./...'])
+  assert.deepEqual(checkCommands(project()), [])
+})

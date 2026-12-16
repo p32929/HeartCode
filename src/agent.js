@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote } from './tools.js'
+import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -662,6 +662,15 @@ const mapOf = (s) => {
   return map && prompt('agent/repo-map', { map })
 }
 
+// The project's check commands, once a session (main agent only)
+const checksOf = (s) => {
+  if (s.isSub || s.ownSystem) return ''
+  s.checkList ??= checkCommands(s.root)
+  return s.checkList.length ? prompt('agent/check-commands', { commands: s.checkList.map((x) => `\`${x}\``).join(', ') }) : ''
+}
+// A run that looks like a test or a build
+const TESTY = /\b(tests?|pytest|jest|vitest|mocha|tsc|lint|check|build)\b|\bnode\s+\S*test\S*/i
+
 // How to call the tools this model got wrong in earlier sessions (its track record): one example each
 // from the tool's schema. Taken once per model in a session, so the prompt doesn't change under the
 // provider's cache when it gets another one wrong now.
@@ -678,6 +687,7 @@ const SYSTEM = (s) => {
     instructions && prompt('agent/instructions', { instructions }),
     mapOf(s),
     howToCall(s),
+    checksOf(s),
     ...[...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill), // skills that say how to work (use: always), with the files they bring
     !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s)), // the orchestrator doesn't pick models: HeartCode does
     s.isSub && prompt('agent/subagent'),
@@ -1021,7 +1031,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0 })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0 })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1736,7 +1746,14 @@ export async function notDone(s, signal, again, reply = '') {
   }
   // changed files and hasn't run anything since: not proven to work
   const changed = [...(s.changed ?? [])]
-  if (changed.length && s.lastCheckAt < s.lastChangeAt && !changed.every((f) => DOC_FILE.test(f)) && s.ui.permission !== 'plan') {
+  // changed files, and none of the project's check commands (or anything like a test) run in this message: sent back once
+  const checks = s.isSub ? [] : (s.checkList ??= checkCommands(s.root))
+  if (checks.length && !s.checkNudged && changed.length && !changed.every((f) => DOC_FILE.test(f)) && s.ui.permission !== 'plan' && !(s.ran ?? []).slice(s.ranAt ?? 0).some((r) => !r.look && (TESTY.test(r.command) || checks.some((x) => r.command.includes(x))))) {
+    s.checkNudged = true
+    log('task', `finished with changes and no check run (${checks.join(', ')}); asking once`)
+    return prompt('agent/run-checks', { n: changed.length, files: changed.slice(0, 8).join(', '), command: checks[0] })
+  }
+  if (changed.length && s.lastCheckAt < s.lastChangeAt && !s.checkNudged && !changed.every((f) => DOC_FILE.test(f)) && s.ui.permission !== 'plan') {
     log('task', `finished with changes not checked since (${changed.join(', ')}); asking for a check`)
     return prompt('agent/not-done', { unchecked: changed.join(', ') })
   }

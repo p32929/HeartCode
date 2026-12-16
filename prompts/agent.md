@@ -103,6 +103,16 @@ How to research (once; keep it in mind):
 You have sent these tools wrong before. Each needs its arguments as one JSON object with double quotes, every required one given. Correct calls:
 {{examples}}
 
+## check-commands
+
+<!-- Added to the system prompt of the main agent when the project has commands that check its work (test, build, lint, type-check scripts, Makefile targets, cargo, go, pytest), found on disk (checkCommands in tools.js). {{commands}}: them, comma separated. -->
+This project's check commands: {{commands}}. After changing code, run the one that fits before you say it's done.
+
+## run-checks
+
+<!-- Sent once a message, when the main agent finished after changing files without running any of the project's check commands (or any test-like command). {{n}}: how many files; {{files}}: the first of them; {{command}}: the project's first check command. -->
+You changed {{n}} file(s) ({{files}}) and didn't run `{{command}}`. Run it, or say in one line why it isn't needed.
+
 ## repo-map
 
 <!-- The project's code files, most used first, each with the names it declares (repomap.js). {{map}}: the lines. -->
