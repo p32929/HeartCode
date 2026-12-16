@@ -600,3 +600,98 @@ test('the browser tool: a real headless Chrome (no packages) opens a project pag
   assert.equal(profiles(), before) // the browser is killed and its profile folder deleted
   assert.match(await b({ action: 'nope' }), /no page is open|no action/)
 })
+
+test('type errors after an edit: the project\'s checker, only the edited files\' errors, slow ones come later', async () => {
+  const { typeNote, typeLate, checkerFor } = await import('../src/checks.js')
+  // Go: go vet is the checker (go.mod found)
+  const dir = project({ 'go.mod': 'module demo\n\ngo 1.21\n', 'a.go': 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Printf("%d\\n", "text")\n}\n', 'b.go': 'package main\n\nfunc other() int {\n\treturn 1\n}\n' })
+  assert.equal(checkerFor(dir, 'a.go').name, 'go vet')
+  assert.equal(checkerFor(dir, 'notes.md'), null) // nothing for this kind of file
+  const s = { root: dir, changed: new Set(['a.go']) }
+  const t0 = Date.now()
+  const note = await typeNote(s, 'a.go', 20_000)
+  assert.match(note, /go vet reports errors in the files you edited/)
+  assert.match(note, /a\.go:6/)
+  console.log(`  go vet on a two-file project: ${Date.now() - t0} ms`)
+  assert.equal(await typeNote({ root: dir, changed: new Set(['b.go']) }, 'b.go', 20_000), '') // another file: its own errors only (none)
+  // too slow for the wait: nothing now, the note comes later
+  const slow = { root: dir, changed: new Set(['a.go']) }
+  assert.equal(await typeNote(slow, 'a.go', 0), null)
+  assert.match(await typeLate(slow, true), /go vet reports errors/)
+  assert.equal(await typeLate(slow), '') // said once
+  // TypeScript: tsc with the project's tsconfig, incremental (the typescript on this machine, if there is one)
+  const tsc = ['/Users/fayaz/.freebuff-pow/node_modules'].find((d) => fs.existsSync(path.join(d, '.bin', 'tsc')))
+  if (tsc) {
+    const ts = project({ 'tsconfig.json': '{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2020","module":"esnext","moduleResolution":"bundler"},"include":["src"]}', 'src/x.ts': 'export const n: number = "no"\n', 'src/y.ts': 'export const ok: number = 1\n' })
+    fs.symlinkSync(tsc, path.join(ts, 'node_modules'))
+    assert.equal(checkerFor(ts, 'src/x.ts').name, 'tsc')
+    const first = Date.now()
+    const out = await typeNote({ root: ts, changed: new Set(['src/x.ts']) }, 'src/x.ts', 60_000)
+    const cold = Date.now() - first
+    assert.match(out, /tsc reports errors/)
+    assert.match(out, /src\/x\.ts\(1,14\): error TS2322/)
+    assert.doesNotMatch(out, /y\.ts/)
+    const again = Date.now()
+    await typeNote({ root: ts, changed: new Set(['src/x.ts']) }, 'src/x.ts', 60_000)
+    console.log(`  tsc: first ${cold} ms, again (incremental) ${Date.now() - again} ms`)
+  }
+})
+
+test('a new function with a name like one that exists, a diff\'s leftovers, tests for new code, a bug fix', async () => {
+  const { closeNames, similarHelper, newFunctions, cleanupFindings, looksLikeBugFix, isTestFile, hasTests } = await import('../src/checks.js')
+  const { repoMap } = await import('../src/repomap.js')
+  assert.ok(closeNames('parseDate', 'parseDates') && closeNames('formatUserName', 'format_user_name') && closeNames('parseDate', 'parseDateString'))
+  assert.ok(!closeNames('parseDate', 'parseUrl') && !closeNames('run', 'runAll') && !closeNames('getUser', 'deleteUser'))
+  const files = {}
+  for (const n of ['a', 'b', 'c', 'd', 'e']) files[`src/${n}.js`] = `export function ${n}Thing() { return ${n}Other() }\nexport function ${n}Other() { return 1 }\n`
+  files['src/dates.js'] = 'export function parseUserDate(text) { return new Date(text) }\n'
+  const dir = project(files)
+  assert.equal(similarHelper(dir, 'src/new.js', ['parseUserDate']), '') // the map isn't built yet: no names, no guess
+  repoMap(dir, 4000)
+  assert.match(similarHelper(dir, 'src/new.js', ['parseUserDates']), /parseUserDates → parseUserDate in src\/dates\.js/)
+  assert.equal(similarHelper(dir, 'src/dates.js', ['parseUserDates']), '') // the same file: not another one
+  assert.deepEqual(newFunctions('x.js', 'function a() {}\n', 'function a() {}\nfunction b() {}\nclass C {}\n'), ['b'])
+  assert.deepEqual(newFunctions('x.test.js', '', 'function t() {}\n'), []) // tests aren't code to test
+  // the leftovers
+  const proj = project({ 'src/app.js': "import { used, unusedOne } from './lib.js'\nexport function go() {\n  return used()\n}\n", 'package-lock.json': '{}\n', 'src/old.js': 'export const a = 1\n' })
+  fs.writeFileSync(path.join(proj, 'src/app.js'), "import { used, unusedOne } from './lib.js'\nexport function go() {\n  console.log('here', 1)\n  // const x = compute(1);\n  // doIt(x);\n  // TODO tidy this\n  return used()\n}\n")
+  fs.writeFileSync(path.join(proj, 'package-lock.json'), '{"a":1}\n')
+  const before = { 'src/app.js': "export function go() {\n  return 1\n}\n", 'package-lock.json': '{}\n' }
+  fs.writeFileSync(path.join(proj, 'src/app.js'), "import { used, unusedOne } from './lib.js'\nexport function go() {\n  console.log('here', 1)\n  // const x = compute(1);\n  // doIt(x);\n  // TODO tidy this\n  return used()\n}\n")
+  const found = cleanupFindings(proj, before, 'add a feature', ['src/app.js', 'package-lock.json']).join('\n')
+  assert.match(found, /src\/app\.js: debug output added/)
+  assert.match(found, /commented-out code/)
+  assert.match(found, /1 TODO\/FIXME added/)
+  assert.match(found, /unused import unusedOne/)
+  assert.match(found, /package-lock\.json: changed, and the request doesn't name it/)
+  assert.deepEqual(cleanupFindings(proj, { 'package-lock.json': '{}\n' }, 'update package-lock.json', ['package-lock.json']), []) // named by the request: fine
+  const clean = project({ 'a.js': 'export const a = 1\n' })
+  fs.writeFileSync(path.join(clean, 'a.js'), 'export const a = 2\nexport const b = a + 1\n')
+  assert.deepEqual(cleanupFindings(clean, { 'a.js': 'export const a = 1\n' }, 'change it', ['a.js']), []) // nothing left behind: nothing said
+  // tests and bug fixes
+  assert.ok(isTestFile('src/a.test.ts') && isTestFile('tests/x.py') && isTestFile('pkg/a_test.go') && !isTestFile('src/latest.js'))
+  assert.ok(looksLikeBugFix('the login crashes when the name is empty') && looksLikeBugFix('Fix the bug') && !looksLikeBugFix('add a dark mode'))
+  assert.equal(hasTests(project({ 'a.js': '1' })), false)
+  assert.equal(hasTests(project({ 'a.js': '1', 'test/a.test.js': '1' })), true)
+})
+
+test('an edit through the tools: the type check\'s note comes with a Go edit, and a similar name with a new function', async () => {
+  const { runTool } = await import('../src/tools.js')
+  const { typeLate } = await import('../src/checks.js')
+  const { repoMap } = await import('../src/repomap.js')
+  const files = { 'go.mod': 'module demo\n\ngo 1.21\n', 'main.go': 'package main\n\nfunc main() {}\n' }
+  for (const n of ['a', 'b', 'c', 'd']) files[`${n}.go`] = `package main\n\nfunc Do${n.toUpperCase()}Thing() int { return 1 }\n`
+  files['dates.go'] = 'package main\n\nfunc ParseUserDate(t string) string { return t }\n'
+  const dir = project(files)
+  repoMap(dir, 4000)
+  const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm() { return true } }
+  const s = { root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true, changed: new Set(['x.go']) }
+  const out = await runTool('write_file', { path: 'x.go', content: 'package main\n\nimport "fmt"\n\nfunc ParseUserDates(t string) {\n\tfmt.Printf("%d\\n", t)\n}\n' }, s)
+  const note = out + (await typeLate(s, true)) // a slow first check comes with a later result
+  assert.match(note, /go vet reports errors/)
+  assert.match(note, /x\.go:6/)
+  assert.match(out + note, /ParseUserDates → ParseUserDate in dates\.go/)
+  assert.ok(s.newFns.has('x.go: ParseUserDates'))
+  const clean = await runTool('write_file', { path: 'y.go', content: 'package main\n\nfunc Unrelated() int { return 2 }\n' }, { ...s, changed: new Set(['y.go']), newFns: undefined })
+  assert.doesNotMatch(clean, /reports errors|Similar names/)
+})

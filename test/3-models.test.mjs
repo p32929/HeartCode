@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { heart, events, project, started, sleep, KEY, MODELS, canPty, config } from './lib.mjs'
+import { spawnSync } from 'node:child_process'
+import { heart, events, project, started, sleep, KEY, MODELS, canPty, config, SANDBOX } from './lib.mjs'
 
 const skip = !MODELS && 'no models (--ui)'
 const FAST = process.env.HEART_TEST_FAST || 'apillmfree/free-ai' // a free model that answered when the run began (run.mjs)
@@ -430,4 +431,16 @@ test('browser: the model opens a page, clicks a button, reads what appeared, and
   assert.ok(calls.includes('open') && calls.includes('click'), `browser calls: ${calls.join(', ')}`)
   assert.match(events(r.out).find((e) => e.type === 'result')?.result ?? '', /PINEAPPLE42/)
   assert.equal(profiles(), before) // closed with the task
+})
+
+test('checks: a type error in the file the model wrote is found by the project\'s checker, and told to it', { skip, timeout: 300_000 }, async () => {
+  if (spawnSync('go', ['version'], { stdio: 'ignore' }).status !== 0) return // no Go here
+  const logs = path.join(SANDBOX, 'types-logs')
+  fs.rmSync(logs, { recursive: true, force: true })
+  const cwd = project({ 'go.mod': 'module demo\n\ngo 1.21\n', 'main.go': 'package main\n\nfunc main() {}\n' })
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'json', '--max-retries', '1', 'Replace main.go with exactly this program, then tell me when it is done:\n\npackage main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Printf("%d\\n", "text")\n}\n'], { cwd, timeout: 280_000, env: { HEART_LOGS: logs } })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  // the first go vet in a new home folder builds Go's cache: slow, so its note comes with a later result or before "done" (the log says it was found)
+  const tools = fs.readdirSync(path.join(logs, 'runs')).map((d) => fs.readFileSync(path.join(logs, 'runs', d, 'tools.log'), 'utf8')).join('\n')
+  assert.match(tools, /\[types\] go vet on main\.go: [1-9]\d* error line/)
 })

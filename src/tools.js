@@ -9,6 +9,7 @@ import { GUIDE_NAMES, guideList, guideText } from './guides.js'
 import path from 'node:path'
 import os from 'node:os'
 import { spawn, execFile, execFileSync } from 'node:child_process'
+import { typeNote, newFunctions, similarHelper } from './checks.js'
 import { applyEdit, closest, trimBlank } from './edit.js'
 import { readJson, HOME, outOfGit, hideSecrets } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
@@ -616,11 +617,13 @@ async function afterWrite(s, rel, old, res) {
       notes.push(`${f.by} formatted ${rel} after the change (the excerpt below is the formatted text).`)
     }
   }
+  let lspSaid = false // a language server answered for this file: it already says the type errors
   if (!s.noLsp) {
     s.ui.spinner(`checking ${rel}`)
     const problems = await diagnose(s, rel, res.text)
     s.ui.stopSpin()
     if (problems) {
+      lspSaid = true
       const n = /reports (\d+) error/.exec(problems)?.[1]
       s.ui.result(n ? `${n} error${n === '1' ? '' : 's'} from the language server` : 'no errors now')
       notes.push(problems)
@@ -633,7 +636,21 @@ async function afterWrite(s, rel, old, res) {
     if (broken) {
       s.ui.result(`it doesn't parse now`, { ok: false })
       notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
+    } else if (!lspSaid && !s.noTypes) {
+      // the project's type checker (checks.js), for the files edited: waited for 1.5 s, later it comes with a later result
+      const types = await typeNote(s, rel).catch(() => null)
+      if (types) {
+        s.ui.result(`type errors in ${rel}`, { ok: false })
+        notes.push(types)
+      }
     }
+  }
+  // functions this edit adds (this message's list is for the tests check), and one like it that exists elsewhere
+  const fresh = newFunctions(rel, old ?? '', res.text)
+  if (fresh.length && !s.isSub) {
+    for (const n of fresh) (s.newFns ??= new Set()).add(`${rel}: ${n}`)
+    const similar = similarHelper(s.root, rel, fresh)
+    if (similar) notes.push(similar)
   }
   if (notes.length) res.note = notes.join('\n')
 }

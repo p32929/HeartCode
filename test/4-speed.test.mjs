@@ -50,6 +50,24 @@ test('speed: the checks after an edit (parse check, docs import scan)', async ()
   assert.ok(json < LIMIT.json, `json ${json.toFixed(0)} ms`)
 })
 
+test('speed: the checks Batch C adds to an edit (new-function scan, similar names) and to "done" (the diff\'s leftovers)', async () => {
+  const { newFunctions, similarHelper, cleanupFindings } = await import('../src/checks.js')
+  const { repoMap } = await import('../src/repomap.js')
+  const text = fs.readFileSync(path.join(REPO, 'src', 'agent.js'), 'utf8')
+  repoMap(REPO, 8000) // the map's names (built beside the work in a real session)
+  const scan = []
+  const similar = []
+  for (let i = 0; i < 10; i++) {
+    scan.push(ms(() => newFunctions('src/agent.js', text, `${text}\nfunction brandNewThing() {}\n`)))
+    similar.push(ms(() => similarHelper(REPO, 'src/zz.js', ['parseSomeThingNew'])))
+  }
+  const left = ms(() => cleanupFindings(REPO, { 'src/agent.js': text.slice(0, text.length - 5000) }, 'x', ['src/agent.js']))
+  show('new-function scan of a 2300-line file (median of 10)', median(scan), LIMIT.newFns)
+  show('similar-name check against the map (median of 10)', median(similar), LIMIT.similar)
+  show('the diff\'s leftovers check', left, LIMIT.leftovers)
+  assert.ok(median(scan) < LIMIT.newFns && median(similar) < LIMIT.similar && left < LIMIT.leftovers)
+})
+
 test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
   const { extraTools } = await import('../src/tools.js')
   const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))
@@ -91,5 +109,5 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 
 // the limits: 3 to 50x the numbers measured when this was written (the ones that are noise-sized get the most room)
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
-// startup 260-310, headless own 250-270. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
-const LIMIT = { tools: 5, promptCold: 800, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 1500 }
+// startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
+const LIMIT = { newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 1500 }

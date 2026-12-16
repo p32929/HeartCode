@@ -53,7 +53,7 @@ How to find your way here (once; keep it in mind):
 
 <!-- On demand: once per conversation (again after compacting), after the first todo list or file change. {{memory}}: set when there's a memory tool. {{noUser}}: nobody can answer questions. -->
 How to make the change (once; keep it in mind):
-1. Bugs: find the root cause with evidence first. Read the whole error and reproduce it. Two fixes failed: investigate again. Three failures of one approach: change the approach.
+1. Bugs: find the root cause with evidence first. Reproduce the bug before you change code (run the failing command, test or page and read the whole error), then run it again after. Two fixes failed: investigate again. Three failures of one approach: change the approach.
    It worked before and doesn't now: first find what changed since it worked (changes tool: versions) and fix or undo that change. Don't rebuild it.
    A fix keeps everything working that the user asked for in this conversation. "Fix it" means all of it works again, not just the last thing they named.
    A failing test or check: fix the code it tests. Change the test only when the test itself is wrong, and say why.
@@ -484,7 +484,7 @@ Keep going now, in new ways. When you're really out of ways, end with the `### R
 
 ## not-done
 
-<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
+<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
 {{#if undeclared}}(You stopped without saying the task is finished. The user asked:
 {{request}}
 Is every part of it done, and checked by you? No: do the rest now with your tools. Yes, or only the user can unblock it: reply with only the `### Result` block (don't write your answer again): the heading, then one line per part, each starting with:
@@ -508,6 +508,10 @@ What earlier messages asked for may be gone. Look at that version (changes tool,
 {{#if broken}}(Not done: HeartCode opened {{page}} in a real browser itself, and it doesn't work:
 {{broken}}
 This is what the user gets, whatever your own checks said. Look at the screenshots ({{shots}}) with read_file. Find the cause in the code, fix it, then run the same check yourself: {{command}} (it exits 0 when it passes). Checking values in the page (state, variables) doesn't prove it works; what's on the screen does.){{/if}}
+{{#if cleanup}}(Before you say done, your changes leave this behind:
+{{cleanup}}
+Remove what is debug output, commented-out code, a TODO you added, an unused import, or a file the task didn't need. Keep what is on purpose, and say why in your answer. Then reply.){{/if}}
+{{#if tests}}(This project has tests, and {{tests}} without touching a test file. Add a test that covers it and run it, or say in your answer why none is needed. Then reply.){{/if}}
 {{#if early}}(You named a next step but didn't take it. If the task isn't done, do the rest now with your tools. If it is done and checked, reply with the final result only.){{/if}}
 
 ## review
@@ -651,6 +655,24 @@ Steps not done:
 (Docs for {{package}}@{{version}}, the version installed here, are saved in {{file}}: read_file it and use this version's API, not what you remember.{{#if changes}} Changed since your training:
 {{changes}}{{/if}}{{#if examples}}
 Find a working example before you write more against it: {{examples}}.{{/if}})
+
+## reproduce-first
+
+<!-- Added to the first successful edit of a message that looks like a bug fix, when nothing was run before it that shows the bug. Once a message. -->
+(This looks like a bug fix and you changed code before running anything that shows the bug. Next: run the failing command, test or page and read the error, so you know your change fixes that, then run it again after the change. If you can't reproduce it here, say why.)
+
+## type-errors
+
+<!-- Added to an edit's result (or the next tool result, when the checker was slow) when the project's type checker reports errors in the files edited this message. {{checker}}: its name; {{errors}}: its lines for those files; {{more}}: how many more, or empty. -->
+({{checker}} reports errors in the files you edited:
+{{errors}}{{#if more}}
+{{more}}{{/if}}
+Fix them before you go on, unless one was there before your change.)
+
+## similar-helper
+
+<!-- Added to an edit's result when a new top-level function has a name close to one in another file (from the project map). {{found}}: "new → existing in file", up to three, separated by "; ". -->
+(Similar names already exist: {{found}}. If one does what you need, call it instead of writing a new one, and remove yours.)
 
 ## same-error
 

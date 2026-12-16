@@ -73,3 +73,12 @@ export function repoMap(root, chars = 8000, listed) {
   const left = ranked.length - lines.length
   return lines.length ? lines.join('\n') + (left ? `\n(${left} more file${left === 1 ? '' : 's'}: list_files and read_file outline)` : '') : ''
 }
+
+// The names the map has read so far (repoMap fills it): [{ file, name }] of what other files can use, from the cache
+// alone: no disk, no git. Empty until the first map is built.
+export function knownNames(root) {
+  const out = []
+  const prefix = root.replace(/[\\/]+$/, '') + path.sep
+  for (const [abs, info] of cache) if (abs.startsWith(prefix)) for (const n of info.names) if (n.open === 2) out.push({ file: abs.slice(prefix.length).split(path.sep).join('/'), name: n.name })
+  return out
+}

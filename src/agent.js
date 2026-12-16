@@ -26,6 +26,7 @@ import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage, limitsOf } from './usage.js'
 import { repoMapLater } from './repomap.js'
+import { typeLate, cleanupFindings, newFunctions, isTestFile, hasTests, looksLikeBugFix } from './checks.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { closeBrowser } from './browser.js'
@@ -1144,7 +1145,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0 })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, testNudged: false, reproNudged: false })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1577,6 +1578,11 @@ async function runNative(s, task, images, signal) {
             const n = (s.spots ??= new Map()).set(spot, (s.spots.get(spot) ?? 0) + 1).get(spot)
             if (n === 3) out += `\n\n${prompt('agent/same-spot', { file: String(args.path), line: at })}`
           }
+          // a bug fix edited without anything run that shows the bug: asked once to reproduce it first (it may say why it can't)
+          if (args.path && !s.reproNudged && !s.isSub && !isTestFile(String(args.path)) && !DOC_FILE.test(String(args.path)) && looksLikeBugFix(s.task) && !(s.ran ?? []).slice(s.ranAt ?? 0).some((r) => !r.look)) {
+            s.reproNudged = true
+            out += `\n\n${prompt('agent/reproduce-first')}`
+          }
           if (args.path) s.changed.add(String(args.path))
           docsStart(s, args)
         } else if (CHECKS.has(name)) {
@@ -1622,7 +1628,7 @@ async function runNative(s, task, images, signal) {
       const msg = { role: 'tool', tool_call_id: call.id, content: fitResult(s, name, out, s.chat.outputs?.[call.id]) }
       if (args && !refused && !failed(out)) msg.content += guidesFor(s, name) // the fuller guidance for this kind of work, the first time
       if (s.nudge) (msg.content += `\n\n${s.nudge}`), (s.nudge = null) // the orchestrator's watch: quiet too long
-      msg.content += docsReady(s)
+      msg.content += docsReady(s) + (await typeLate(s))
       if (name === 'read_file' && args && !args.start_line && !args.end_line && !failed(out)) replaceCopy(s, args.path, msg)
       s.messages.push(msg)
       s.onEvent?.({ type: 'tool', id: call.id, name, output: out, model: `${client.provider}/${client.model}` })
@@ -1922,6 +1928,12 @@ export async function notDone(s, signal, again, reply = '') {
     log('task', `finished with changes not checked since (${changed.join(', ')}); asking for a check`)
     return prompt('agent/not-done', { unchecked: changed.join(', ') })
   }
+  // type errors the checker found after the edit that answered late (checks.js): said before it's called done
+  const late = (await typeLate(s, true)).trim()
+  if (late) {
+    log('task', 'type errors from the checker came late; told before done')
+    return late
+  }
   // says it made files that aren't there
   const missing = missingFiles(s.root, reply)
   if (missing.length) {
@@ -1936,6 +1948,26 @@ export async function notDone(s, signal, again, reply = '') {
       s.shrunkTold = true
       log('task', `files much smaller than before: ${note}`)
       return prompt('agent/not-done', { shrunk: note })
+    }
+  }
+  // what the diff leaves behind (debug prints, commented-out code, TODOs, unused imports, files the request never named):
+  // told once a message, and only when something was found
+  if (!s.isSub && !s.cleanedUp && changed.length && s.ui.permission !== 'plan') {
+    s.cleanedUp = true
+    const found = cleanupFindings(s.root, s.chat.turns.at(-1)?.files, s.task, changed)
+    if (found.length) {
+      log('task', `the diff leaves behind: ${found.join('; ')}`)
+      return prompt('agent/not-done', { cleanup: found.map((f) => `- ${f}`).join('\n') })
+    }
+  }
+  // new code, or a bug fixed, in a project that has tests, and no test file touched: asked once (it may say why none is needed)
+  if (!s.isSub && !s.testNudged && changed.length && s.ui.permission !== 'plan' && !changed.some(isTestFile)) {
+    const code = changed.filter((f) => !DOC_FILE.test(f))
+    const wrote = [...(s.newFns ?? [])]
+    if (code.length && (wrote.length || looksLikeBugFix(s.task)) && hasTests(s.root)) {
+      s.testNudged = true
+      log('task', `changed code without touching a test (${wrote.length ? `new: ${wrote.join(', ')}` : 'a bug fix'}); asking once`)
+      return prompt('agent/not-done', { tests: wrote.length ? `you added ${wrote.slice(0, 4).join('; ')}` : `this looks like a bug fix (${code.slice(0, 4).join(', ')})` })
     }
   }
   // web pages it changed (or that use what it changed): HeartCode opens them in a browser itself, once

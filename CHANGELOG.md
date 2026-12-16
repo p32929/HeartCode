@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.209 (2026-12-16)
+
+- **The model checks its own work (Batch C, part 1)**, each only when its condition is met:
+  - **Type errors after an edit (23)**: the project's own checker runs on the file just edited, found from its files: `tsc` with the project's tsconfig (incremental, its build info in the temp folder), `cargo check`, `go vet`, `pyright` or `mypy` when installed. Only the errors in the files edited this message come back, in the edit's result next to the parse check. Not waited for more than 1.5 s: a slower check comes with the next tool result, or before "done". Skipped when a language server already answered for that file. Measured: go vet 2.9 s cold, tsc 2.2 s the first time and 0.6 s after (incremental); nothing is added to an edit unless a checker is found.
+  - **A helper like it exists (25)**: a new top-level function whose name is close to one in another file (the same words, from the project map: `parseUserDates` and `parseUserDate`) gets a note in the edit's result. 1 ms.
+  - **A cleanup check before "done" (26)**: debug prints, commented-out code, a TODO or unused import the model added, and lock files or build output changed without the request naming them. Sent back once, only when something was found; 2 ms.
+  - **Tests for new code (27)**: in a project that has tests, a new function or a bug fix with no test file touched: asked once (it may say why none is needed).
+  - **Reproduce first (21)**: for a message that looks like a bug fix, the first edit before anything was run gets a note to run the failing command or test first (the code guide says it too). Once a message.
+  Added time per message: none; per edit: 7 ms for a big file's new-function scan, up to 1.5 s only when a type checker exists and is slow.
+
 ## 0.1.208 (2026-12-16)
 
 - **Faster per message, nothing waits on git or the project map any more**: the system prompt's build took 150-630 ms
