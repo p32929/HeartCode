@@ -937,3 +937,17 @@ test('a chore goes to the next model when the cheapest can not be reached, endin
   const alone = { client: { provider: 'p', model: 'me' }, engineFor, team: () => [{ provider: 'p', model: 'down', context: 9e4 }] }
   assert.equal(await chore(alone, 'x', []), 'by me')
 })
+
+test('a lesson from a fixed mistake is saved as a global memory, written by the cheap model (it was never saved before: a missing line)', async () => {
+  const { learnFromFixes } = await import('../src/agent.js')
+  const { Memory } = await import('../src/memory.js')
+  const dir = project()
+  const engineFor = async (t) => ({ client: { model: t.model, chat: async () => ({ content: '1. Run npm ci, not npm install, in CI builds of this repo.\n2. scope: project' }) } })
+  const steps = []
+  const s = { root: dir, memory: new Memory(dir), client: { provider: 'p', model: 'big' }, ui: { step: (...a) => steps.push(a) }, engineFor, team: () => [{ provider: 'p', model: 'cheap', price: { input: 0, output: 0 }, context: 9e4 }] }
+  await learnFromFixes(s, [{ error: 'npm: ERR! code EUSAGE', context: 'npm install' }], undefined, { task: 'fix the CI' })
+  const note = s.memory.list().find((n) => n.tags.includes('lesson'))
+  assert.match(note.description, /npm ci/)
+  assert.equal(note.scope, 'project')
+  assert.match(steps[0][1], /npm ci/)
+})

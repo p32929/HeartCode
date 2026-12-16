@@ -158,9 +158,9 @@ export class Session {
     // as text) instead of summarizing: so it's told what it is, and a reply that isn't a summary
     // is asked for again once; then the compaction fails (the conversation is trimmed instead).
     const request = (extra) => prompt('compact/summarize', { conversation: cut(), focus, branch: false, files: '' }) + extra
-    const side = await choreClient(this, Math.ceil(Math.min(conversation.length, room) / 3.5 * (strat.ratio ?? 1)) + 2000) // the summary: a cheap, fast model with room for it
+    const need = Math.ceil(Math.min(conversation.length, room) / 3.5 * (strat.ratio ?? 1)) + 2000 // the summary: a cheap, fast model with room for it, then this one
     const send = (extra) =>
-      side.chat({ messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request(extra) }] }, { signal })
+      choreAsk(this, 'compact', { messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request(extra) }] }, signal, need)
     const ask = (extra = '') => send(extra)
     let summary = notSummary((await ask()).content)
     if (!summary) {
@@ -566,7 +566,7 @@ export class Session {
     const text = conversation.length > room ? `[… the earliest part is cut]\n${conversation.slice(-room)}` : conversation
     const request = prompt('compact/summarize', { conversation: text, files: files.join(', '), branch: true, focus: '' })
     const messages = [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request }]
-    const summary = notSummary((await (await choreClient(this, Math.ceil(request.length / 3))).chat({ messages }, { signal })).content)
+    const summary = notSummary((await choreAsk(this, 'compact', { messages }, signal, Math.ceil(request.length / 3))).content)
     if (!summary) throw new Error('the model did not write a summary')
     return summary
   }
@@ -1874,7 +1874,7 @@ async function noteRun(s, name, args, out, signal) {
 // model writes the rule from the error; a near-duplicate lesson is skipped. Recall is automatic
 // (memory.relevant attaches matching notes to a later message).
 // unsolved: it blocked a task that wasn't done (the rule: what to know or try first); task: what was asked (found by it later).
-async function learnFromFixes(s, fixed, signal, { unsolved = false, task = '' } = {}) {
+export async function learnFromFixes(s, fixed, signal, { unsolved = false, task = '' } = {}) {
   for (const { error, context } of fixed.slice(0, 5)) {
     const tags = [runTool_(context ?? error) || 'general'] // the tool it came from (npm, python3, cargo…)
     const near = s.memory.search(`tag:lesson ${tags.join(' ')}`).find((n) => n.body.toLowerCase().includes(error.replace(/^[^:]*:\s*/, '').toLowerCase().slice(0, 30)))
@@ -1882,17 +1882,9 @@ async function learnFromFixes(s, fixed, signal, { unsolved = false, task = '' } 
     let rule = ''
     let scope = 'global'
     try {
-      // a client of its own (the same model): not the one the task is using, its state stays the task's
-      const client = await choreClient(s) // the cheap model: a client of its own, not the one the task is using
-      const was = client.purpose
-      client.purpose = 'lesson'
-      let reply
-      try {
-        reply = await client.chat({ messages: [{ role: 'user', content: prompt('agent/lesson', { error, unsolved, task: clip(task, 300) }) }] }, { signal })
-      } finally {
-        client.purpose = was
-      }
+      const reply = await choreAsk(s, 'lesson', { messages: [{ role: 'user', content: prompt('agent/lesson', { error, unsolved, task: clip(task, 300) }) }] }, signal) // the cheap model, on a client of its own
       if (/^\W*none\b/i.test(reply.content.trim())) continue // not a lesson worth keeping
+      const said = reply.content.trim().split('\n').filter((l) => l.trim()) // (this line went missing in 0.1.72: no lesson was ever saved)
       rule = (said.find((l) => !/^\s*\W*scope\s*:/i.test(l)) ?? '').replace(/^\s*(?:\d+[.)]|[-*])\s*/, '').replace(/^["'\s-]+|["']+$/g, '').slice(0, 200)
       if (/scope\s*:\W*project/i.test(said.join('\n'))) scope = 'project'
     } catch (e) {
@@ -2214,7 +2206,7 @@ export function reviewersOf(s) {
 // less and don't wait for it. This model's own client when none fits or the other can't be reached.
 export function choreModels(s, need = 0, tools = false) {
   const own = { provider: s.client.provider, model: s.client.model }
-  const ok = (x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`) && !failedTest(x) && !unreliable(x)
+  const ok = (x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`) && !s.choreBad?.has(`${x.provider}/${x.model}`) && !failedTest(x) && !unreliable(x)
   const by = (s.team?.() ?? []).filter(ok).sort((a, b) => costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9)).slice(0, 3) // three at most, then this model
   return [...by, { ...own, self: true }]
 }
@@ -2236,19 +2228,32 @@ export async function choreClient(s, need = 0, tools = false) {
   return s.client
 }
 
-// A chat request as a chore: the cheap models in turn, then this one; null (logged) when all fail: a chore is never worth stopping for
-export async function chore(s, purpose, messages, signal, need = 0) {
+// A chat request as a chore: the cheap models in turn, then this one (one that fails is left out for the rest of the session);
+// its reply, or throws the last failure when all fail
+export async function choreAsk(s, purpose, body, signal, need = 0) {
+  let last
   for (const t of choreModels(s, need)) {
     try {
       const client = await choreClientOf(s, t)
       client.purpose = purpose
-      return (await client.chat({ messages }, { signal })).content.trim()
+      return await client.chat(body, { signal })
     } catch (e) {
       if (e.name === 'AbortError' || signal?.aborted) throw e
+      last = e
+      if (!t.self) (s.choreBad ??= new Set()).add(`${t.provider}/${t.model}`)
       log('chore', `${purpose} by ${t.model} failed: ${e.message}`)
     }
   }
-  return null
+  throw last
+}
+// …as text; null (logged) when all fail: a chore is never worth stopping for
+export async function chore(s, purpose, messages, signal, need = 0) {
+  try {
+    return (await choreAsk(s, purpose, { messages }, signal, need)).content.trim()
+  } catch (e) {
+    if (e.name === 'AbortError' || signal?.aborted) throw e
+    return null
+  }
 }
 
 // The user's correction ("no, don't use tabs", "always run the linter") is saved as a project memory, from their
