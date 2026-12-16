@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.196 (2026-12-16)
+
+- **/context shows where the tokens go, and the prompts are shorter**: the system prompt by section (system rules,
+  instructions, project map, how to call, check commands, skills, team), each tool's definition, and the
+  conversation, as compact bars. Then trimmed with it, no rule's meaning removed: long tool descriptions (todo,
+  ask_user, lsp, run_command, memory, guide, web_fetch, changes…), the guide list, the orchestrator and helper texts.
+  Measured (estimated tokens, the main agent): system prompt 642 → 627 (orchestrator mode 930 → 894), tool
+  definitions 4328 → 4127.
+
 ## 0.1.195 (2026-12-16)
 
 - **A batch tool for models that take one tool call per reply**: only offered when the model's provider has

@@ -696,23 +696,23 @@ const howToCall = (s) => {
   const defs = [...TOOL_DEFS, ...extraTools(s)].filter((f) => seen.includes(f.name) && allowed(s, f.name))
   return defs.length ? prompt('agent/how-to-call', { examples: defs.map((d) => exampleCall(d)).join('\n') }) : ''
 }
-const SYSTEM = (s) => {
-  if (s.ownSystem) return [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n') // --system-prompt: only the program's
+// The system prompt in its parts: [name, text] (/context shows each one's size)
+export const systemParts = (s) => {
+  if (s.ownSystem) return [['program', [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n')]] // --system-prompt: only the program's
   const instructions = userInstructions(s.root)
   return [
-    prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' }), // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
-    instructions && prompt('agent/instructions', { instructions }),
-    mapOf(s),
-    howToCall(s),
-    checksOf(s),
-    ...[...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill), // skills that say how to work (use: always), with the files they bring
-    !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s)), // the orchestrator doesn't pick models: HeartCode does
-    s.isSub && prompt('agent/subagent'),
-    s.appendSystem && prompt('agent/instructions', { instructions: s.appendSystem, caller: true }),
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+    ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
+    ['instructions', instructions && prompt('agent/instructions', { instructions })],
+    ['project map', mapOf(s)],
+    ['how to call', howToCall(s)],
+    ['check commands', checksOf(s)],
+    ['skills', [...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill).join('\n\n')], // skills that say how to work (use: always), with the files they bring
+    ['team', !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s))], // the orchestrator doesn't pick models: HeartCode does
+    ['helper', s.isSub && prompt('agent/subagent')],
+    ['caller', s.appendSystem && prompt('agent/instructions', { instructions: s.appendSystem, caller: true })],
+  ].filter(([, t]) => t)
 }
+const SYSTEM = (s) => systemParts(s).map(([, t]) => t).join('\n\n')
 
 // The helpers you ticked on Your models (jobs: what for), best-ranked first; null when none are.
 export const helpersOf = (team) => (team.some((t) => t.jobs) ? team.filter((t) => t.jobs) : null)
@@ -2252,5 +2252,7 @@ export function contextReport(s) {
   ]
   const total = list.reduce((a, p) => a + p.tokens, 0)
   const window = s.strat?.context ?? 0
-  return { total, window, compactAt: Math.round(window * COMPACT_SHARE), counted: s.counted?.tokens ?? 0, parts: list, biggest: pieces.sort((a, b) => b.tokens - a.tokens).slice(0, 5) }
+  const system = systemParts(s).map(([name, text]) => ({ name, tokens: tok(text) }))
+  const each = tools.map((f) => ({ name: f.name, tokens: tok({ type: 'function', function: f }) })).sort((a, b) => b.tokens - a.tokens)
+  return { total, window, compactAt: Math.round(window * COMPACT_SHARE), counted: s.counted?.tokens ?? 0, parts: list, system, tools: each, biggest: pieces.sort((a, b) => b.tokens - a.tokens).slice(0, 5) }
 }
