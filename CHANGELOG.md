@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.187 (2026-12-16)
+
+- **Read a file by what's in it**: read_file takes symbol (just that function, class or method: its lines,
+  found by name) or outline: true (what the file declares, with line numbers), for JS/TS, Python, Go, Rust,
+  Java/Kotlin/C#/Swift, Ruby, PHP and C/C++ (line patterns, no parser). A big file read whole comes with its
+  outline, so the model goes on by name instead of 400 lines at a time.
+
 ## 0.1.186 (2026-12-16)
 
 - **Prompt caching asked of every provider**: each request marks where the part that stays the same ends

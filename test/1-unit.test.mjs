@@ -168,3 +168,21 @@ test('old tool output: cut once the model has moved on (10 turns), a few at a ti
   trimOldResults(s)
   assert.equal(s.messages.filter((m) => m.role === 'tool' && m.content === big).length, 2, 'the newest are kept whole')
 })
+
+test('read a file by symbol or outline: JS, Python, Go, Rust', async () => {
+  const { readFileTool } = await import('../src/tools.js')
+  const dir = project({
+    'a.js': 'export function one() {\n  return 1\n}\nclass K {\n  two(x) {\n    if (x) {\n      return 2\n    }\n  }\n}\n',
+    'b.py': 'class S:\n    def load(self):\n        return 1\n\ndef helper():\n    return 2\n',
+    'c.go': 'package m\nfunc (s *T) Start() error {\n\treturn nil\n}\n',
+    'd.rs': 'impl P {\n    pub fn new() -> Self {\n        P {}\n    }\n}\n',
+  })
+  const r = (f, o) => readFileTool(dir, f, undefined, undefined, 400, o)
+  assert.match(r('a.js', { symbol: 'two' }), /\(a\.js: two is lines 5-9/)
+  assert.match(r('a.js', { outline: true }), /1\| export function one[\s\S]*4\| class K[\s\S]*5\| two\(x\)/)
+  assert.match(r('b.py', { symbol: 'load' }), /lines 2-3/)
+  assert.match(r('b.py', { symbol: 'S' }), /lines 1-3/)
+  assert.match(r('c.go', { symbol: 'Start' }), /lines 2-4/)
+  assert.match(r('d.rs', { symbol: 'new' }), /lines 2-4/)
+  assert.match(r('b.py', { symbol: 'nope' }), /^error: no "nope".*load/)
+})

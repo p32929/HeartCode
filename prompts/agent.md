@@ -153,7 +153,7 @@ Reply now, without tools: what did you do, and what is the result? Say what is u
 
 ## tool-read_file
 
-Read a file. Returns numbered lines. For part of a big file, give start_line and end_line.
+Read a file. Returns numbered lines. For part of a big file, give start_line and end_line; for one function, class or method, its name in symbol; outline: true lists what the file declares, with line numbers (a big file read whole comes with its outline).
 
 ## tool-search
 

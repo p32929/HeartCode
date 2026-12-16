@@ -27,6 +27,7 @@ import { formatFile } from './format.js'
 import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
+import { outline, symbolRange, langOf } from './outline.js'
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
 
@@ -220,7 +221,9 @@ export function folderView(root, rel = '', limit = 200) {
 const isBinary = (buf) => buf.subarray(0, 8000).includes(0)
 export const numberLines = (lines, from = 1) => lines.map((l, i) => `${from + i}| ${l}`).join('\n')
 
-export function readFileTool(root, p, start, end, maxLines = 400) {
+// symbol: just that function, class or method (its lines, by name); outline: what the file declares, a line
+// each with its number. A big file cut at maxLines: its outline comes with it, to go on by name or line.
+export function readFileTool(root, p, start, end, maxLines = 400, { symbol, outline: wantOutline } = {}) {
   const abs = resolveIn(root, p, true)
   const rel = path.relative(root, abs)
   if (!fs.existsSync(abs)) {
@@ -231,12 +234,27 @@ export function readFileTool(root, p, start, end, maxLines = 400) {
   if (fs.statSync(abs).isDirectory()) return fs.readdirSync(abs).join('\n') || '(empty directory)'
   const buf = fs.readFileSync(abs)
   if (isBinary(buf)) return `${rel} is a binary file (${buf.length} bytes)`
-  const lines = buf.toString('utf8').split('\n')
+  const text = buf.toString('utf8')
+  const lines = text.split('\n')
+  if (wantOutline || symbol) {
+    if (!langOf(abs)) return `error: no outline for this kind of file (${path.extname(abs) || 'no extension'}): read it by start_line and end_line`
+    const all = outline(text, abs)
+    if (wantOutline) return all.length ? `${rel}: ${lines.length} lines\n${all.map((x) => `${x.line}| ${x.text}`).join('\n')}` : `${rel}: ${lines.length} lines, nothing declared found: read it by start_line and end_line`
+    const name = String(symbol).trim().split(/[.#:]+/).pop()
+    const range = symbolRange(text, abs, name)
+    if (!range) {
+      const near = all.filter((x) => x.name.toLowerCase().includes(name.toLowerCase())).slice(0, 8)
+      return `error: no "${name}" declared in ${rel}${near.length ? `. Close: ${near.map((x) => `${x.name} (line ${x.line})`).join(', ')}` : all.length ? `. It declares: ${all.slice(0, 20).map((x) => x.name).join(', ')}` : ''}`
+    }
+    return numberLines(lines.slice(range[0] - 1, range[1]), range[0]) + `\n(${rel}: ${name} is lines ${range[0]}-${range[1]} of ${lines.length})`
+  }
   const s = Math.max(1, Number(start) || 1)
   let e = Math.min(lines.length, Number(end) || lines.length, s + maxLines - 1)
   // long lines: stop at a line before the result would be cut (12k characters), and say where
   for (let i = s - 1, n = 0; i < e; i++) if ((n += lines[i].length + 8) > 11_000) e = Math.max(s, i)
-  const more = e < lines.length ? `\n… (${lines.length} lines total; read with start_line=${e + 1} for more)` : ''
+  // cut: where to go on, and (for a big file read from its start) what's in it, to go on by name
+  const map = e < lines.length && !start && !end ? outline(text, abs) : []
+  const more = e < lines.length ? `\n… (${lines.length} lines total; read with start_line=${e + 1} for more${map.length ? ', or one thing with symbol' : ''})${map.length ? `\nOutline (line| what):\n${map.filter((x) => x.line > e).slice(0, 80).map((x) => `${x.line}| ${x.text}`).join('\n')}` : ''}` : ''
   return numberLines(lines.slice(s - 1, e), s) + more
 }
 
@@ -750,7 +768,7 @@ const int = { type: 'integer' }
 const obj = (properties, required = []) => ({ type: 'object', properties, required })
 // (descriptions read each time: a project's own prompts and the settings page's edits apply at once)
 export const TOOL_DEFS = [
-  { name: 'read_file', get description() { return prompt('agent/tool-read_file') }, parameters: obj({ path: str, start_line: int, end_line: int }, ['path']) },
+  { name: 'read_file', get description() { return prompt('agent/tool-read_file') }, parameters: obj({ path: str, start_line: int, end_line: int, symbol: str, outline: { type: 'boolean' } }, ['path']) },
   { name: 'search', get description() { return prompt('agent/tool-search') }, parameters: obj({ query: str, path: str }, ['query']) },
   { name: 'changes', get description() { return prompt('agent/tool-changes') }, parameters: obj({ path: str, all: { type: 'boolean' }, versions: { type: 'boolean' }, version: int }) },
   { name: 'list_files', get description() { return prompt('agent/tool-list_files') }, parameters: obj({ path: str, filter: str }) },
@@ -1821,7 +1839,7 @@ async function tool(name, args, s, signal, id) {
     }
     switch (name) {
       case 'read_file':
-        return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line)
+        return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line, 400, { symbol: args.symbol, outline: args.outline === true || args.outline === 'true' })
       case 'list_files': {
         if (args.path !== undefined && args.path !== '' && !args.filter) {
           const v = folderView(root, String(args.path))
