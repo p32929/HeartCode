@@ -822,7 +822,7 @@ export const systemParts = (s) => {
     ['check commands', checksOf(s)],
     ['installing', installOf(s)],
     ['skills', [...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill).join('\n\n')], // skills that say how to work (use: always), with the files they bring
-    ['team', !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s))], // the orchestrator doesn't pick models: HeartCode does
+    ['team', !s.isSub && (s.orchestrator ? prompt('agent/orchestrator', { brief: !s.ui.noUser }) : teamPrompt(s))], // the orchestrator doesn't pick models: HeartCode does
     ['helper', s.isSub && prompt('agent/subagent')],
     ['caller', s.appendSystem && prompt('agent/instructions', { instructions: s.appendSystem, caller: true })],
   ].filter(([, t]) => t)
@@ -1578,7 +1578,7 @@ async function runNative(s, task, images, signal) {
       // refused one is easily taken for refused too), once a message; not a helper's (its job is its plan)
       const planFirst = !s.isSub && !s.ownSystem && (!s.planAsked || s.planHeldIn === res) && EDITS.has(name) && args && allowed(s, name) && ui.permission !== 'plan' && !s.todoTouched && !(s.chat.todos ?? []).some((t) => t.status !== 'completed')
       if (planFirst) Object.assign(s, { planAsked: true, planHeldIn: res })
-      const refused = planFirst ? prompt('agent/plan-first', { file: String(args.path ?? args.file ?? 'the file') }) : pre ? (pre.refused ?? null) : !together.has(call.id) && args && allowed(s, name) ? guard.before(name, args) : null
+      const refused = planFirst ? prompt('agent/plan-first', { file: String(args.path ?? args.file ?? 'the file'), brief: !ui.noUser }) : pre ? (pre.refused ?? null) : !together.has(call.id) && args && allowed(s, name) ? guard.before(name, args) : null
       let out = refused ?? (askedWith.has(call.id) ? 'Asked together with the first ask_user call of this reply: its result has this answer too.' : pre ? await pre.running : together.has(call.id) ? await together.get(call.id) : !allowed(s, name) ? `error: the tool ${name} is not allowed here` : args ? await runTool(name, args, s, signal, call.id) : (s.badCalls?.get(call.id) ?? 'error: the tool arguments were not valid JSON'))
       if (s.mended?.has(call.id) && !failed(out)) out += `\n(HeartCode mended this call: ${s.mended.get(call.id).join('; ')}. Call it that way next time.)`
       if (!refused && args) out += guard.after(name, args, out)

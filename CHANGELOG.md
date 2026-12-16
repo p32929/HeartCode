@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.219 (2026-12-16)
+
+- **A brief before building something new (32)**: when you ask for something new (an app, a site, a feature of some size) and don't say to just build it, the model calls the new `brief` tool with a short brief (what it is, what it does, how it looks or is used, the stack, what is left out). You see it in a picker: **Build it** (Enter) or **Change it** (type what to change; the model rewrites the brief and asks again). Esc, or no answer in 30 seconds, goes on as written. It is a tool call, so it adds no time before the first request, and nothing is sent when the task isn't something new. The tool exists only in a person's session: not headless (`-p`), not in a helper, not with `--system-prompt`; in headless mode the model decides as before. The orchestrator shows the brief before it starts its jobs. The first file change without a plan also reminds a model that forgot it. Logged as `[brief]`.
+
 ## 0.1.218 (2026-12-16)
 
 - **Files are read ahead while the model thinks (35)**: when a message starts, beside the request (queued after it is on its way, never awaited), HeartCode picks the files it most likely needs: the files changed so far in the chat, and the files whose path words (3 points each) or declared names from the project map (2 points each) match the words of your request, 10 at most, up to 256 KB each. They are read (list, stat and read, with promises) into the session's file cache, the one the snapshot after a command uses too. `read_file` takes the text from there when the file is unchanged (same modified time and size), else from the disk as before. Measured on this repo: the call costs 2.6 ms on the event loop, the background work 25 ms for 9 files, and `read_file` of an 8 KB file takes 0.1 ms from the disk and 0.1 ms from the cache: on a local disk the gain is small (the operating system's cache already holds a file just read); it shows where reads are slow (a network drive, an antivirus scan on Windows) and in the snapshot after a command. Logged as `[ahead] N files read ahead`.

@@ -981,6 +981,8 @@ export function extraTools(s) {
     const can = handoffAbilities(s.myAbilities(), s.team())
     if (can.length) out.push({ name: 'handoff', get description() { return prompt('agent/tool-handoff', { abilities: can.map((a) => `- ${a}: ${ABILITIES[a].can}`).join('\n') }) }, parameters: obj({ ability: { type: 'string', enum: can }, prompt: str, files: { type: 'array', items: str }, save_as: str }, ['ability', 'prompt']) })
   }
+  // a short brief of what's about to be built, for the user to approve or change first (a person's session only)
+  if (!s.isSub && !s.ownSystem && !s.ui?.noUser) out.push({ name: 'brief', get description() { return prompt('agent/tool-brief') }, parameters: obj({ brief: str }, ['brief']) })
   // a real browser, no packages (browser.js); the tool is always there, and says so when there's no Chrome
   if (!s.ownSystem) out.push({ name: 'browser', get description() { return prompt('agent/tool-browser') }, parameters: obj({ action: { type: 'string', enum: ['open', 'click', 'type', 'read', 'screenshot', 'console', 'wait', 'close'] }, url: str, text: str, selector: str, submit: { type: 'boolean' }, seconds: { type: 'number' } }, ['action']) })
   // several lookups in one call, for a model whose provider takes one tool call per reply (the noParallel quirk)
@@ -1395,6 +1397,26 @@ export async function askUser(s, args) {
     return `The user answered: ${answers[0]}`
   }
   return `The user answered:\n${qs.map((q, i) => `- ${q.question} → ${answers[i]}${said[i].auto ? ` (${why}: your recommended one)` : ''}`).join('\n')}`
+}
+
+// The brief before building something new: the user approves it or says what to change (Esc: go on as written, nobody
+// answering for ASK_WAIT seconds: the same). The model gets the answer and writes nothing until it has it.
+export async function briefTool(s, args) {
+  const brief = String(args.brief ?? '').trim()
+  if (!brief) return 'error: write the brief in "brief"'
+  if (s.ui.noUser || s.isSub) return prompt('agent/no-answer')
+  s.briefed = true
+  s.ui.stopSpin()
+  const go = { label: 'Build it', desc: 'approve the brief' }
+  const own = { label: 'Change it', desc: 'type what to change', own: true }
+  const got = await s.ui.pick('Build from this brief?', [go, own], { body: brief, auto: { item: go, secs: ASK_WAIT, say: 'the brief is approved' } })
+  const list = [got].flat().filter(Boolean)
+  let text = ''
+  if (list.some((x) => x.own)) text = own.text?.trim() || ((await s.ui.ask(`${c.bold('Change')} ${c.dim('›')} `))?.trim() ?? '')
+  log('brief', brief, text || (list.length ? 'approved' : 'no answer'))
+  if (text) return `The user wants the brief changed: ${text}\nChange it that way, call brief again with the new one, and wait for the approval before building.`
+  if (s.ui.autoPicked) return `Nobody answered in ${ASK_WAIT} seconds, so the brief counts as approved. Build it.`
+  return list.length ? 'The user approved the brief. Build it.' : 'The user closed the brief without an answer: go on as written.'
 }
 
 async function webTool(s, name, args, signal) {
@@ -2070,6 +2092,8 @@ async function tool(name, args, s, signal, id) {
       case 'handoff':
         if (s.isSub || !s.handOff) return 'error: there is no handoff here. Do it yourself.'
         return await s.handOff(args, signal)
+      case 'brief':
+        return await briefTool(s, args)
       case 'agent':
         if (s.isSub) return 'error: a helper can\'t start helpers. Do the job yourself.' // hidden from helpers; a call anyway would nest without end
         return await s.subagent(args, signal, id)

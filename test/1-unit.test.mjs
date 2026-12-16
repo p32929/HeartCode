@@ -969,3 +969,20 @@ test('read ahead: the files a request most likely needs are read into the cache 
   fs.writeFileSync(path.join(dir, 'src/cart.js'), 'export const addToCart = 22222222\n') // changed on disk: its entry is no longer used
   assert.match(readFileTool(dir, 'src/cart.js', undefined, undefined, 400, { cached: s.fileCache }), /22222222/)
 })
+
+test('the brief: shown to approve or change before building something new; the tool is there for a person, not headless or a helper', async () => {
+  const { briefTool, extraTools } = await import('../src/tools.js')
+  const ui = (pick, ask = async () => '') => { const u = { noUser: false, stopSpin() {}, ask, pick: async (title, items, o) => (u.shown = { title, items, o }, pick(items)) }; return u }
+  const names = (s) => extraTools(s).map((t) => t.name)
+  assert.ok(names({ ui: ui(), client: {} }).includes('brief'))
+  assert.ok(!names({ ui: { noUser: true }, client: {} }).includes('brief'), 'not headless')
+  assert.ok(!names({ ui: ui(), client: {}, isSub: true }).includes('brief'), 'not a helper')
+  const a = ui((items) => items[0])
+  assert.match(await briefTool({ ui: a, chat: {} }, { brief: '# A todo app\n- add, tick, delete' }), /approved the brief. Build it/)
+  assert.equal(a.shown.o.body, '# A todo app\n- add, tick, delete')
+  const b = ui((items) => (items[1].text = 'no accounts, local only', items[1]))
+  assert.match(await briefTool({ ui: b, chat: {} }, { brief: 'x' }), /changed: no accounts, local only[\s\S]*call brief again/)
+  assert.match(await briefTool({ ui: ui(() => null), chat: {} }, { brief: 'x' }), /closed the brief/)
+  assert.match(await briefTool({ ui: ui(), chat: {} }, { brief: ' ' }), /^error/)
+  assert.match(await briefTool({ ui: { noUser: true }, chat: {} }, { brief: 'x' }), /No answer/)
+})

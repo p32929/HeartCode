@@ -548,3 +548,17 @@ test('headless: the files a request names are read ahead beside the request (log
   const logs = fs.readdirSync(process.env.HEART_LOGS, { recursive: true }).filter((f) => /debug\.log$/.test(f)).map((f) => fs.readFileSync(path.join(process.env.HEART_LOGS, f), 'utf8')).join('\n')
   assert.match(logs, /\[ahead\] \d+ files? read ahead/)
 })
+
+test('a brief before building something new: the model shows it, the user approves with Enter, and it goes on to build', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 600_000 }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  t.mark()
+  t.send('Build me a tiny todo list web app in this folder: one index.html. Show me the brief first.' + KEY.enter)
+  await t.waitFor(/Build from this brief/, 200_000).catch((e) => assert.fail(`${e.message}\n${t.since().slice(-900)}`))
+  t.mark()
+  t.send(KEY.enter) // "Build it"
+  await t.waitFor(/approved the brief|index\.html|todo/i, 120_000)
+  await sleep(1500)
+  assert.ok(!t.since().includes('hit an error of its own'), t.since().slice(-400))
+  await t.close()
+})
