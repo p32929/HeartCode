@@ -362,3 +362,20 @@ test('write outside the project: refused as before, until the switch says ask or
   assert.match(await runTool('write_file', { path: target3, content: 'z' }, s), /plan mode/i)
   assert.ok(!fs.existsSync(target3))
 })
+
+test('the system prompt says when the model\'s training data ends (models.dev) and to look up what may have changed', async () => {
+  const http = await import('node:http')
+  const server = http.createServer((q, r) => r.end(JSON.stringify({ prov: { models: { 'm-1': { limit: { context: 1000, output: 100 }, knowledge: '2024-06', tool_call: true } } } }))).listen(0)
+  const { loadPrices, limitsOf } = await import('../src/usage.js')
+  await loadPrices({ url: `http://127.0.0.1:${server.address().port}/` })
+  server.close()
+  assert.equal(limitsOf('prov', '', 'm-1').knowledge, '2024-06')
+  const { systemParts } = await import('../src/agent.js')
+  const s = { root: project(), strat: {}, ui: {}, client: { provider: 'prov', baseUrl: '', model: 'm-1' } }
+  const text = systemParts(s)[0][1]
+  assert.match(text, /training data ends around 2024-06/)
+  assert.match(text, /you look up, never recall/)
+  s.client.model = 'unknown-model'
+  assert.doesNotMatch(systemParts(s)[0][1], /training data ends/) // not listed: no date, the rule stays
+  assert.match(systemParts(s)[0][1], /you look up, never recall/)
+})

@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.199 (2026-12-16)
+
+- **The model is told what it doesn't know**: the system prompt says when its training data ends (models.dev's
+  date for that model; left out for a model it doesn't list) next to today's date, with the rule that what may
+  have changed since (APIs, versions, flags, model names, prices) is looked up, never recalled. Added time:
+  under 1 ms (one memoized lookup when the prompt is built; about 60 tokens).
+
 ## 0.1.198 (2026-12-16)
 
 - **A big paste goes to the model whole**: it still shows as one "[Pasted 985 lines]" label in the box and

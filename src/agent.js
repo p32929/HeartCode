@@ -23,7 +23,7 @@ import { c, Block, Markdown, color, diffLines, renderDiff, STEP_NAMES } from './
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
-import { addUsage } from './usage.js'
+import { addUsage, limitsOf } from './usage.js'
 import { repoMap } from './repomap.js'
 import { snapshot } from './snapshots.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
@@ -701,7 +701,7 @@ export const systemParts = (s) => {
   if (s.ownSystem) return [['program', [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n')]] // --system-prompt: only the program's
   const instructions = userInstructions(s.root)
   return [
-    ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
+    ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: limitsOf(s.client?.provider, s.client?.baseUrl, s.client?.model)?.knowledge ?? '', rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     ['instructions', instructions && prompt('agent/instructions', { instructions })],
     ['project map', mapOf(s)],
     ['how to call', howToCall(s)],
