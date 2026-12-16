@@ -28,6 +28,7 @@ import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
 import { outline, symbolRange, langOf } from './outline.js'
+import { syntaxError } from './syntax.js'
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
 
@@ -581,6 +582,15 @@ async function afterWrite(s, rel, old, res) {
       const n = /reports (\d+) error/.exec(problems)?.[1]
       s.ui.result(n ? `${n} error${n === '1' ? '' : 's'} from the language server` : 'no errors now')
       notes.push(problems)
+    }
+  }
+  // still parses? (a quick check with what's on the machine; the language server's errors, when it gave
+  // some, already say it)
+  if (!notes.some((n) => /language server|reports \d+ error/.test(n)) && !res.deleted) {
+    const broken = await syntaxError(rel, res.text)
+    if (broken) {
+      s.ui.result(`it doesn't parse now`, { ok: false })
+      notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
     }
   }
   if (notes.length) res.note = notes.join('\n')

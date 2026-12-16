@@ -186,3 +186,15 @@ test('read a file by symbol or outline: JS, Python, Go, Rust', async () => {
   assert.match(r('d.rs', { symbol: 'new' }), /lines 2-4/)
   assert.match(r('b.py', { symbol: 'nope' }), /^error: no "nope".*load/)
 })
+
+test('after an edit: a file that no longer parses is said (JS, JSON, Python, shell), one that does is not', async () => {
+  const { syntaxError } = await import('../src/syntax.js')
+  assert.match(await syntaxError('src/a.js', 'function x( {'), /src\/a\.js:1[\s\S]*SyntaxError/)
+  assert.equal(await syntaxError('src/a.js', 'export const ok = 1\n'), '')
+  assert.match(await syntaxError('b.json', '{"a":1,}'), /JSON/)
+  assert.equal(await syntaxError('b.json', '{"a":1}'), '')
+  assert.match(await syntaxError('c.py', 'def f(:\n  pass'), /SyntaxError/)
+  assert.equal(await syntaxError('c.py', 'x = 1\n'), '')
+  assert.match(await syntaxError('d.sh', 'if then fi'), /syntax error/)
+  assert.equal(await syntaxError('e.md', '# anything'), '', 'a kind of file nothing checks: nothing said')
+})

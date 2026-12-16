@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.188 (2026-12-16)
+
+- **An edit that breaks a file is said at once**: after each write or edit, a quick parse check with what's on
+  the machine (Node for JS and JSON, python3, bash, ruby, php, gofmt); a file that no longer parses has its error
+  in the edit's result, to be fixed before anything else (a language server, when one runs, already says it).
+
 ## 0.1.187 (2026-12-16)
 
 - **Read a file by what's in it**: read_file takes symbol (just that function, class or method: its lines,

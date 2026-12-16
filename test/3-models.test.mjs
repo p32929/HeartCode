@@ -177,3 +177,10 @@ test('one orchestrator picked: each job runs on the model its card names, not on
   assert.ok(ran.size, 'its steps came')
   for (const x of ran) assert.ok(named.has(x), `a step by ${x}, which no card named (${[...named].join(', ')})`)
 })
+
+test('an edit that breaks a file is said in its result at once', { skip }, async () => {
+  const cwd = project()
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Use the write_file tool to create broken.js with exactly this content and nothing else: function x( {   Then stop and reply with what the tool result said.'], { cwd })
+  const results = events(r.out).filter((e) => e.type === 'user').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_result').map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
+  assert.ok(results.some((t) => /doesn't parse after this change[\s\S]*SyntaxError/.test(t)), results.join('\n---\n').slice(0, 1500))
+})

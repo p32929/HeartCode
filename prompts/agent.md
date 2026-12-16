@@ -155,6 +155,13 @@ Reply now, without tools: what did you do, and what is the result? Say what is u
 
 Read a file. Returns numbered lines. For part of a big file, give start_line and end_line; for one function, class or method, its name in symbol; outline: true lists what the file declares, with line numbers (a big file read whole comes with its outline).
 
+## edit-broken
+
+<!-- Added to an edit's result when the file no longer parses. {{file}}: it; {{error}}: the parser's words. -->
+⚠ {{file}} doesn't parse after this change:
+{{error}}
+Fix it now, before anything else.
+
 ## tool-search
 
 Find text or a regex in the project's files, or only in `path` (a file, a folder, or a pattern like `src/*.css`). Returns file:line: text.
