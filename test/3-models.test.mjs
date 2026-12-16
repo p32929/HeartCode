@@ -196,3 +196,13 @@ test('the project map: the model knows where a function is without looking', { s
   assert.match(answer, /src\/billing\/fees\.js/, answer)
   assert.equal(used.length, 0, JSON.stringify(used).slice(0, 500))
 })
+
+test('noisy command output reaches the model shrunk: repeats joined, the error kept', { skip }, async () => {
+  const cwd = project({ 'noisy.js': "for (let i = 1; i <= 400; i++) console.log('retrying connection ' + i)\nconsole.log('Error: gave up')\n" })
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Run the command: node noisy.js   Then reply with just the last line it printed.'], { cwd })
+  const results = events(r.out).filter((e) => e.type === 'user').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_result').map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
+  const out = results.find((t) => /gave up/.test(t))
+  assert.ok(out, results.join('\n---\n').slice(0, 1000))
+  assert.match(out, /\(×400\)/)
+  assert.ok(out.length < 400, `${out.length} characters`)
+})

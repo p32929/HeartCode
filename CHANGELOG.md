@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.190 (2026-12-16)
+
+- **Smaller command output for the model**: what a command prints is cleaned before the model reads it: a
+  progress line (`\r`) only as it ended, runs of the same line (digits aside) as one with (×N), no blank lines.
+  Error lines are never dropped (only joined with an exactly equal one). A long output keeps its start, the error
+  lines of what's left out, and its end, with the file that has all of it.
+
 ## 0.1.189 (2026-12-16)
 
 - **A map of the project in the system prompt**: its code files, the most used first, each with the names it

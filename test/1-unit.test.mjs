@@ -12,6 +12,7 @@ const { hideSecrets } = await import('../src/config.js')
 const { setSetting, SETTING_INFO, solidPng } = await import('../src/settings.js')
 const { newChat, saveChat, readChatFile } = await import('../src/sessions.js')
 const { resultBlock } = await import('../src/result.js')
+const { shrink, headTail } = await import('../src/background.js')
 
 test('a dropped file goes in quoted, however the terminal sent it', () => {
   const dir = project({ 'my shot 1.png': 'x', "it's.txt": 'y', 'plain.txt': 'z' })
@@ -197,4 +198,13 @@ test('after an edit: a file that no longer parses is said (JS, JSON, Python, she
   assert.equal(await syntaxError('c.py', 'x = 1\n'), '')
   assert.match(await syntaxError('d.sh', 'if then fi'), /syntax error/)
   assert.equal(await syntaxError('e.md', '# anything'), '', 'a kind of file nothing checks: nothing said')
+})
+
+test('command output is shrunk: progress, repeats and blanks go, errors stay, a long one keeps head and tail', () => {
+  const raw = '\x1b[32mok\x1b[0m\n\n\n10%\r50%\r100%\nretry 1\nretry 2\nretry 3\nerror: bad 1\nerror: bad 2\nerror: bad 2\nend\n'
+  assert.equal(shrink(raw), 'ok\n100%\nretry 3  (×3)\nerror: bad 1\nerror: bad 2  (×2)\nend') // errors with different text are kept apart
+  const long = ['first', ...Array.from({ length: 2000 }, (_, i) => `line ${'x'.repeat(i % 7)}${i}`), 'Error: the one that matters', ...Array.from({ length: 2000 }, (_, i) => `after ${'y'.repeat(i % 5)}${i}`), 'last'].join('\n')
+  const cut = headTail(long, 4000, '/tmp/all.log')
+  assert.ok(cut.length < 4600 && cut.startsWith('first') && cut.endsWith('last') && cut.includes('/tmp/all.log') && cut.includes('Error: the one that matters'))
+  assert.equal(headTail('short', 4000), 'short')
 })
