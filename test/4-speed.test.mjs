@@ -100,6 +100,15 @@ test('speed: Batch D, picking the chore model from a team of 20 (beside the work
   assert.ok(median(runs) < LIMIT.guard)
 })
 
+test('speed: Batch D, the orchestrator ladder with each model\'s strengths (a pool of 60 models)', async () => {
+  const { ladder } = await import('../src/orchestrator.js')
+  const pool = Array.from({ length: 60 }, (_, i) => ({ provider: `p${i % 5}`, model: `m${i}`, tools: true }))
+  const runs = []
+  for (let i = 0; i < 20; i++) runs.push(ms(() => ladder(pool, 'coding', false, 'code')))
+  show('ladder for a job, 60 models (median of 20)', median(runs), LIMIT.ladder)
+  assert.ok(median(runs) < LIMIT.ladder)
+})
+
 test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
   const { extraTools } = await import('../src/tools.js')
   const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))
@@ -155,4 +164,4 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
-const LIMIT = { guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }
+const LIMIT = { ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }

@@ -875,3 +875,21 @@ test('chores and corrections: the cheapest model with room does them, a correcti
   assert.equal(asked.length, 2)
   assert.equal(s.memory.list().length, 1)
 })
+
+test('each model\'s strengths from its own results, per kind of job: the orchestrator tries the proven ones first, then goes by rank', async () => {
+  const { record, strengthOf, byStrength, records } = await import('../src/record.js')
+  const { ladder } = await import('../src/orchestrator.js')
+  records.on = true
+  const a = { provider: 'sa', model: 'alpha-ui' }
+  const b = { provider: 'sb', model: 'beta-ui' }
+  const d = { provider: 'sc', model: 'delta-ui' }
+  for (let i = 0; i < 4; i++) record(b, 'done', 'webui', 'ui') // b: right every time at ui
+  for (let i = 0; i < 4; i++) record(d, 'failed', 'webui', 'ui') // d: wrong every time
+  record(a, 'done', 'webui', 'ui') // a: one result: too few to count
+  assert.ok(strengthOf(b, 'ui').score > 0.9 && strengthOf(d, 'ui').score === 0 && strengthOf(b, 'bugfix') === null)
+  assert.deepEqual(byStrength([a, d, b], 'ui').map((m) => m.provider), ['sb', 'sa', 'sc']) // proven, unknown, bad
+  assert.deepEqual(byStrength([a, d, b], 'bugfix').map((m) => m.provider), ['sa', 'sd'.replace('sd', 'sc'), 'sb']) // nothing proven for another kind: the order given
+  const lad = ladder([a, d, b].map((m) => ({ ...m, tools: true })), 'webui', false, 'ui')
+  const first = Object.values(lad).find((l) => l.length > 1) ?? Object.values(lad).flat()
+  assert.ok(first.findIndex((m) => m.provider === 'sb') < first.findIndex((m) => m.provider === 'sc') || !first.some((m) => m.provider === 'sc'))
+})

@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.215 (2026-12-16)
+
+- **Each model's strengths, from its real results (28)**: the track record (`records.json`) now keeps each model's results per kind of job the orchestrator gives (code, bugfix, ui, review, research, shell, data, writing, other), next to the category it kept before. When the orchestrator picks a model for a job, inside the level it is picking from, the models that have proven themselves at that kind (3 or more recent results, 60% or better) come first, best first; then the ones with no or little record, in the order of the rankings; then the ones that do badly at it (under 30%). Your own results come before the rankings, as the plan says, and the rankings still decide everything else. The settings page shows it on Your models: a small `★ ui` tag next to a model that is strong at a kind (3 or more results at 80% or better), and its hover text lists every kind with its percentage and number of results ("Strengths from its results: ui 100% (4) · code 97% (3)"). Merged with the other records on import. Added time: under 1 ms for a job's pick.
+
 ## 0.1.214 (2026-12-16)
 
 - **Your corrections become memory (31)**: when you write a message after an answer and it holds a correction or a rule for working with you ("no, we use pnpm here", "always run the linter", "don't use tabs"), it is saved as a project memory (or a global one when it isn't about this project), and a line says so: `memory  saved: Use pnpm, not npm, in this project. (this project)`. Which messages are corrections is decided by a cheap model (the cheapest, then fastest, of your other models; this one if none), asked beside the work: it starts with your message and is never waited for (a headless run waits for it at the end, with the wrap-up). Only a message with a word like no, not, don't, never, always, instead, wrong, should, actually is asked about at all (so most messages cost no request). A request, a question or a one-off fix of the last answer is not saved; the same rule isn't saved twice. Added time: none per message; one small request in the background.

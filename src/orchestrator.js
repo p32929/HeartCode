@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { bestFirst, levelOf, categoryScore, freeOf } from './rankings.js'
 import { c, modelName } from './ui.js'
-import { record, failedTest, unreliable } from './record.js'
+import { record, failedTest, unreliable, byStrength } from './record.js'
 import { copyProject, listFilesAsync, askUser, failed } from './tools.js'
 import { resultBlock } from './result.js'
 import { progressOf } from './agent.js'
@@ -40,19 +40,19 @@ const unavailable = (e) => e?.status === 429 || e?.status === 402 || e?.status =
 
 // The models that can take a job: tool calls (and sight, for images), not left out, no fresh failed test,
 // not failing most of their work; per level, best first (free first when nearly as good)
-export function ladder(pool, category, images = false) {
+export function ladder(pool, category, images = false, kind = null) {
   const now = Date.now()
   const able = pool.filter((m) => m.tools !== false && (!images || m.images) && !(out.get(key(m)) > now) && !failedTest(m) && !unreliable(m))
   const by = Object.fromEntries(SIZES.map((l) => [l, []]))
   for (const m of able) by[levelOf(m, category)].push(m)
-  for (const l of SIZES) by[l] = bestFirst(by[l], category)
+  for (const l of SIZES) by[l] = byStrength(bestFirst(by[l], category), kind) // by its own results in this kind of job first, then by rank
   return by
 }
 
 // The next model(s) for a job: one at its level; after one failed there, the next two at once; after
 // those, one level up. Nothing left above: the rest, best first, one at a time. [] when none is left.
 function next(job, pool) {
-  const lad = ladder(pool, job.category, job.images)
+  const lad = ladder(pool, job.category, job.images, job.kind)
   const fresh = (l) => lad[l].filter((m) => !job.tried.has(key(m)))
   while (job.level < SIZES.length) {
     const at = fresh(SIZES[job.level])
@@ -200,7 +200,7 @@ export async function runJob(s, args, signal, id) {
     job = jobs[Number(String(args.retry_of).replace('#', '')) - 1]
     if (!job) return `error: no job #${args.retry_of}`
     const was = job.by
-    if (was) record(was, args.unhappy ? 'unhappy' : 'failed', job.category) // its result wasn't good enough
+    if (was) record(was, args.unhappy ? 'unhappy' : 'failed', job.category, job.kind) // its result wasn't good enough
     job.by = null
     if (job.stage === 'single') job.stage = 'pair'
     else [job.level, job.stage] = [job.level + 1, 'single']
@@ -266,12 +266,12 @@ export async function runJob(s, args, signal, id) {
         continue
       }
       job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: r.why ?? 'done', free: freeOf(r.m.provider, r.m.model) })
-      if (!r.answer) record(r.m, 'failed', job.category)
+      if (!r.answer) record(r.m, 'failed', job.category, job.kind)
       if (!r.answer && ms.length === 1) say(s, `  ${c.err(`✗ ${modelName(r.m.provider, r.m.model)}: ${r.why}`)}`)
     }
     const good = results.find((r) => r.answer)
     if (good) {
-      record(good.m, job.tries.filter((t) => !/left out/.test(t.why)).length > 1 ? 'retried' : 'done', job.category)
+      record(good.m, job.tries.filter((t) => !/left out/.test(t.why)).length > 1 ? 'retried' : 'done', job.category, job.kind)
       job.by = good.m
       if (job.kind === 'research') s.researchedTurn = s.chat.turns.length // the coding jobs of this message may go
       log('orchestrator', `job #${job.n} (${job.kind}) done by ${key(good.m)} after ${job.tries.length} tr${job.tries.length === 1 ? 'y' : 'ies'}`)

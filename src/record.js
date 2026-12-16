@@ -41,7 +41,7 @@ const addQuality = (q, quality) => ({ n: (q?.n ?? 0) * 0.97 + 1, sum: (q?.sum ??
 // One event for a model ({ provider, model }); category (coding, webui, agentic, research, writing) says what kind of
 // work it was, so its score there is its own. Older events fade (each new one counts a little more
 // than the last: after about 25 more, an event counts half), so a model that got better shows it.
-export function record(t, what, category) {
+export function record(t, what, category, kind) {
   if (!records.on || !t?.model || !WEIGHT[what]) return
   const [good, bad] = WEIGHT[what]
   log('agent', `track record: ${key(t)} ${what}`)
@@ -52,6 +52,7 @@ export function record(t, what, category) {
     if (QUALITY[what] !== undefined) {
       now[key(t)].q = addQuality(r.q, QUALITY[what])
       if (category) now[key(t)].cats = { ...r.cats, [category]: addQuality(r.cats?.[category], QUALITY[what]) }
+      if (kind) now[key(t)].kinds = { ...r.kinds, [kind]: addQuality(r.kinds?.[kind], QUALITY[what]) } // per kind of job (code, bugfix, ui…), for the orchestrator's routing
     }
     writeJson(FILE, now)
   } catch {}
@@ -69,6 +70,8 @@ export function mergeRecords(theirs) {
     if (m.q || r.q) now[k].q = more(m.q, r.q)
     const cats = Object.fromEntries([...new Set([...Object.keys(m.cats ?? {}), ...Object.keys(r.cats ?? {})])].map((c) => [c, more(m.cats?.[c], r.cats?.[c])]))
     if (Object.keys(cats).length) now[k].cats = cats
+    const kinds = Object.fromEntries([...new Set([...Object.keys(m.kinds ?? {}), ...Object.keys(r.kinds ?? {})])].map((c) => [c, more(m.kinds?.[c], r.kinds?.[c])]))
+    if (Object.keys(kinds).length) now[k].kinds = kinds
     const tools = Object.fromEntries([...new Set([...Object.keys(m.tools ?? {}), ...Object.keys(r.tools ?? {})])].map((x) => [x, Math.max(m.tools?.[x] ?? 0, r.tools?.[x] ?? 0)]))
     if (Object.keys(tools).length) now[k].tools = tools
     n++
@@ -95,6 +98,21 @@ export function ownOf(t, category) {
   const r = records.on && t?.provider ? recordOf(t) : null
   const q = r?.cats?.[category]?.n > 0 ? r.cats[category] : r?.q
   return q?.n > 0 ? { jobs: q.n, score: q.sum / q.n } : null
+}
+// Its own results in one kind of job as { jobs, score } (score -0.5 to 1), null with none: what the orchestrator routes by
+export function strengthOf(t, kind) {
+  const q = records.on && t?.provider ? recordOf(t)?.kinds?.[kind] : null
+  return q?.n > 0 ? { jobs: q.n, score: q.sum / q.n } : null
+}
+// Models best by their own results in this kind of job first (3 or more results, doing well: score 0.6 or up), then the
+// ones with none or too few (in the order given: the rankings'), then the ones that do badly at it (under 0.3)
+export function byStrength(models, kind) {
+  const grade = (m) => {
+    const x = kind ? strengthOf(m, kind) : null
+    return !x || x.jobs < 3 ? 1 : x.score >= 0.6 ? 0 : x.score < 0.3 ? 2 : 1
+  }
+  const best = (m) => strengthOf(m, kind)?.score ?? 0
+  return models.map((m, i) => ({ m, i, g: grade(m) })).sort((a, b) => a.g - b.g || (a.g === 0 ? best(b.m) - best(a.m) : 0) || a.i - b.i).map((x) => x.m)
 }
 export const forgetRecords = () => fs.rmSync(FILE, { force: true })
 

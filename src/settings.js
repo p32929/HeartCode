@@ -591,7 +591,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // its track record (record.js), rounded: { done, failed, poor } (poor: it doesn't start a message)
   const recordView = (t) => {
     const r = recordOf(t)
-    return r && { done: Math.round(r.good), failed: Math.round(r.bad), poor: unreliable(t) }
+    return r && { done: Math.round(r.good), failed: Math.round(r.bad), poor: unreliable(t), kinds: Object.fromEntries(Object.entries(r.kinds ?? {}).filter(([, q]) => q.n >= 1).map(([k, q]) => [k, [Math.round(q.n), Math.round(((q.sum / q.n + 0.5) / 1.5) * 100)]])) } // kinds: each kind of job → [results, how well, in %]
   }
   // your models in order (#1, then the list): what most routes need, without building the whole state
   const orderOf = () => [...(cfg.providers[cfg.provider] && cfg.model ? [{ provider: cfg.provider, model: cfg.model }] : []), ...rotationOf(cfg).then]
