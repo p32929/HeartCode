@@ -2456,7 +2456,7 @@ async function repl(app, f = {}) {
       if (mark) ui.unmark(mark, /^\S+/.exec(t)[0])
     } else {
       if (process.stdout.isTTY) process.stdout.write(`\x1b]0;● ${path.basename(app.root)} · HeartCode\x07`)
-      let ok = await runTask(app, t, ctl)
+      let ok = await runTask(app, ui.unpaste(t), ctl) // a paste goes to the model whole
       // plan mode: the plan is done; go ahead with it?
       while (ok && ui.permission === 'plan' && !ctl.signal.aborted) {
         const back = ui.beforePlan && ui.beforePlan !== 'plan' ? ui.beforePlan : 'all'

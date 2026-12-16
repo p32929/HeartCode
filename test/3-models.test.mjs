@@ -353,3 +353,17 @@ test('headless stream-json: set_permission_switches is answered, a bad switch is
   assert.ok(ev.some((e) => e.type === 'control_response' && e.response.request_id === 'p1' && e.response.subtype === 'success'))
   assert.ok(ev.some((e) => e.type === 'control_response' && e.response.request_id === 'p2' && e.response.subtype === 'error' && /no permission switch/.test(e.response.error)))
 })
+
+test('a big paste reaches the model whole: it answers from it, no file made', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 600_000 }, async () => {
+  const cwd = project()
+  const t = await started(['-m', FAST], { cwd })
+  const lines = Array.from({ length: 300 }, (_, i) => (i === 211 ? 'line 212: the password is MANGO-7731' : `line ${i + 1}: nothing here`))
+  await t.type(KEY.paste(lines.join('\n')), { quiet: 800 })
+  t.mark()
+  t.send(' What is the password in the text I pasted? Reply with just the password, without using any tools.' + KEY.enter)
+  const end = Date.now() + 500_000
+  while (Date.now() < end && !/MANGO-7731/.test(t.since())) await new Promise((r) => setTimeout(r, 1000))
+  assert.match(t.since(), /MANGO-7731/, t.since().slice(-800))
+  assert.ok(!fs.existsSync(path.join(process.env.HEART_HOME, 'outputs', 'pastes')), 'no paste file')
+  await t.close()
+})

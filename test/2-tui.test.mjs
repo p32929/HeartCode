@@ -85,12 +85,14 @@ test('a dropped file goes into the input quoted', { skip }, async () => {
   await t.close()
 })
 
-test('a big paste becomes a label and a file, and typing goes on at once', { skip }, async () => {
+test('a big paste becomes a label, and typing goes on at once; one too big for a message, a file', { skip }, async () => {
   const t = await started()
   const text = Array.from({ length: 2000 }, (_, i) => `pasted line ${i}`).join('\n')
   const shown = await t.type(KEY.paste(text), { quiet: 800, max: 20_000 })
-  const label = /\[Pasted 2,?000 lines: ([^\]]+)\]/.exec(shown.replace(/\s+/g, ' '))
-  assert.ok(label, shown.slice(-500))
+  assert.match(shown.replace(/\s+/g, ' '), /\[Pasted 2,?000 lines\]/, shown.slice(-500))
+  const huge = Array.from({ length: 9000 }, (_, i) => `a much longer pasted line number ${i}`).join('\n')
+  const more = await t.type(KEY.paste(huge), { quiet: 1500, max: 40_000 })
+  assert.match(more.replace(/\s+/g, ' '), /\[Pasted 9,?000 lines: [^\]]*pastes/, more.slice(-500))
   await t.alive()
   await t.close()
 })

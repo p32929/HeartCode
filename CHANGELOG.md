@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.198 (2026-12-16)
+
+- **A big paste goes to the model whole**: it still shows as one "[Pasted 985 lines]" label in the box and
+  the conversation, but the message carries the text itself; the model no longer has to read a file first.
+  Only a paste too big for a message (over 200,000 characters) is still saved to a file.
+
 ## 0.1.197 (2026-12-16)
 
 - **Permission switches on top of the levels**: edit project files, read-only commands, other commands, web fetch
