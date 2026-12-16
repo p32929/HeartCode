@@ -19,6 +19,7 @@
 // stderr with --verbose (and, in stream-json, as system lines).
 import readline from 'node:readline'
 import { log } from './log.js'
+import { asks, fromLists } from './permissions.js'
 import { clip, TOOL_DEFS, extraTools, loadMcpTools, mcpName, failed as toolFailed } from './tools.js'
 import { allowed } from './agent.js'
 
@@ -38,7 +39,7 @@ export const PERMISSION_MODES = { all: 'all', commands: 'commands', ask: 'ask', 
 // by stream-json: a system message each) as data.
 export class HeadlessUI {
   constructor({ permission = 'all', verbose = false } = {}) {
-    Object.assign(this, { permission, verbose, log: [], full: false, noUser: true, event: null, program: true }) // program: driven by a program (-p), not a person in an editor (ACP)
+    Object.assign(this, { permission, overrides: {}, verbose, log: [], full: false, noUser: true, event: null, program: true }) // program: driven by a program (-p), not a person in an editor (ACP)
     // helpers at work (agent.js: label → { id, model, what }): each change sent as a "helper" event
     const ui = this
     this.helpers = new (class extends Map {
@@ -86,7 +87,7 @@ export class HeadlessUI {
     this.said = null
   }
   async confirm(question, kind = 'edit') {
-    if (this.permission === 'all' || (kind !== 'setup' && ((this.permission === 'commands' && kind === 'edit') || (this.permission === 'plan' && kind === 'read')))) return true // runs everything: everything; plan: only reading; setup (HeartCode's or git's settings here): otherwise never without someone to ask
+    if (this.permission === 'plan' ? kind === 'read' : !asks(this.permission, this.overrides, kind)) return true // the level's switches and the user's changes to them (permissions.js); plan: only reading; setup (HeartCode's or git's settings here): otherwise never without someone to ask
     log('headless', `declined: ${question}`)
     return `Not allowed: HeartCode runs headless with permission mode "${this.permission}", so this can't be approved. Don't retry it; say in your reply what you would have done.`
   }
@@ -306,6 +307,7 @@ export async function runHeadless(app, opts) {
       if (kind === 'interrupt') (current?.ctl.abort(), ok())
       else if (kind === 'initialize') ok()
       else if (kind === 'set_effort' && ['default', 'low', 'medium', 'high'].includes(msg.request.effort)) (queue = queue.then(() => ((app.cfg.effort = msg.request.effort === 'default' ? undefined : msg.request.effort), s.strat.thinking && (s.client.effort = app.cfg.effort ?? 'low'), ok()))) // HeartCode's own: { subtype: 'set_effort', effort }; in turn with the messages before it; this run only, as --effort (not saved)
+      else if (kind === 'set_permission_switches') { try { app.ui.overrides = { ...app.ui.overrides, ...fromLists(msg.request.allow, msg.request.ask) }; ok() } catch (e) { emit({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: e.message } }) } } // HeartCode's own: { subtype: 'set_permission_switches', allow: 'edit,web', ask: 'shell' }
       else if (kind === 'set_permission_mode' && PERMISSION_MODES[msg.request.mode]) (app.ui.setPermission(PERMISSION_MODES[msg.request.mode]), ok())
       else emit({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error: `HeartCode doesn't support the control request "${kind ?? ''}"` } })
       continue

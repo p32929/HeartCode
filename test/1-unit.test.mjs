@@ -318,3 +318,47 @@ test('batch: offered only with the noParallel quirk; runs read-only calls togeth
   assert.match(out, /## 4\. read_file[\s\S]*"path" is required/)
   assert.match(await runTool('batch', {}, s), /batch needs "calls"/)
 })
+
+test('permission switches: the levels are presets of today\'s behavior; a switch changes only itself', async () => {
+  const { asks, effective, checkSwitches, fromLists } = await import('../src/permissions.js')
+  // today's behavior at each level
+  for (const k of ['edit', 'command', 'readcmd', 'read', 'mcp']) assert.equal(asks('all', {}, k), false, `all ${k}`)
+  assert.deepEqual(['edit', 'command', 'readcmd', 'read', 'mcp'].map((k) => asks('commands', {}, k)), [false, true, true, true, true])
+  assert.deepEqual(['edit', 'command', 'readcmd', 'read', 'mcp'].map((k) => asks('ask', {}, k)), [true, true, true, true, true])
+  assert.equal(asks('all', {}, 'setup'), false)
+  assert.equal(asks('commands', {}, 'setup'), true)
+  assert.equal(effective('all').outside, 'no') // nothing outside the project is written, as before
+  // a switch flipped
+  assert.equal(asks('all', { web: 'ask' }, 'read'), true)
+  assert.equal(asks('all', { web: 'ask' }, 'command'), false)
+  assert.equal(asks('ask', { shell: 'allow' }, 'command'), false)
+  assert.equal(asks('ask', { shell: 'allow' }, 'edit'), true)
+  assert.deepEqual(fromLists('edit,web', 'shell'), { edit: 'allow', web: 'allow', shell: 'ask' })
+  assert.throws(() => fromLists('nothing', ''), /no permission switch/)
+  assert.throws(() => checkSwitches({ web: 'maybe' }), /allow or ask/)
+  assert.deepEqual(checkSwitches({ outside: 'no', edit: 'ask' }), { outside: 'no', edit: 'ask' })
+})
+
+test('write outside the project: refused as before, until the switch says ask or allow; plan mode still blocks edits', async () => {
+  const { runTool } = await import('../src/tools.js')
+  const dir = project()
+  const other = project()
+  const target = path.join(other, 'out.txt')
+  const asked = []
+  const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm(q, kind) { asked.push(kind); return true } }
+  const s = { root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true }
+  assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /outside the project/)
+  assert.ok(!fs.existsSync(target))
+  ui.overrides = { outside: 'ask' }
+  assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /out\.txt/)
+  assert.equal(fs.readFileSync(target, 'utf8'), 'x')
+  assert.ok(asked.includes('outside'))
+  ui.overrides = { outside: 'allow', edit: 'allow' }
+  const target2 = path.join(other, 'two.txt')
+  await runTool('write_file', { path: target2, content: 'y' }, s)
+  assert.equal(fs.readFileSync(target2, 'utf8'), 'y')
+  ui.permission = 'plan'
+  const target3 = path.join(dir, 'plan.txt')
+  assert.match(await runTool('write_file', { path: target3, content: 'z' }, s), /plan mode/i)
+  assert.ok(!fs.existsSync(target3))
+})

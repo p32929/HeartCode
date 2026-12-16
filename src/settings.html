@@ -573,6 +573,9 @@
   .sw input:checked + i::after { transform: translateX(16px); }
   .sw input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+  .switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 16px; margin-top: 12px; }
+  .switches .sw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .switches select { width: auto; }
   /* choices as cards (permissions, colors) */
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .choices.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1021,6 +1024,7 @@
           <h2>Permissions</h2>
           <p class="sub">What HeartCode may do without asking first. <span class="mono">Shift+Tab</span> in HeartCode switches between these too.</p>
           <div class="choices three" id="g-perm"></div>
+          <div class="switches" id="g-switches" role="group" aria-label="Ask before each kind of action"></div>
         </div>
         <div class="card">
           <h2>Terminal colors</h2>
@@ -3462,8 +3466,19 @@ function choices(id, list, cur, name) {
     colors ? h('div', { className: 'swatch' }, colors.map((c) => h('i', { style: `background:${c}` }))) : null,
     h('b', { textContent: title }), h('span', { textContent: desc }))))
 }
+const SWITCH_VALUES = { outside: [['no', 'never'], ['ask', 'ask'], ['allow', 'allow']] }
+function drawSwitches(s) {
+  const level = s.choices.levels[s.settings.permissions] ?? s.choices.levels.ask
+  const mine = s.settings.permissionSwitches ?? {}
+  put($('g-switches'), s.choices.switches.map(([k, title]) => h('label', { className: 'sw-row' },
+    h('span', { textContent: title }),
+    h('select', { 'aria-label': title, onchange: (e) => act('/api/setting', { name: 'permissionSwitches', value: { ...mine, [k]: e.target.value } }, `${title}: ${e.target.value}`) },
+      (SWITCH_VALUES[k] ?? [['allow', 'allow'], ['ask', 'ask']]).map(([v, t]) => h('option', { value: v, selected: (mine[k] ?? level[k]) === v, textContent: t }))))),
+    Object.keys(mine).length ? h('button', { type: 'button', className: 'small ghost', textContent: "The level's own", onclick: () => act('/api/setting', { name: 'permissionSwitches', value: {} }, "permissions: the level's own") }) : null)
+}
 function drawGeneral(s) {
   choices('g-perm', ['all', 'commands', 'ask'].map((p) => [p, ...PERM_INFO[p]]), s.settings.permissions, 'permissions')
+  drawSwitches(s)
   // each kind of thing's color: the theme's, or yours (a dot marks yours; ↺ back to the theme's)
   const COLOR_NAMES = { running: ['Running', 'the spinner, a step at work, a job at work'], ok: ['Done', '✓ a step, a job done'], err: ['Failed', '✗ a step, an error, a job stopped'], brand: ['You', '♥, your messages, the selection marker'], accent: ['Steps', 'Read, Edit, Run…'], info: ['Model names', 'and file paths'], job: ['Jobs', '▸ Job #2, a job\'s number'], warn: ['Hand-overs', '↻ takes over, warnings'], think: ['Thinking', 'the model\'s thinking'], faint: ['Hints', 'times, numbers, the watch'] }
   put($('g-colors'), ...(s.colors ?? []).map(({ role, theme, own }) => h('label', { className: 'color' + (own ? ' own' : ''), title: `${COLOR_NAMES[role]?.[0]}: ${COLOR_NAMES[role]?.[1]}${own ? `\nyours (the theme's: ${theme})` : ''}` },

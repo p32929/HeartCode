@@ -19,6 +19,7 @@ import { alert, playSound } from '../src/alert.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs } from '../src/log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from '../src/prompts.js'
 import { restore as restoreSnapshot } from '../src/snapshots.js'
+import { SWITCHES, effective, checkSwitches, fromLists } from '../src/permissions.js'
 import { newChat, saveChat, listChats, loadChat, restoreFiles, ago, forkChat, exportChat } from '../src/sessions.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from '../src/usage.js'
 import { Mcp, mcpAuth, loadServers } from '../src/mcp.js'
@@ -64,6 +65,8 @@ ${c.bold('options')}
       --api-key <key>    API key for --base-url
   -y, --yes              do everything without asking (the default; through --acp, an editor: ask)
       --ask              ask before every edit and command, this run
+      --allow <list>, --ask <list>  permission switches for this run, from: edit, readonly (read-only commands), shell (other
+                         commands), web, mcp, outside (writing outside the project): --allow edit,web --ask shell
   -C, --cwd <dir>        project folder (default: current folder)
       --temp             keep nothing: a throwaway settings folder (providers, model info,
                          prices and notes copied in), shared by the --temp runs going on at once
@@ -136,6 +139,7 @@ const SECTIONS = [
     ['/diff', 'every change HeartCode made to files in this session (add a file name to see one)', true],
     ['/init', 'look at the project and write AGENTS.md: its commands, conventions and layout'],
     ['/btw', 'ask something on the side, also while it works; the answer stays out of the conversation', true],
+    ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web, MCP tools and writing outside the project'],
     ['/cost', 'tokens used and what they cost, this session'],
     ['/context', "what's in the context now: system prompt, tools, messages, tool results, and the biggest pieces"],
     ['/background', 'commands running in the background (servers, watchers): their logs live, a tab each (Alt+B) · /background stop [id] · /background files', true],
@@ -175,7 +179,7 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     [voice ? 'Space' : '', 'voice: listens at once, Enter sends what was said (in an empty box)'],
     ['Enter', 'send · while it works, queue the message (commands like /help, /cost, /select_model run at once)'],
     ['Option+Enter or Shift+Enter', 'new line in the box (also while it works)'],
-    ['Ctrl+V', 'paste the clipboard at once (more than 5 lines: saved to a file)'],
+    ['Ctrl+V', 'paste the clipboard at once (more than 5 lines: shown as one label, sent whole)'],
     ['Esc', 'while it works: twice stops the task (the first closes the suggestions, if open) · ↑ in an empty box: the last queued message back into it'],
     ['Esc Esc', 'rewind to an earlier message (at the prompt)'],
     ['Shift+Tab', 'change what runs without asking (permissions)'],
@@ -272,6 +276,9 @@ const mask = (k) => (k ? (k.length > 12 ? `${k.slice(0, 4)}…${k.slice(-4)}` : 
 // The status bar's default layout (two lines): the model and what it can do, then the run's stats and
 // controls — model and context on the left, abilities and controls pushed to the right. cfg.statusBar
 // overrides it — see App.status for the item names and format.
+// The permission switches the user changed: everywhere (config.json), then this project's (.heartcode/permissions.json)
+const switchesFile = (root) => path.join(root, '.heartcode', 'permissions.json')
+const switchesFor = (cfg, root) => ({ ...cfg.permissionSwitches, ...readJson(switchesFile(root), {}).switches })
 const DEFAULT_STATUS = [{ left: ['provider', 'model', 'ctx', 'cache', 'tps'], right: ['mode', 'thinking', 'autocompact', 'background', 'worktree', 'permissions', 'cost'] }] // one row
 const DROP_FIRST = ['cache', 'tps', 'images', 'thinking', 'autocompact', 'provider', 'cost', 'mode', 'ctx', 'worktree'] // too narrow: these go, in this order (never cut mid-word)
 
@@ -969,7 +976,7 @@ class App {
       update: this.installed ? c.green(`⬆ ${this.installed}`) + c.faint(' /update') : this.update?.newer ? c.green(`⬆ ${this.update.latest}`) + c.faint(' /update') : null,
       // the workers at work now (the orchestrator's jobs, or helpers): their models
       jobs: ui.helpers?.size ? `${c.job(`${ui.helpers.size} job${ui.helpers.size === 1 ? '' : 's'}`)} ${c.faint([...ui.helpers.values()].map((h) => { const [p, ...m] = String(h.model ?? '').split('/'); return modelName(p, m.join('/'), 28) }).join(', '))}` : null,
-      permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission],
+      permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission] + (Object.keys(ui.overrides ?? {}).length ? c.faint(' +switches') : ''),
     }
     if (strat) {
       const used = this.s?.client.lastTokens || Math.round(estMessages(this.chat?.messages ?? []) * (strat.ratio ?? 1)) // a resumed chat before its first request: estimated
@@ -1568,7 +1575,7 @@ function applySettings(apps, cfg, what) {
     const { ui } = app
     const busy = Boolean(ui.busySince || app.working)
     const now = (fn) => (busy ? app.later.push(fn) : fn())
-    if (app.cfg !== cfg) for (const k of ['providers', 'provider', 'model', 'effort', 'theme', 'context', 'autoCompact', 'director', 'format', 'lsp', 'voice', 'rotation', 'statusBar', 'helpers', 'helpersAuto', 'replyStart', 'replyIdle', 'telegram', 'queue', 'mouse']) app.cfg[k] = cfg[k]
+    if (app.cfg !== cfg) for (const k of ['providers', 'provider', 'model', 'effort', 'theme', 'context', 'autoCompact', 'director', 'format', 'lsp', 'voice', 'rotation', 'statusBar', 'helpers', 'helpersAuto', 'replyStart', 'replyIdle', 'telegram', 'queue', 'mouse', 'permissionSwitches']) app.cfg[k] = cfg[k]
     // a model pinned in this CLI (/select_model) is a session choice: a model/order change on the
     // settings page leaves it alone (only /select_model auto here returns it to the list)
     if (what === 'model' && !app.cfg.session) {
@@ -1585,6 +1592,7 @@ function applySettings(apps, cfg, what) {
     }
     if (what === 'provider') app.lists = {} // its list switched on or off, a model added by name
     if (what === 'setting:permissions' && !ui.noUser) ui.setPermission(cfg.permissions) // -p and ACP keep the mode they were given (--permission-mode, the editor's)
+    if (what === 'setting:permissionSwitches' && !ui.noUser) ui.overrides = switchesFor(cfg, app.root)
     if (what === 'setting:mouse') ui.setMouse(cfg.mouse !== false)
     if (what === 'setting:statusBar') ui.render?.() // the status bar's layout changed: redraw it now
     if (what === 'setting:effort' && app.s?.strat.thinking) app.s.client.effort = effortOf(cfg)
@@ -1947,6 +1955,42 @@ async function slash(app, line, working = false) {
         ].join('\n'),
       )
       return
+    }
+    case 'permissions': {
+      // the level (a preset of the switches), or the switches one by one
+      const levels = PERMISSIONS.filter(([p]) => p !== 'plan').map(([p, d]) => ({ label: p === 'all' ? 'Everything' : p === 'commands' ? 'Edits only' : 'Ask first', desc: d, level: p, current: ui.permission === p }))
+      const top = await ui.pick('Permissions', [...levels, { label: 'Switches…', desc: 'ask or allow each kind of action on its own', switches: true }])
+      if (!top) return
+      if (top.level) {
+        ui.setPermission(top.level)
+        ui.overrides = {} // a level is the preset: its switches as they come
+        delete cfg.permissionSwitches
+        saveConfig(cfg)
+        fs.rmSync(switchesFile(app.root), { force: true })
+        return ui.print(`${c.ok('✓')} ${top.level}: ${c.faint('all switches as the level has them')}`)
+      }
+      const now = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, ui.overrides)
+      const items = SWITCHES.map(([k, d]) => ({ label: d, desc: k === 'outside' ? 'ticked: ask first (never written outside today)' : 'ticked: ask first; not ticked: just do it', key: k, checked: now[k] !== 'allow' && now[k] !== 'no' }))
+      const got = await ui.pick('Ask before…  (Space ticks, Enter saves)', items, { multi: true })
+      if (!got) return
+      const ticked = new Set(got.map((x) => x.key))
+      const next = {}
+      for (const [k] of SWITCHES) next[k] = k === 'outside' ? (ticked.has(k) ? (now.outside === 'allow' ? 'allow' : 'ask') : 'no') : ticked.has(k) ? 'ask' : 'allow'
+      const where = await ui.pick('Keep it…', [{ label: 'In this project', where: 'project' }, { label: 'Everywhere', where: 'global' }, { label: 'This session only', where: 'session' }])
+      if (!where) return
+      const base = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, {})
+      const changes = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== base[k])) // only what differs from the level
+      if (where.where === 'project') {
+        writeJson(switchesFile(app.root), { switches: changes })
+        outOfGit(path.dirname(switchesFile(app.root)), 'permissions.json') // your choice, not the project's
+      } else if (where.where === 'global') {
+        if (Object.keys(changes).length) cfg.permissionSwitches = changes
+        else delete cfg.permissionSwitches
+        saveConfig(cfg)
+        fs.rmSync(switchesFile(app.root), { force: true })
+      }
+      ui.overrides = where.where === 'session' ? changes : switchesFor(cfg, app.root)
+      return ui.print(`${c.ok('✓')} ${SWITCHES.map(([k]) => `${k} ${next[k] === 'allow' ? 'allowed' : next[k] === 'no' ? 'never' : 'asks'}`).join(' · ')} ${c.faint(`(${where.where === 'session' ? 'this session' : where.where === 'project' ? 'this project' : 'everywhere'})`)}`)
     }
     case 'cost': {
       const u = app.chat.usage
@@ -2447,6 +2491,8 @@ async function main() {
   // "--resume <id>" (as in Claude Code) vs a bare "--resume" (pick one): an id follows it
   const argv = process.argv.slice(2)
   const print = argv.includes('-p') || argv.includes('--print') // headless: an id after --resume is always an id
+  // --ask shell,web (the permission switches to ask about) is told from the older --ask (ask about everything) by what follows it
+  for (let i = 0; i < argv.length; i++) if (argv[i] === '--ask' && /^(edit|readonly|shell|web|mcp|outside)([,\s]+(edit|readonly|shell|web|mcp|outside))*$/.test(argv[i + 1] ?? '')) argv[i] = '--ask-for'
   for (let i = 0; i < argv.length; i++) if (argv[i] === '-w' || argv[i] === '--worktree') argv[i] = '--worktree=' // a name only as --worktree=name
   // an id: a saved session's, or (headless) shaped like one: HeartCode's (20261028091723-f44o) or a UUID
   const idShaped = (x) => /^\d{14}-[a-z0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)
@@ -2485,6 +2531,8 @@ async function main() {
       disallowedTools: { type: 'string', multiple: true },
       'disallowed-tools': { type: 'string', multiple: true },
       'permission-mode': { type: 'string' },
+      allow: { type: 'string' },
+      'ask-for': { type: 'string' }, // --ask shell: the permission switches to ask about (rewritten from --ask <list>)
       'dangerously-skip-permissions': { type: 'boolean' },
       'session-id': { type: 'string' },
       effort: { type: 'string' },
@@ -2504,6 +2552,12 @@ async function main() {
       version: { type: 'boolean', short: 'v' },
     },
   })
+  let runSwitches = {} // --allow edit,web --ask shell: for this run
+  try {
+    runSwitches = fromLists(f.allow, f['ask-for'])
+  } catch (e) {
+    throw new Error(`--allow/--ask: ${e.message}`)
+  }
   if (f.help) return console.log(HELP)
   if (f.version) return console.log(VERSION)
   if (f.context && !(Number(f.context) > 0)) throw new Error('--context must be a number of tokens')
@@ -2594,6 +2648,7 @@ async function main() {
         saveConfig(cfg)
       }
     }
+    ui.overrides = { ...switchesFor(cfg, root), ...runSwitches }
     const app = new App(cfg, ui, root)
     usePromptsFrom(app.root) // its .heartcode/prompts override the built-in sections
     ui.suggest = (line, cursor) => app.suggest(line, cursor)

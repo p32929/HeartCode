@@ -376,3 +376,47 @@ test('quitting a long session is quick: its last lines are left in the terminal,
   assert.ok(!/log line 100\b/.test(left), 'not the whole session')
   await t.close()
 })
+
+test('/permissions: a level, or a switch each; Space ticks, Enter saves, kept for this session', { skip }, async () => {
+  const t = await started(['--yes']) // the level "all": no switch ticked
+  t.mark()
+  t.send('/permissions' + KEY.enter)
+  await t.waitFor('Switches', 15_000)
+  assert.match(t.since(), /Everything[\s\S]*Edits only[\s\S]*Ask first[\s\S]*Switches/)
+  await t.type(KEY.down + KEY.down + KEY.down, { quiet: 300 }) // Switches…
+  const sw = await t.type(KEY.enter, { quiet: 600 })
+  for (const w of ['edit project files', 'run read-only commands', 'run other commands', 'web fetch and search', 'MCP tools', 'write outside the project']) assert.match(sw, new RegExp(w))
+  // tick "web fetch and search" (the 4th row), whatever the level before ticked: at the level "all" none is
+  await t.type(KEY.down + KEY.down + KEY.down, { quiet: 300 })
+  await t.type(' ', { quiet: 300 })
+  await t.type(KEY.enter, { quiet: 600 })
+  await t.waitFor('Keep it', 10_000)
+  await t.type(KEY.down + KEY.down, { quiet: 300 }) // This session only
+  await t.type(KEY.enter, { quiet: 800 })
+  const done = t.since()
+  assert.match(done, /web asks/)
+  assert.match(done, /edit allowed/)
+  assert.match(done, /shell allowed/)
+  assert.match(done, /outside never/)
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
+test('the settings page sets permission switches (config.json); a bad one is refused; the open HeartCode takes it at once', { skip }, async () => {
+  const t = await started()
+  const shown = await t.type('/settings' + KEY.enter, { quiet: 1500, max: 20_000 })
+  const url = new URL(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/.exec(shown.replace(/\s+/g, ''))[0])
+  const api = (body) => fetch(`${url.origin}/api/setting`, { method: 'POST', headers: { 'x-heart-token': url.searchParams.get('t'), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }))
+  let r = await api({ name: 'permissionSwitches', value: { web: 'ask', shell: 'ask' } })
+  assert.equal(r.status, 200)
+  assert.deepEqual(config().permissionSwitches, { web: 'ask', shell: 'ask' })
+  assert.deepEqual(r.json.settings.permissionSwitches, { web: 'ask', shell: 'ask' })
+  assert.ok(r.json.choices.switches.length === 6)
+  assert.equal((await api({ name: 'permissionSwitches', value: { web: 'sometimes' } })).status, 400)
+  assert.equal((await api({ name: 'permissionSwitches', value: { nope: 'ask' } })).status, 400)
+  r = await api({ name: 'permissionSwitches', value: {} })
+  assert.equal(config().permissionSwitches, undefined, "the level's own again")
+  await t.type(KEY.esc, { quiet: 600 })
+  await t.alive()
+  await t.close()
+})

@@ -21,6 +21,7 @@ import { testFresh, TEST_FRESH_MS } from './context.js'
 import zlib from 'node:zlib'
 import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
+import { SWITCHES, LEVELS, checkSwitches } from './permissions.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
 import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport } from './rankings.js'
 import { renameRecords, mergeRecords, allRecords } from './record.js'
@@ -612,7 +613,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     helpers: helpersOf(cfg.helpers), // { 'provider/model': [jobs] }
     helpersAuto: cfg.helpersAuto === true, // picked for you (pickHelpers), again whenever what's known changes: the models #1 may start as helpers, and what you picked each for
     jobs: HELPER_JOBS,
-    settings: { permissions: cfg.permissions ?? 'all', effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), ...speedOf(cfg) },
+    settings: { permissions: cfg.permissions ?? 'all', permissionSwitches: cfg.permissionSwitches ?? {}, effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), ...speedOf(cfg) },
     logs: { runs: tilde(path.join(LOGS, 'runs')), requests: tilde(REQUESTS) },
     voice: cfg.voice ? JSON.stringify(cfg.voice, null, 2) : '',
     statusBar: cfg.statusBar === undefined ? null : cfg.statusBar, // false (off), a list of lines, or null (default)
@@ -622,7 +623,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     alerts: { sound: Boolean(cfg.alerts?.sound), popup: Boolean(cfg.alerts?.popup), events: Object.fromEntries(ALERT_EVENTS.map((k) => [k, cfg.alerts?.events?.[k] !== false])) },
     search: { ...(({ searxng, order, off }) => ({ searxng, order, off }))(searchSettings()), names: ENGINE_NAMES }, // web search: your SearXNG, the engines' order and switches
     capabilities: capabilities(cfg), // features that need outside tools, and whether they're here
-    choices: { permissions: PERMISSIONS, effort: EFFORTS, theme: Object.keys(THEMES), toggles: TOGGLES, statusItems: STATUS_ITEMS, logKinds: Object.fromEntries(Object.entries(LOG_KINDS).map(([k, { label, about }]) => [k, { label, about, ...LOG_SAMPLES[k] }])), logSamples: LOG_SAMPLES },
+    choices: { switches: SWITCHES, levels: LEVELS, permissions: PERMISSIONS, effort: EFFORTS, theme: Object.keys(THEMES), toggles: TOGGLES, statusItems: STATUS_ITEMS, logKinds: Object.fromEntries(Object.entries(LOG_KINDS).map(([k, { label, about }]) => [k, { label, about, ...LOG_SAMPLES[k] }])), logSamples: LOG_SAMPLES },
     files: FILES.map(([name, about, json, example]) => ({ name, about, json, example, text: fs.existsSync(path.join(HOME, name)) ? fs.readFileSync(path.join(HOME, name), 'utf8') : '' })),
     skills: [...loadSkills(null).values()].map((s) => ({ name: s.name, description: s.description, use: s.use, mine: s.file.startsWith(skillsDir() + path.sep), text: fs.readFileSync(s.file, 'utf8'), path: tilde(path.basename(s.file) === 'SKILL.md' ? path.dirname(s.file) : s.file), files: skillFiles(s) })), // a folder skill: its other files (guides, assets)
     mcp: mcpServers(),
@@ -1643,6 +1644,7 @@ export function importSettings(cfg, data, parts, keys = false) { // (tests: merg
 // bar, logs, Telegram, notifications) have pages of their own.
 export const SETTING_INFO = {
   permissions: ['all, commands, ask or plan (plan only for this session: Shift+Tab)', 'what runs without asking'],
+  permissionSwitches: ['an object like {"web": "ask", "shell": "allow"}: edit, readonly, shell, web, mcp, outside (allow or ask; outside: no too), {} for the level\'s own', 'what is asked about on top of the permission level, for every project'],
   effort: [EFFORTS.join(', '), 'how hard a thinking model thinks (default: low)'],
   theme: [Object.keys(THEMES).join(', '), 'the colors'],
   context: ['a number of tokens, or empty for what the model says', "the context window, whatever the model's profile says"],
@@ -1659,6 +1661,7 @@ export const SETTING_INFO = {
 export function setSetting(cfg, name, value) {
   if (name === 'permissions' && !PERMISSIONS.some(([p]) => p === value)) throw new Error('permissions: all, commands, ask or plan')
   if (name === 'permissions' && value === 'plan') throw new Error("HeartCode doesn't start in plan mode (Shift+Tab gets there)")
+  if (name === 'permissionSwitches') value = checkSwitches(value)
   if (name === 'effort' && !EFFORTS.includes(value)) throw new Error(`effort: ${EFFORTS.join(', ')}`)
   if (name === 'theme' && !THEMES[value]) throw new Error(`theme: ${Object.keys(THEMES).join(', ')}`)
   if (name === 'context' && value !== null && !(Number(value) > 0)) throw new Error('context: a number of tokens, or empty for what the model says')
@@ -1668,7 +1671,7 @@ export function setSetting(cfg, name, value) {
   if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
   if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
   if (!(name in SETTING_INFO)) throw new Error(`no setting "${name}"`)
-  cfg[name] = name === 'effort' && value === 'default' ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
+  cfg[name] = (name === 'effort' && value === 'default') || (name === 'permissionSwitches' && !Object.keys(value).length) ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
   const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit
   if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
   if (name === 'logDays') pruneLogs(value) // older ones go now

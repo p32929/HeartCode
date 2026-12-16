@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.197 (2026-12-16)
+
+- **Permission switches on top of the levels**: edit project files, read-only commands, other commands, web fetch
+  and search, MCP tools, and writing outside the project each ask or allow on their own. The levels (everything,
+  edits only, ask first) are presets of them, exactly today's behavior, so nothing changes until a switch is
+  flipped; plan mode still blocks edits and commands whatever a switch says. Set them in `/permissions` (a
+  level, or Switches…: Space ticks the ones to ask about, then in this project, everywhere, or this session
+  only), on the settings page (General, under Permissions), or per run: `--allow edit,web --ask shell`
+  (stream-json: a `set_permission_switches` control request). Writing outside the project stays refused unless
+  its switch says ask or allow.
+
 ## 0.1.196 (2026-12-16)
 
 - **/context shows where the tokens go, and the prompts are shorter**: the system prompt by section (system rules,

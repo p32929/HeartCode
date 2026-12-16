@@ -9,6 +9,7 @@ import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { log } from './log.js'
+import { asks } from './permissions.js'
 import { clip, runningCall, failed as toolFailed } from './tools.js'
 import { HeadlessUI } from './headless.js'
 import { PERMISSIONS } from './ui.js'
@@ -41,7 +42,7 @@ class AcpUI extends HeadlessUI {
   async confirm(question, kind = 'edit') {
     if (kind === 'read' && this.permission === 'plan') return true
     const mode = this.permission === 'plan' ? (this.beforePlan ?? 'ask') : this.permission // plan mode asks as the mode before it did (as the full screen's)
-    if (mode === 'all' || (mode === 'commands' && kind === 'edit')) return true // runs everything: never asks; otherwise setup is always asked
+    if (!asks(mode, this.overrides, kind)) return true // the level's switches and the user's changes to them (permissions.js); setup: asked unless it runs everything
     const toolCallId = runningCall.getStore() ?? this.calls[0] ?? `ask_${Date.now()}` // the call asking
     const r = await this.conn
       .request('session/request_permission', {

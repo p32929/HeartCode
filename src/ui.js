@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 import { log } from './log.js'
+import { asks } from './permissions.js'
 import { HOME } from './config.js'
 import { listen, transcribePcm, voiceProblem, engineOf } from './voice.js'
 
@@ -880,6 +881,7 @@ export class UI {
   constructor({ yes = false, input = process.stdin, output = process.stdout } = {}) {
     this.permission = yes ? 'all' : 'ask' // see PERMISSIONS
     this.onPermission = null
+    this.overrides = {} // permission switches the user changed (permissions.js)
     this.onEscape = null // Esc while a task runs // called when the user switches mode (Shift+Tab or "don't ask again")
     this.input = input
     this.out = output
@@ -1701,7 +1703,7 @@ export class UI {
       put(r + 1, i < 0 ? head[r] : i < avail ? (view[i] ?? '') : bottom[i - avail])
     }
     // the input and what's under it, every time: readline clears from the cursor down on its own (Enter)
-    const marked = (line) => [...(this.pastes ?? []), ...(this.pasteShow ? [this.pasteShow] : [])].reduce((l, k) => l.split(k).join(c.select(k)), line) // a paste's label stands out
+    const marked = (line) => [...(this.pastes?.keys() ?? []), ...(this.pasteShow ? [this.pasteShow] : [])].reduce((l, k) => l.split(k).join(c.select(k)), line) // a paste's label stands out
     box.forEach((line, i) => put(inputTop + i, marked(line), true))
     below.forEach((line, i) => put(inputTop + inputRows + i, line, true))
     ;[this.frame0, this.frameOverlay, this.frameSize] = [frame, overlay, `${rows}x${cols}`]
@@ -1784,7 +1786,7 @@ export class UI {
       }
       if (key.name === 'backspace' && !key.meta && !this.pasting && !this.menu.pick && this.pastes?.size) {
         const before = rl.line.slice(0, rl.cursor)
-        const label = [...this.pastes].find((l) => before.endsWith(l))
+        const label = [...this.pastes.keys()].find((l) => before.endsWith(l))
         if (label) {
           rl.line = before.slice(0, -label.length) + rl.line.slice(rl.cursor)
           rl.cursor -= label.length
@@ -2113,12 +2115,20 @@ export class UI {
     return this.menu.on ? this.refreshMenu() : this.render()
   }
 
-  // A paste of more than 5 lines (or 2000 characters) is saved to a file (~/.heart/outputs/pastes, which
-  // the model reads without asking) and the box shows "[Pasted 985 lines: <file>]": the message carries
-  // that, the model reads the file. Backspace right after one takes it whole. Not saved: the text, as is.
+  // A paste of more than 5 lines (or 2000 characters) shows as "[Pasted 985 lines]" in the box and goes in
+  // whole when sent: the model has it at once. One too big for a message (over 200,000 characters) is
+  // saved to a file instead (~/.heart/outputs/pastes, which the model reads without asking) and the label
+  // names it. Backspace right after a label takes it whole.
   #pasteLabel(text) {
     const n = text.split('\n').length
     if (n <= 5 && text.length <= 2000) return text
+    const what = n > 1 ? `${n} lines` : `${text.length} characters`
+    if (text.length <= 200_000) {
+      let label = `[Pasted ${what}]`
+      for (let k = 2; this.pastes?.has(label); k++) label = `[Pasted ${what} #${k}]`
+      ;(this.pastes ??= new Map()).set(label, text)
+      return label
+    }
     let file
     try {
       const dir = path.join(HOME, 'outputs', 'pastes')
@@ -2134,9 +2144,15 @@ export class UI {
     }
     const home = os.homedir()
     const shown = file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file // ~/… : the model's read_file takes it
-    const label = `[Pasted ${n > 1 ? `${n} lines` : `${text.length} characters`}: ${shown}]`
-    ;(this.pastes ??= new Set()).add(label)
+    const label = `[Pasted ${what}: ${shown}]`
+    ;(this.pastes ??= new Map()).set(label, null)
     return label
+  }
+
+  // A message with its paste labels swapped for the pasted text (the box and the conversation keep the labels)
+  unpaste(line) {
+    for (const [label, text] of this.pastes ?? []) if (text && line?.includes(label)) line = line.split(label).join(text)
+    return line
   }
 
   // Commands and @files suggested while the model works (type-ahead), the same menu as at the prompt.
@@ -2708,7 +2724,7 @@ export class UI {
   async confirm(question, kind = 'edit') {
     if (kind === 'read' && this.permission === 'plan') return true
     const mode = this.permission === 'plan' ? (this.beforePlan ?? 'ask') : this.permission
-    if (mode === 'all' || (mode === 'commands' && kind === 'edit')) return true // runs everything: never asks, setup files too; otherwise setup is always asked (tools.js SETUP_FILES)
+    if (!asks(mode, this.overrides, kind)) return true // the level's switches, and the user's changes to them (permissions.js); setup files: asked unless it runs everything (tools.js SETUP_FILES)
     if (this.full) {
       this.askAbout = true // the dialog shows what it's about (the diff, the command) above the choices
       try {

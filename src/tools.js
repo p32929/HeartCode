@@ -28,6 +28,7 @@ import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
 import { outline, symbolRange, langOf } from './outline.js'
+import { effective } from './permissions.js'
 import { callProblems, exampleCall, repairCall } from './repair.js'
 import { fumble } from './record.js'
 import { syntaxError } from './syntax.js'
@@ -71,12 +72,31 @@ export function noteNamedPaths(text) {
 const readableOutside = (abs) => [...namedOutside].some((d) => abs === d || abs.startsWith(d + path.sep))
 
 // read: a path the user named outside the project is fine too (for reading only)
+// Paths outside the project the user let a write go to (the "write outside the project" switch)
+const writableOutside = new Set()
+// A write to a path outside the project, when the switch allows it (asked first when it says ask): the path
+// is let through resolveIn. Returns '' (fine, or not outside), or what to tell the model.
+export async function outsideWrite(s, p) {
+  const sw = effective(s.ui.permission, s.ui.overrides).outside
+  let abs
+  try {
+    abs = resolveIn(s.root, p)
+  } catch (e) {
+    if (sw === 'no') return ''
+    abs = path.resolve(s.root, expandHome(String(p ?? '').trim()))
+    if (abs === s.root || abs.startsWith(s.root + path.sep) || writableOutside.has(abs)) return ''
+    if (s.ui.permission === 'plan') return ''
+    if (sw === 'ask' && (await s.ui.confirm(`Write outside the project: ${abs}?`, 'outside')) !== true) return `The user didn't allow writing ${abs} (outside the project).`
+    writableOutside.add(abs)
+  }
+  return ''
+}
 export function resolveIn(root, p, read = false) {
   const clean = expandHome(String(p ?? '').trim().replace(/^["'`]+|["'`]+$/g, ''))
   if (!clean) throw new Error('no path given')
   const bare = root.replace(/^[\\/]+/, '') // the project's own path, its leading "/" left out by a sloppy copy
   let abs = clean === bare || clean.startsWith(bare + '/') ? path.join(root, clean.slice(bare.length)) : path.resolve(root, clean)
-  if (isSavedOutput(abs)) return abs // a saved tool output
+  if (isSavedOutput(abs) || writableOutside.has(abs)) return abs // a saved tool output; a path the user let a write go to
   if (read && readableOutside(abs) && !(abs === root || abs.startsWith(root + path.sep))) return abs
   // "num.js:" or "num.js," from a sloppy model: the file without the stray mark, if that one exists
   const trimmed = path.resolve(root, clean.replace(/[:;,.]+$/, ''))
@@ -649,7 +669,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     s.ui.result('not run: searches outside the project', { refused: true })
     return prompt('agent/outside-project', { root: s.root, wide: true })
   }
-  const ok = s.ui.permission === 'plan' ? true : await s.ui.confirm(`Run ${c.bold(cmd)}?`, 'command') // plan mode: only read-only ones get here
+  const ok = s.ui.permission === 'plan' ? true : await s.ui.confirm(`Run ${c.bold(cmd)}?`, readOnlyCommand(cmd) ? 'readcmd' : 'command') // plan mode: only read-only ones get here
   if (ok !== true) {
     s.ui.result('declined', { refused: true })
     return declined(s, ok, 'The user declined to run this command.')
@@ -1527,11 +1547,11 @@ async function callMcp(s, server, tool, a, signal) {
   // declines what it would ask, so a browser's snapshot must not be); any other like a command
   if (!def?.annotations?.readOnlyHint) {
     if (s.ui.permission === 'plan') return prompt('agent/plan-refused', { command: false }) // might change something
-    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}?`, 'command')
+    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}?`, 'mcp')
     if (ok !== true) return declined(s, ok, 'The user declined this call.')
   } else if (s.ui.permission !== 'plan' && !(s.mcpRead ??= new Set()).has(`${server.name}\n${tool}`)) {
     // it says it only reads: the server's word, so asked once a session (plan mode: taken, it's for looking)
-    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}? (it says it only reads; not asked again this session)`, 'command')
+    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}? (it says it only reads; not asked again this session)`, 'mcp')
     if (ok !== true) return declined(s, ok, 'The user declined this call.')
     s.mcpRead.add(`${server.name}\n${tool}`)
   }
@@ -1897,6 +1917,10 @@ async function tool(name, args, s, signal, id) {
     const { root } = s
     if (s.ui.permission === 'plan') {
       if (PLAN_HIDDEN.has(name) || name === 'append_file' || name === 'manage' && args.action !== 'list' && args.action !== 'show' && args.action !== 'help') return prompt('agent/plan-refused', { command: false })
+    }
+    if (['write_file', 'append_file', 'edit_file'].includes(name) && s.ui.permission !== 'plan') {
+      const no = await outsideWrite(s, args.path ?? args.edits?.[0]?.path)
+      if (no) return `error: ${no} Nothing was written.`
     }
     switch (name) {
       case 'read_file':

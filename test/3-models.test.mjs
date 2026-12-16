@@ -323,3 +323,33 @@ test('/context: the system prompt by section, each tool, the conversation, with 
   for (const want of ['System prompt', 'system rules', 'check commands', /Tools \(\d+\)/, 'todo', 'memory', '▏']) assert.match(screen, typeof want === 'string' ? new RegExp(want) : want, `missing ${want}`)
   await t.close()
 })
+
+test('permission switches (headless): --allow shell lets a command run at the "ask" level; without it, declined; plan mode blocks edits whatever --allow says', { skip, timeout: 600_000 }, async () => {
+  const base = ['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1']
+  const ask = 'Run the shell command: echo hello > made.txt   Then reply with what the tool said.'
+  const a = project()
+  await heart([...base, '--permission-mode', 'default', ask], { cwd: a })
+  assert.ok(!fs.existsSync(path.join(a, 'made.txt')), 'asked and declined: nobody to ask')
+  assert.ok(resultsOf((await heart([...base, '--permission-mode', 'default', ask], { cwd: project() })).out).some((t) => /Not allowed/.test(t)))
+  const b = project()
+  await heart([...base, '--permission-mode', 'default', '--allow', 'shell', ask], { cwd: b })
+  assert.ok(fs.existsSync(path.join(b, 'made.txt')), '--allow shell: it ran')
+  const c = project()
+  const r = await heart([...base, '--permission-mode', 'plan', '--allow', 'edit,shell', 'Create the file plan.txt containing: x'], { cwd: c })
+  assert.ok(!fs.existsSync(path.join(c, 'plan.txt')), r.out.slice(-500))
+  const bad = await heart([...base, '--allow', 'nope', 'hi'])
+  assert.notEqual(bad.code, 0)
+  assert.match(bad.err, /no permission switch "nope"/)
+})
+
+test('headless stream-json: set_permission_switches is answered, a bad switch is an error', { skip }, async () => {
+  const input = [
+    { type: 'control_request', request_id: 'p1', request: { subtype: 'set_permission_switches', allow: 'edit,web', ask: 'shell' } },
+    { type: 'control_request', request_id: 'p2', request: { subtype: 'set_permission_switches', ask: 'nothing' } },
+    { type: 'user', message: { role: 'user', content: 'Reply with just the word ONE.' } },
+  ].map((x) => JSON.stringify(x)).join('\n')
+  const r = await heart(['-p', '-m', FAST, '--input-format', 'stream-json', '--output-format', 'stream-json', '--max-retries', '1'], { input })
+  const ev = events(r.out)
+  assert.ok(ev.some((e) => e.type === 'control_response' && e.response.request_id === 'p1' && e.response.subtype === 'success'))
+  assert.ok(ev.some((e) => e.type === 'control_response' && e.response.request_id === 'p2' && e.response.subtype === 'error' && /no permission switch/.test(e.response.error)))
+})
