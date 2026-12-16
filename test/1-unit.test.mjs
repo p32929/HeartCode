@@ -986,3 +986,23 @@ test('the brief: shown to approve or change before building something new; the t
   assert.match(await briefTool({ ui: ui(), chat: {} }, { brief: ' ' }), /^error/)
   assert.match(await briefTool({ ui: { noUser: true }, chat: {} }, { brief: 'x' }), /No answer/)
 })
+
+test('the design theme: the project\'s file wins over the global one, and only a message about a UI asks for it', async () => {
+  const { designTheme, UI_TASK } = await import('../src/design.js')
+  const { HOME } = await import('../src/config.js')
+  assert.ok(UI_TASK.test('build a landing page with a pricing card') && UI_TASK.test('add a Tailwind navbar') && UI_TASK.test('make the button blue'))
+  assert.ok(!UI_TASK.test('fix the null pointer in the parser') && !UI_TASK.test('bump the version and run the tests'))
+  const dir = project({ '.heartcode/design-theme.css': ':root { --primary: #ff00aa; }\n' })
+  const own = designTheme(dir)
+  assert.match(own.text, /#ff00aa/)
+  assert.equal(own.file, path.join(dir, '.heartcode', 'design-theme.css'))
+  const bare = project()
+  assert.equal(designTheme(bare), null, 'no file: nothing is attached')
+  fs.writeFileSync(path.join(HOME, 'design-theme.css'), ':root { --primary: #00ffaa; }')
+  try {
+    assert.match(designTheme(bare).text, /#00ffaa/, 'the global one')
+    assert.match(designTheme(dir).text, /#ff00aa/, 'the project wins')
+  } finally {
+    fs.rmSync(path.join(HOME, 'design-theme.css'))
+  }
+})

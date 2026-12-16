@@ -69,6 +69,7 @@ const FILES = [
   ['keybindings.json', 'Custom keys: an action, or a /command to send', true, '{\n  "alt+g": "cycle_permissions",\n  "alt+r": "/rewind"\n}'],
   ['theme.json', 'Custom colors, on top of the chosen theme', true, '{\n  "brand": "#ff6b9d",\n  "background": "#101014"\n}'],
   ['format.json', 'The formatter to run on each kind of file HeartCode writes', true, '{\n  ".go": "gofmt -w {file}",\n  ".py": "ruff format {file}"\n}'],
+  ['design-theme.css', 'Your design theme for UI work (CSS, like a tweakcn theme): sent with a message about a UI, so what is built uses it. A project can have its own in .heartcode/', false, ':root {\n  --background: oklch(1 0 0);\n  --primary: oklch(0.55 0.2 260);\n  --radius: 0.75rem;\n}'],
   ['HEARTCODE.md', 'Instructions for every project (like AGENTS.md, for all of them)', false, '- Answer briefly.\n- Use pnpm, not npm.'],
 ]
 // The prompts the page edits: every section of these files (prompts/*.md); the system prompts first.
@@ -1310,7 +1311,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
 
   // Settings changed by anyone else (another HeartCode or page on this folder, a hand): taken in, and
   // every open page shown them at once (an event: the whole state, when it's different)
-  const SETTINGS_FILES = ['config.json', 'settings-page.json', 'mcp.json', 'hooks.json', 'keybindings.json', 'theme.json', 'format.json', 'HEARTCODE.md', 'prompts', 'skills', 'records.json', 'rankings.json', 'models', 'model-tests.json'] // and what other runs learn (track records, rankings, models' profiles, tests)
+  const SETTINGS_FILES = ['config.json', 'settings-page.json', 'mcp.json', 'hooks.json', 'keybindings.json', 'theme.json', 'format.json', 'design-theme.css', 'HEARTCODE.md', 'prompts', 'skills', 'records.json', 'rankings.json', 'models', 'model-tests.json'] // and what other runs learn (track records, rankings, models' profiles, tests)
   let shown = ''
   const pushState = () => {
     for (const what of new Set(takeIn(cfg).map(whatOf))) changed(what)

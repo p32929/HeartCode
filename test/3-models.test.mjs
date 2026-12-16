@@ -562,3 +562,16 @@ test('a brief before building something new: the model shows it, the user approv
   assert.ok(!t.since().includes('hit an error of its own'), t.since().slice(-400))
   await t.close()
 })
+
+test('headless: a UI task gets the design theme with the request, a plain task is not sent it', { skip }, async () => {
+  const cwd = project({ '.heartcode/design-theme.css': ':root {\n  --primary: #12ab9f;\n  --radius: 1rem;\n}\n' })
+  const r = await heart(['-p', '-m', FAST, ...json, '--logs', 'all', 'I am designing a landing page button. Reply in one line, with no tools: what is the --primary of my design theme?'], { cwd })
+  assert.equal(r.code, 0, `${r.err.slice(0, 400)} ${JSON.stringify(r.json)?.slice(0, 500)}`)
+  const logs = fs.readdirSync(process.env.HEART_LOGS, { recursive: true }).filter((f) => /debug\.log$/.test(f)).map((f) => fs.readFileSync(path.join(process.env.HEART_LOGS, f), 'utf8')).join('\n')
+  assert.match(logs, /12ab9f/, 'the theme went with the request')
+  const plain = project({ '.heartcode/design-theme.css': ':root {\n  --primary: #99ee88;\n}\n' })
+  const q = await heart(['-p', '-m', FAST, ...json, '--logs', 'all', 'Reply with just the word OK.'], { cwd: plain })
+  assert.equal(q.code, 0, q.err.slice(-300))
+  const after = fs.readdirSync(process.env.HEART_LOGS, { recursive: true }).filter((f) => /debug\.log$/.test(f)).map((f) => fs.readFileSync(path.join(process.env.HEART_LOGS, f), 'utf8')).join('\n')
+  assert.ok(!after.includes('99ee88'), 'a plain task is not sent the theme')
+})

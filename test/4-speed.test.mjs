@@ -165,6 +165,25 @@ test('speed: the tool list with the handoff tool (a team of 20 models, built eve
   assert.ok(median(runs) < LIMIT.tools, `tool list ${median(runs).toFixed(2)} ms`)
 })
 
+test('speed: Batch E, the design theme lookup, a UI message and a plain one (the brief and council tools are in the list)', async () => {
+  const { designTheme, UI_TASK } = await import('../src/design.js')
+  const { extraTools } = await import('../src/tools.js')
+  const dir = project({ '.heartcode/design-theme.css': ':root { --primary: #123456; }\n'.repeat(300) }) // a 9 KB theme
+  const plain = []
+  const ui = []
+  const tools = []
+  const s = { root: dir, ui: {}, client: { provider: 'p', model: 'me' }, engineFor: () => {}, team: () => [{ provider: 'p', model: 'a' }] }
+  for (let i = 0; i < 50; i++) {
+    plain.push(ms(() => UI_TASK.test('fix the null pointer in the parser, then run the tests and bump the version')))
+    ui.push(ms(() => UI_TASK.test('build a landing page') && designTheme(dir)))
+    tools.push(ms(() => extraTools(s)))
+  }
+  show('a plain message: the UI test (median of 50)', median(plain), LIMIT.tools)
+  show('a UI message: the test and reading a 9 KB theme file (median of 50)', median(ui), LIMIT.themeRead)
+  show('the tool list with brief and council (median of 50)', median(tools), LIMIT.tools)
+  assert.ok(median(plain) < LIMIT.tools && median(ui) < LIMIT.themeRead && median(tools) < LIMIT.tools)
+})
+
 test('speed: startup until the prompt shows (TUI)', { skip: !canPty && 'no pty' }, async () => {
   const times = []
   for (let i = 0; i < 3; i++) {
@@ -210,4 +229,4 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
-const LIMIT = { aheadBlock: 10, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }
+const LIMIT = { aheadBlock: 10, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10 }

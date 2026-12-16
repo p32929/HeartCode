@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.220 (2026-12-16)
+
+- **Your design theme goes with UI tasks (33)**: put your theme (a CSS file, like a tweakcn theme: `:root`, `.dark`, `@theme inline`) in `~/.heart/design-theme.css` for every project, or `.heartcode/design-theme.css` in one (it wins), or edit the global one on the settings page (Files). When a message is about a UI (a page, screen, component, layout, button, form, Tailwind, React, Flutter, design, styling…), the theme is added to it, once a conversation (again when the file changes), with the rule to build with its variables: its colors, fonts, radius and shadows. Any other message gets nothing, and nothing is sent without a file. Not in helpers. Added time: a regex test per message (microseconds) and, for a UI message, reading the file once a conversation (about 0.1 ms); nothing waits on a request.
+
 ## 0.1.219 (2026-12-16)
 
 - **A brief before building something new (32)**: when you ask for something new (an app, a site, a feature of some size) and don't say to just build it, the model calls the new `brief` tool with a short brief (what it is, what it does, how it looks or is used, the stack, what is left out). You see it in a picker: **Build it** (Enter) or **Change it** (type what to change; the model rewrites the brief and asks again). Esc, or no answer in 30 seconds, goes on as written. It is a tool call, so it adds no time before the first request, and nothing is sent when the task isn't something new. The tool exists only in a person's session: not headless (`-p`), not in a helper, not with `--system-prompt`; in headless mode the model decides as before. The orchestrator shows the brief before it starts its jobs. The first file change without a plan also reminds a model that forgot it. Logged as `[brief]`.

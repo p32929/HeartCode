@@ -32,6 +32,7 @@ import { snapshot } from './snapshots.js'
 import { closeBrowser } from './browser.js'
 import { startServer, stopServer, look, UI_FILE } from './uilook.js'
 import { readAhead } from './readahead.js'
+import { designTheme, UI_TASK } from './design.js'
 import { conventionsText, learnConventions } from './conventions.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
@@ -1123,7 +1124,10 @@ async function runNative(s, task, images, signal) {
   const pages = s.isSub || !s.memory ? [] : findResearch(s.root, task, 6).filter((r) => r.kind !== 'search' && !sent.has(`research:${r.name}:${r.fetched}`))
   s.chat.sentNotes = [...sent, ...notes.map(key), ...pages.map((r) => `research:${r.name}:${r.fetched}`)]
   const known = notes.length || pages.length ? prompt('agent/known', { notes: notes.map((n) => `[[${n.name}]] — ${n.description}`).join('\n'), pages: pages.map((r) => `- ${r.title} — ${r.url} (read ${r.fetched}) → ${r.file}`).join('\n') }).trim() : ''
-  const text = known ? `${task}\n\n${known}` : task
+  // the user's design theme, once a conversation (again when the file changes), only for a message about a UI (design.js)
+  const theme = !s.isSub && !s.ownSystem && UI_TASK.test(task) ? designTheme(s.root) : null
+  const themed = theme && !(s.chat.sentNotes ??= []).includes(theme.key) ? (s.chat.sentNotes.push(theme.key), prompt('agent/design-theme', { file: theme.file, theme: theme.text })) : ''
+  const text = [task, known, themed].filter(Boolean).join('\n\n')
   if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersOf(s.root), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
   // HeartCode named: its own guide with the message, once a conversation (a question about it starts no work, so it can't wait for that)
   const own = !s.isSub && !s.ownSystem && !(s.chat.sentNotes ??= []).includes('domain:heartcode') && detect(s.root, task).includes('heartcode') ? (s.chat.sentNotes.push('domain:heartcode'), `\n\n${guideText(s, 'heartcode')}`) : ''

@@ -145,6 +145,14 @@ You changed {{n}} file(s) ({{files}}) and didn't run `{{command}}`. Run it, or s
 Map of this project's code (file: what it declares, the most used first). Go straight to the file; read_file with symbol reads one of these by name:
 {{map}}
 
+## design-theme
+
+<!-- Sent with a message about a UI, once a conversation: the user's design theme (design.js). {{file}}: its path; {{theme}}: its text. -->
+The user's design theme ({{file}}). Whatever you build for this UI uses it: its colors, fonts, radius and shadows, through its variables (not other colors or fonts), light and dark as it defines them.
+```css
+{{theme}}
+```
+
 ## known
 
 <!-- Added to the user's message: what's already known that matches it. {{notes}}: memory notes, "[[name]] — description" lines (may be empty). {{pages}}: pages already read for this project, "- title — url (read date) → file" lines (may be empty). -->
