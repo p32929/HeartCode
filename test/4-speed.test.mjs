@@ -1,0 +1,82 @@
+// Speed baseline: what HeartCode itself adds in time, measured for real and printed. A test fails only on a
+// clear regression: the limits are several times the numbers measured when this was written (the
+// "was" figures), so a slow machine or a busy moment doesn't fail it. Run: npm test -- --only speed
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { project, heart, started, sleep, canPty, REPO, MODELS, SANDBOX } from './lib.mjs'
+
+const FAST = process.env.HEART_TEST_FAST || 'apillmfree/free-ai'
+const skip = !MODELS && 'no models (--ui)'
+const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
+const ms = (f) => {
+  const t = performance.now()
+  const r = f()
+  return r instanceof Promise ? r.then(() => performance.now() - t) : performance.now() - t
+}
+const show = (what, n, limit) => console.log(`  SPEED ${what}: ${n.toFixed(1)} ms (fails above ${limit} ms)`)
+
+test('speed: the system prompt on this repo (repo map, check commands, docs rules, all parts)', async () => {
+  const { systemParts } = await import('../src/agent.js')
+  const s = { root: REPO.replace(/[\\/]+$/, ''), strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
+  const cold = ms(() => systemParts(s)) // the first build of a session: the repo map is read from disk
+  const warm = []
+  for (let i = 0; i < 20; i++) warm.push(ms(() => systemParts(s))) // a later build (each step checks the prompt is unchanged)
+  const chars = systemParts(s).reduce((n, [, t]) => n + t.length, 0)
+  console.log(`  SPEED system prompt: ${chars} characters`)
+  show('system prompt, first build', cold, LIMIT.promptCold)
+  show('system prompt, a later build (median of 20)', median(warm), LIMIT.promptWarm)
+  assert.ok(cold < LIMIT.promptCold, `first build ${cold.toFixed(0)} ms`)
+  assert.ok(median(warm) < LIMIT.promptWarm, `later build ${median(warm).toFixed(0)} ms`)
+})
+
+test('speed: the checks after an edit (parse check, docs import scan)', async () => {
+  const { syntaxError } = await import('../src/syntax.js')
+  const { importsOf } = await import('../src/docs.js')
+  const text = fs.readFileSync(path.join(REPO, 'src', 'agent.js'), 'utf8') // a big real file: 2300 lines
+  const scan = []
+  for (let i = 0; i < 20; i++) scan.push(ms(() => importsOf('src/agent.js', text)))
+  const parse = []
+  for (let i = 0; i < 5; i++) parse.push(await ms(() => syntaxError('src/agent.js', text)))
+  const json = await ms(() => syntaxError('package.json', fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')))
+  show('docs import scan of a 2300-line file (median of 20)', median(scan), LIMIT.scan)
+  show('parse check of a 2300-line .js file (median of 5; starts node --check)', median(parse), LIMIT.parse)
+  show('parse check of package.json', json, LIMIT.json)
+  assert.ok(median(scan) < LIMIT.scan, `scan ${median(scan).toFixed(0)} ms`)
+  assert.ok(median(parse) < LIMIT.parse, `parse ${median(parse).toFixed(0)} ms`)
+  assert.ok(json < LIMIT.json, `json ${json.toFixed(0)} ms`)
+})
+
+test('speed: startup until the prompt shows (TUI)', { skip: !canPty && 'no pty' }, async () => {
+  const times = []
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now()
+    const t = await started([], { cwd: project() }) // the header drawn, the screen settled for 0.8 s
+    times.push(performance.now() - t0 - 800)
+    await t.close()
+  }
+  show('startup until the header is drawn and the screen is quiet (median of 3)', median(times), LIMIT.startup)
+  assert.ok(median(times) < LIMIT.startup, `startup ${median(times).toFixed(0)} ms`)
+})
+
+test('speed: headless "Reply with just OK": HeartCode\'s own time against the model\'s', { skip }, async () => {
+  const logs = path.join(SANDBOX, 'speed-logs')
+  fs.rmSync(logs, { recursive: true, force: true })
+  const t0 = performance.now()
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'json', '--max-retries', '1', 'Reply with just OK'], { env: { HEART_LOGS: logs } })
+  const total = performance.now() - t0
+  assert.equal(r.code, 0, r.err.slice(-500))
+  const dirs = fs.existsSync(path.join(logs, 'requests')) ? fs.readdirSync(path.join(logs, 'requests')) : []
+  const lines = dirs.flatMap((d) => fs.readFileSync(path.join(logs, 'requests', d, 'index.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)))
+  assert.ok(lines.length, 'no request was logged')
+  const model = lines.reduce((n, l) => n + (l.ms ?? 0), 0) // the time inside the requests (waiting for the model, its failed tries included)
+  const own = total - model
+  console.log(`  SPEED headless OK: total ${total.toFixed(0)} ms = the model ${model} ms (${lines.length} request${lines.length === 1 ? '' : 's'}) + HeartCode ${own.toFixed(0)} ms`)
+  show('HeartCode\'s own part of a headless run (process start, config, prompt, answer, exit)', own, LIMIT.headlessOwn)
+  assert.ok(own < LIMIT.headlessOwn, `HeartCode's own time ${own.toFixed(0)} ms`)
+})
+
+// the limits: 4 to 100x the numbers measured when this was written (the ones that are noise-sized get the most room)
+// (was: prompt 400 / 50 ms, scan 0.2, parse 90, package.json 0.3, startup 550, headless own 600-1400)
+const LIMIT = { promptCold: 2000, promptWarm: 300, scan: 25, parse: 800, json: 100, startup: 3000, headlessOwn: 4000 }

@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.204 (2026-12-16)
+
+- **Speed baseline** (`npm test -- --only speed`, test/4-speed.test.mjs): times HeartCode's own work on this repo,
+  prints it, and fails only on a clear regression (limits 4 to 100 times today's numbers). Measured: the system
+  prompt (all parts, repo map included) 400 ms the first time in a session and 52 ms a later build; the checks
+  after an edit 0.2 ms (docs import scan) and 90 ms (parse check, mostly starting node); startup until the
+  header is drawn 550 ms; a headless "Reply with just OK": about 600 ms of HeartCode's own time (process start,
+  config, prompt, exit) next to the model's own (read from the request log). Tests only, nothing changes for
+  a user.
+
 ## 0.1.203 (2026-12-16)
 
 - **Try it before writing it**: the code guide says that a call it isn't sure about is tried first in a scratch
