@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, execFile } from 'node:child_process'
 import { HOME } from './config.js'
 import { runCommand } from './tools.js'
 import { onPath } from './spawn.js'
@@ -52,12 +52,20 @@ function micInput() {
 // Hex's command: on the PATH, else inside the app (macOS)
 const HEX_APP = '/Applications/Hex.app/Contents/MacOS/hex'
 export const hexPath = () => onPath('hex') || (process.platform === 'darwin' && fs.existsSync(HEX_APP) ? HEX_APP : '')
-// Hex can transcribe a file: its Labs › Transcribe files is on (asked again after a while when it was off)
+// Hex can transcribe a file: its Labs › Transcribe files is on (asked again after a while when it was off).
+// Asked beside the start (the command takes about 60 ms), never waited for: until it answers, it counts as off.
 let hexOn = { ok: false, at: 0 }
+let hexAsking = false
 export function hexReady() {
   const hex = hexPath()
   if (!hex) return false
-  if (!hexOn.ok && Date.now() - hexOn.at > 30_000) hexOn = { ok: /^transcribe-files\s+on\b/m.test(spawnSync(hex, ['labs', 'list'], { encoding: 'utf8', timeout: 5000 }).stdout ?? ''), at: Date.now() }
+  if (!hexOn.ok && !hexAsking && Date.now() - hexOn.at > 30_000) {
+    hexAsking = true
+    execFile(hex, ['labs', 'list'], { encoding: 'utf8', timeout: 5000 }, (e, out) => {
+      hexAsking = false
+      hexOn = { ok: /^transcribe-files\s+on\b/m.test(out ?? ''), at: Date.now() }
+    })
+  }
   return hexOn.ok
 }
 // your provider that is OpenAI's own API (its key), the one named first

@@ -4,7 +4,7 @@
 // Kept per file by its modification time: a message later, only what changed is read again.
 import fs from 'node:fs'
 import path from 'node:path'
-import { listFiles } from './tools.js'
+import { listFiles, listFilesAsync } from './tools.js'
 import { outline, langOf } from './outline.js'
 
 const cache = new Map() // abs → { sig, names, words }
@@ -41,9 +41,14 @@ function fileInfo(root, rel) {
   return info
 }
 
+// The same, with the file list taken off the main thread (git runs beside it): the system prompt never waits for it
+export async function repoMapLater(root, chars) {
+  return repoMap(root, chars, await listFilesAsync(root, 2000))
+}
+
 // The map, or '' (no code files, or too few to need one). chars: the budget.
-export function repoMap(root, chars = 8000) {
-  const files = listFiles(root, 2000).filter((f) => langOf(f) && !/(^|\/)(node_modules|dist|build|vendor|\.min\.)/.test(f))
+export function repoMap(root, chars = 8000, listed) {
+  const files = (listed ?? listFiles(root, 2000)).filter((f) => langOf(f) && !/(^|\/)(node_modules|dist|build|vendor|\.min\.)/.test(f))
   if (files.length < 5) return ''
   const infos = files.map((f) => [f, fileInfo(root, f)]).filter(([, i]) => i?.names.length)
   // each name: in how many other files it's used (the ones others can use count fully, the rest a little)

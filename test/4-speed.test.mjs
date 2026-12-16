@@ -20,7 +20,9 @@ const show = (what, n, limit) => console.log(`  SPEED ${what}: ${n.toFixed(1)} m
 test('speed: the system prompt on this repo (repo map, check commands, docs rules, all parts)', async () => {
   const { systemParts } = await import('../src/agent.js')
   const s = { root: REPO.replace(/[\\/]+$/, ''), strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
-  const cold = ms(() => systemParts(s)) // the first build of a session: the repo map is read from disk
+  const cold = ms(() => systemParts(s)) // the first build of a session: the repo map is built beside it, not waited for
+  await sleep(500) // the map is ready
+  assert.ok(systemParts(s).some(([name]) => name === 'project map'), 'the project map was built in the background')
   const warm = []
   for (let i = 0; i < 20; i++) warm.push(ms(() => systemParts(s))) // a later build (each step checks the prompt is unchanged)
   const chars = systemParts(s).reduce((n, [, t]) => n + t.length, 0)
@@ -87,6 +89,7 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
   assert.ok(own < LIMIT.headlessOwn, `HeartCode's own time ${own.toFixed(0)} ms`)
 })
 
-// the limits: 4 to 100x the numbers measured when this was written (the ones that are noise-sized get the most room)
-// (was: prompt 400 / 50 ms, scan 0.2, parse 90, package.json 0.3, startup 550, headless own 600-1400)
-const LIMIT = { tools: 5, promptCold: 2000, promptWarm: 300, scan: 25, parse: 800, json: 100, startup: 3000, headlessOwn: 4000 }
+// the limits: 3 to 50x the numbers measured when this was written (the ones that are noise-sized get the most room)
+// (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
+// startup 260-310, headless own 250-270. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
+const LIMIT = { tools: 5, promptCold: 800, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 1500 }

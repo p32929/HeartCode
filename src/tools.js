@@ -1877,6 +1877,7 @@ export async function runTool(name, args, s, signal, id) {
   return id ? runningCall.run(id, () => toolRun(name, args, s, signal, id)) : toolRun(name, args, s, signal, id)
 }
 async function toolRun(name, args, s, signal, id) {
+  if (s.snapPending) await s.snapPending // the project's snapshot for /rewind is taken beside the first request; nothing changes before it's done
   log('tool', name, args)
   // hooks see an MCP tool by its own name (mcp__server__tool), also when called through "mcp"
   const hookName = name === 'mcp' && args?.server && args?.tool ? mcpName(String(args.server), String(args.tool)) : name

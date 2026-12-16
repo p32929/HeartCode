@@ -254,12 +254,12 @@ test('a project\'s check commands are found from what is on disk', async () => {
 test('the files summary: tool edits with their line counts, shell changes by comparison, nothing when nothing changed', async () => {
   const { fileState, filesChanged, renderFiles } = await import('../src/summary.js')
   const dir = project({ 'a.js': 'one\ntwo\nthree\n', 'old.js': 'x\n', 'keep.js': 'k\n' })
-  const before = fileState(dir)
-  assert.deepEqual(filesChanged(dir, before, { files: {} }), [])
+  const before = await fileState(dir)
+  assert.deepEqual(await filesChanged(dir, before, { files: {} }), [])
   fs.writeFileSync(path.join(dir, 'a.js'), 'one\nTWO\nthree\nfour\n') // a tool edit: +2 −1
   fs.writeFileSync(path.join(dir, 't.js'), 'a\nb\n') // a new one
   fs.rmSync(path.join(dir, 'old.js')) // by shell
-  const list = filesChanged(dir, before, { files: { 'a.js': 'one\ntwo\nthree\n', 't.js': null } })
+  const list = await filesChanged(dir, before, { files: { 'a.js': 'one\ntwo\nthree\n', 't.js': null } })
   assert.deepEqual(list.map((f) => [f.path, f.status, f.added, f.removed, f.shell]), [['a.js', 'changed', 2, 1, false], ['old.js', 'deleted', 0, 0, true], ['t.js', 'created', 2, 0, false]])
   const text = renderFiles(list).join('\n').replace(/\x1b\[[0-9;]*m/g, '')
   assert.match(text, /changed\s+a\.js \+2 −1/)

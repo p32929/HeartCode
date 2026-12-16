@@ -25,7 +25,7 @@ import { fetch } from './http.js' // not the built-in one: see http.js
 import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage, limitsOf } from './usage.js'
-import { repoMap } from './repomap.js'
+import { repoMapLater } from './repomap.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { closeBrowser } from './browser.js'
@@ -94,6 +94,9 @@ export function extractImages(task, root) {
 export class Session {
   constructor({ client, profile, strat, root, ui, chat }) {
     Object.assign(this, { client, profile, strat, root, ui, chat: chat ?? newChat(root) })
+    // the system prompt's parts are built (and the project map started) a moment after the start, while the user is
+    // still typing, so the first message doesn't wait for them
+    setTimeout(() => { try { if (!this.mapAt) SYSTEM(this) } catch {} }, 100).unref()
   }
 
   // A conversation with messages already (resumed, forked, another tab's): its size estimated until
@@ -225,8 +228,10 @@ export class Session {
     }
     const epoch = chat.epoch ?? 0
     chat.turns.push({ id: Math.random().toString(36).slice(2, 10), task, at: new Date().toISOString(), epoch, msgIndex: chat.messages?.length ?? 0, histIndex: chat.history.length, logIndex: ui.inputMark ?? Math.max(0, ui.log.length - 1), files: {} })
-    const stateBefore = this.isSub ? null : fileState(this.root) // for the files summary under the answer
-    if (!this.isSub) chat.turns.at(-1).snap = await snapshot(this.root, chat.id, chat.turns.at(-1).id) // the project as it is now, for /rewind (snapshots.js)
+    const turn = chat.turns.at(-1)
+    // both taken beside the first request, not in front of it (git runs in the background); a tool waits for the snapshot (tools.js)
+    const stateBefore = this.isSub ? null : fileState(this.root).catch(() => null) // for the files summary under the answer
+    this.snapPending = this.isSub ? null : snapshot(this.root, chat.id, turn.id).then((c) => (turn.snap = c)) // the project as it is now, for /rewind (snapshots.js)
     this.onTurn?.() // saved now: a message sent and not answered yet (quit, crash) can still be continued
     // a summary of the branch the user left (/tree) goes in before this message
     if (chat.branchNote && this.strat.actions !== 'tools') {
@@ -248,8 +253,10 @@ export class Session {
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
-    if (stateBefore) {
-      const list = filesChanged(this.root, stateBefore, chat.turns.at(-1))
+    await this.snapPending
+    const before = await stateBefore
+    if (before) {
+      const list = await filesChanged(this.root, before, chat.turns.at(-1))
       const count = (k) => list.filter((f) => f.status === k).length
       if (list.length) chat.turns.at(-1).counts = { changed: count('changed'), created: count('created'), deleted: count('deleted'), shell: list.filter((f) => f.shell).length } // for /rewind's list
       this.showFiles(list)
@@ -729,9 +736,17 @@ const installOf = (s) => {
 }
 
 // The project root's entries, every one (names only), for the system prompt.
+// Kept while the folder and its .gitignore are as they were (their modification times): asking git costs about 15 ms
+const rootLists = new Map()
+const mtimeOf = (f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0
 const rootList = (root) => {
+  const key = `${mtimeOf(root)}:${mtimeOf(path.join(root, '.gitignore'))}`
+  const was = rootLists.get(root)
+  if (was?.key === key) return was.text
   const v = folderView(root)
-  return v.error ? `(can't read it: ${v.error})` : v.entries.length ? v.entries.join(' · ') + (v.more ? ` · … ${v.more} more` : '') : '(empty)'
+  const text = v.error ? `(can't read it: ${v.error})` : v.entries.length ? v.entries.join(' · ') + (v.more ? ` · … ${v.more} more` : '') : '(empty)'
+  rootLists.set(root, { key, text })
+  return text
 }
 
 // An always-on skill in the system prompt as the skill tool would give it: its text, the files it
@@ -742,14 +757,20 @@ const alwaysSkill = (k) => {
 }
 
 // The project's map (repomap.js), about an eighth of the model's context, 1k to 4k tokens; the main agent only
+// Built beside the work, never in front of it: the text from the last build is used (none the first time, if the
+// first message comes before the build is done), and a newer build starts for the next message. s.mapText
 const mapOf = (s) => {
   if (s.isSub) return ''
-  const tokens = Math.min(4096, Math.max(1024, Math.floor((s.strat?.context || 32768) / 8)))
-  let map = ''
-  try {
-    map = repoMap(s.root, tokens * 3.5)
-  } catch {}
-  return map && prompt('agent/repo-map', { map })
+  if (!s.mapBusy && !(Date.now() - s.mapAt < 5000)) { // not more often than every 5 s: starting git costs a few ms
+    s.mapBusy = true
+    s.mapAt = Date.now()
+    const tokens = Math.min(4096, Math.max(1024, Math.floor((s.strat?.context || 32768) / 8)))
+    repoMapLater(s.root, tokens * 3.5)
+      .then((map) => (s.mapText = map && prompt('agent/repo-map', { map })))
+      .catch(() => {})
+      .finally(() => (s.mapBusy = false))
+  }
+  return s.mapText ?? ''
 }
 
 // The project's check commands, once a session (main agent only)
@@ -2310,6 +2331,7 @@ function dropStale(s) {
 // Files the user's message names go in as if the model had already read them: one round trip less
 // per file, and the model starts from the real content. Small text files only, at most 3.
 function attachNamed(s, task) {
+  if (!/\w\.\w|\w\/\w/.test(task)) return // nothing in the message looks like a file name: git isn't asked for the file list
   const files = namedFiles(task, listFiles(s.root)).slice(0, 3)
   const calls = []
   const results = []

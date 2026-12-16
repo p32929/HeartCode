@@ -2,6 +2,20 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.208 (2026-12-16)
+
+- **Faster per message, nothing waits on git or the project map any more**: the system prompt's build took 150-630 ms
+  the first time and 33-57 ms for every message after that. The cost was git (the root folder list, the project
+  map's file list, the file lists before and after a message) and reading every file for the map. Now: the project map
+  is built beside the work (git runs in the background) and the last one is used, so a message never waits for it (a
+  first message that comes before the map is ready goes without it); the root list is kept while the folder and its
+  .gitignore are unchanged; the system prompt's parts are built 100 ms after the start, while you are still typing;
+  the files summary's "before" list and the /rewind snapshot are taken beside the first request (a tool call waits
+  for the snapshot, nothing changes before it); `@`-files are looked up only when the message looks like it names a
+  file; Hex's "can it transcribe" question no longer blocks the first screen. Per message after the first: 34 ms -> 0.1
+  ms; startup 380 -> 260-310 ms; HeartCode's own part of a headless run 400-1500 -> 250-270 ms. The speed test's
+  limits are tightened to match.
+
 ## 0.1.207 (2026-12-16)
 
 - **A browser tool, no packages**: `browser` drives a real headless Chrome, Chromium or Edge over the DevTools
