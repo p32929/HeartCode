@@ -1045,3 +1045,25 @@ test('the wrap-up saves the skill for a solved task that got unstuck, and not fo
   await wrap(mk(), { unstuckLearned: true })
   assert.ok(fs.existsSync(path.join(dir, '.heartcode', 'skills', 'fix-the-flaky-port.md')), 'got unstuck and done: saved')
 })
+
+test('the council: the best 2-3 models answer at once (not one after another), one that fails is left out, the answers are compared; the tool is for the main agent only', async () => {
+  const { askCouncil, councilModels } = await import('../src/council.js')
+  const { extraTools } = await import('../src/tools.js')
+  const sent = []
+  const engineFor = async (t) => ({ client: { chat: async ({ messages }) => { sent.push([t.model, messages[0].content]); await new Promise((r) => setTimeout(r, 200)); if (t.model === 'down') throw new Error('refused'); return { content: messages[0].content.includes('answers') ? 'They agree on 51.' : `${t.model} says 51` } } } })
+  const steps = []
+  const team = [{ provider: 'p', model: 'best' }, { provider: 'p', model: 'down' }, { provider: 'p', model: 'third' }]
+  const s = { client: { provider: 'p', model: 'me' }, ui: { spinner() {}, stopSpin() {}, warn: (m) => steps.push(m), step: (...a) => steps.push(a) }, engineFor, team: () => team, chat: { history: [{ task: 'earlier ask', answer: 'earlier reply' }] } }
+  assert.deepEqual(councilModels(s).map((t) => t.model), ['best', 'down', 'me'], 'the two best-ranked others, then this one')
+  const t0 = Date.now()
+  const out = await askCouncil(s, 'What is 17 times 3?', undefined, { history: true })
+  assert.ok(Date.now() - t0 < 560, `parallel: ${Date.now() - t0} ms for 3 requests of 200 ms and a comparison of 200`) // 200 together, then the comparison 200
+  assert.match(out, /They agree on 51\.[\s\S]*### 1\. best\n.*best says 51[\s\S]*### 2\. me/)
+  assert.ok(!/### \d\. down/.test(out), 'the failed one is left out')
+  assert.ok(steps.some((x) => /couldn't answer the council/.test(String(x))), 'said')
+  assert.match(sent.find(([m]) => m === 'me')[1], /earlier ask[\s\S]*What is 17 times 3\?/, '/council has the conversation so far')
+  assert.deepEqual(extraTools({ ...s, ui: { noUser: true } }).filter((t) => t.name === 'council').length, 1, 'the model can call it when unsure (also headless)')
+  assert.equal(extraTools({ ...s, isSub: true }).filter((t) => t.name === 'council').length, 0, 'not in a helper')
+  assert.equal(extraTools({ ...s, team: () => [] }).filter((t) => t.name === 'council').length, 0, 'no other model: no council')
+  assert.match(await askCouncil({ ...s, engineFor: async () => ({ client: { chat: async () => ({ content: 'only me' }) } }), team: () => [] }, 'q'), /^Only me answered/)
+})

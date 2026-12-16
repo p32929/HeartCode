@@ -598,3 +598,20 @@ test('a how-to skill: a real model, asked after a task that took figuring out, w
   assert.ok(k.description.length > 9 && k.body.length > 59, JSON.stringify(k))
   console.log(`  skill saved by ${FAST}: /${k.name} · ${k.description}`)
 })
+
+test('/council: the best models answer at once and the answers are compared (real models)', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 600_000 }, async () => {
+  const t = await started([], { cwd: project() })
+  t.mark()
+  t.send('/council What is 17 times 3? Answer with just the number.' + KEY.enter)
+  await t.waitFor(/┃ council[\s\S]*51/, 150_000).catch((e) => assert.fail(`${e.message}\n${t.since().slice(-700)}`))
+  assert.match(t.since(), /answered/, 'the step shows who answered')
+  assert.ok(!t.since().includes('hit an error of its own'))
+  await t.close()
+})
+
+test('headless: a model unsure of something that matters calls the council tool, and gets the models\' answers compared', { skip, timeout: 400_000 }, async () => {
+  const r = await heart(['-p', '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'I am not sure of the answer to this and it matters, so ask the council (the council tool) first: what is 17 times 3? Then tell me what they said.'], { cwd: project() })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const used = events(r.out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use')
+  assert.ok(used.some((c) => c.name === 'council'), `it called the council: ${used.map((c) => c.name)}`)
+})

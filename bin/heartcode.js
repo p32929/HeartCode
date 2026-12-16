@@ -40,6 +40,7 @@ import { startSettings, setSetting, SETTING_INFO } from '../src/settings.js'
 import { setOwnGuide } from '../src/guides.js'
 import { loadHooks } from '../src/hooks.js'
 import { RESETS, reset, resetPaths, resetCode } from '../src/reset.js'
+import { askCouncil } from '../src/council.js'
 
 const LOCAL_SERVERS = ['http://localhost:11434/v1', 'http://localhost:1234/v1', 'http://localhost:8080/v1']
 
@@ -139,6 +140,7 @@ const SECTIONS = [
     ['/diff', 'every change HeartCode made to files in this session (add a file name to see one)', true],
     ['/init', 'look at the project and write AGENTS.md: its commands, conventions and layout'],
     ['/btw', 'ask something on the side, also while it works; the answer stays out of the conversation', true],
+    ['/council', 'ask your best 2-3 models the same hard question at once, then compare their answers'],
     ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web, MCP tools and writing outside the project'],
     ['/cost', 'tokens used and what they cost, this session'],
     ['/context', "what's in the context now: system prompt, tools, messages, tool results, and the biggest pieces"],
@@ -718,6 +720,23 @@ class App {
     } catch (e) {
       if (!working) ui.stopSpin()
       ui.print(`${bar} ${c.info(c.bold('btw'))} ${c.red(e.name === 'AbortError' ? 'stopped' : `failed: ${e.message}`)}`)
+    }
+  }
+
+  // /council: the question to your best 2-3 models at once (council.js); their answers compared. Not added to the conversation.
+  async council(question) {
+    const { ui } = this
+    if (!question.trim()) return ui.print(`${c.cyan('/council')} ${c.muted('<question>')} ${c.faint('asks your best 2-3 models at once and compares their answers; the answer stays out of the conversation')}`)
+    const s = await this.session()
+    if (!s) return
+    const bar = c.info('┃')
+    try {
+      const answer = await askCouncil(s, question, this.signal, { history: true })
+      ui.stopSpin()
+      ui.print(`${bar} ${c.info(c.bold('council'))} ${c.muted(clip(question.split('\n')[0], 100))}\n${answer.split('\n').map((l) => `${bar} ${l}`).join('\n')}`)
+    } catch (e) {
+      ui.stopSpin()
+      ui.print(`${bar} ${c.info(c.bold('council'))} ${c.red(e.name === 'AbortError' ? 'stopped' : `failed: ${e.message}`)}`)
     }
   }
 
@@ -2100,6 +2119,8 @@ async function slash(app, line, working = false) {
         return ui.print(`${c.red('✗')} could not install: ${e.message}`)
       }
     }
+    case 'council':
+      return app.council(line.trim().replace(/^\/council\b/, '').trim())
     case 'btw':
       return app.btw(line.trim().replace(/^\/btw\b/, '').trim(), working)
     case 'voice': {

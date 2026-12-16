@@ -28,6 +28,7 @@ import { formatFile } from './format.js'
 import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
+import { askCouncil } from './council.js'
 import { outline, symbolRange, langOf } from './outline.js'
 import { effective } from './permissions.js'
 import { callProblems, exampleCall, repairCall } from './repair.js'
@@ -981,6 +982,8 @@ export function extraTools(s) {
     const can = handoffAbilities(s.myAbilities(), s.team())
     if (can.length) out.push({ name: 'handoff', get description() { return prompt('agent/tool-handoff', { abilities: can.map((a) => `- ${a}: ${ABILITIES[a].can}`).join('\n') }) }, parameters: obj({ ability: { type: 'string', enum: can }, prompt: str, files: { type: 'array', items: str }, save_as: str }, ['ability', 'prompt']) })
   }
+  // the council: the question to the best few models at once (council.js), when this model marks itself unsure
+  if (!s.isSub && !s.ownSystem && s.engineFor && s.team?.().length) out.push({ name: 'council', get description() { return prompt('agent/tool-council') }, parameters: obj({ question: str }, ['question']) })
   // a short brief of what's about to be built, for the user to approve or change first (a person's session only)
   if (!s.isSub && !s.ownSystem && !s.ui?.noUser) out.push({ name: 'brief', get description() { return prompt('agent/tool-brief') }, parameters: obj({ brief: str }, ['brief']) })
   // a real browser, no packages (browser.js); the tool is always there, and says so when there's no Chrome
@@ -2092,6 +2095,9 @@ async function tool(name, args, s, signal, id) {
       case 'handoff':
         if (s.isSub || !s.handOff) return 'error: there is no handoff here. Do it yourself.'
         return await s.handOff(args, signal)
+      case 'council':
+        if (s.isSub) return 'error: a helper can\'t ask the council. Do the job yourself.'
+        return await askCouncil(s, args.question, signal).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : `error: ${e.message}`))
       case 'brief':
         return await briefTool(s, args)
       case 'agent':

@@ -345,6 +345,32 @@ No answer. Decide yourself, carry on, and say in your reply what you assumed.
 Give a side job to a helper agent with a fresh context, to keep details out of this conversation: reading a lot of code, web research, reviewing changes. It has your tools (no helpers, no memory, can't ask the user) and sees only your prompt: say exactly what to do and report. Its final reply is the result. description: 3-5 words.
 Several agent calls in one reply run at the same time: one helper per independent part, or the same question to several helpers to compare their answers.
 
+## tool-council
+
+<!-- The council tool: the question goes to the user's best 2-3 models at once, the answers are compared. -->
+Ask your best few models the same question at once, each answering on its own, and get the answers compared (where they agree, where they differ, which is likeliest right). Use it when you mark yourself unsure on something that matters and can't settle it by looking: a real design decision, a bug you can't explain, a claim you can't check. Not for what you can look up or run. question: everything they need, they see only this.
+
+## council-ask
+
+<!-- A council member's request. {{question}}; {{past}}: the last few exchanges of the conversation (may be empty). -->
+{{#if past}}The conversation so far:
+{{past}}
+
+{{/if}}Answer this as well as you can. Be direct and specific, give your reasons in a few lines, and say plainly what you are not sure of.
+
+{{question}}
+
+## council-compare
+
+<!-- Compares the council's answers. {{question}}, {{answers}}. -->
+Several models answered the same question separately.
+
+Question: {{question}}
+
+{{answers}}
+
+Compare them in a few short lines: where they agree, where they differ, which answer is likeliest right and why, and what is still uncertain. Do not repeat the answers.
+
 ## tool-brief
 
 <!-- The brief tool: shown to the user to approve or change before something new is built. -->
