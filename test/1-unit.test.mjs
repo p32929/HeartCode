@@ -773,3 +773,44 @@ test('the reviewer: a different family, cheap and fast first; small changes aren
   assert.equal(m.calls.length, 1)
   assert.match(m.calls[0], /all done/)
 })
+
+test('the look after a UI change: the dev server starts at the edit, the page is opened, the console read and the screenshot judged; only problems come back', async (t) => {
+  const { findChrome } = await import('../src/check.js')
+  if (!findChrome()) return // no Chrome here
+  const { devCommand, startServer, stopServer, look } = await import('../src/uilook.js')
+  const { runningJobs } = await import('../src/background.js')
+  const dir = project({
+    'package.json': JSON.stringify({ scripts: { dev: 'node server.js' } }),
+    'server.js': "require('http').createServer((q, r) => r.end('<title>Shop</title><h1>Welcome</h1><script>console.error(\"cart broke\")</script>')).listen(0, '127.0.0.1', function () { console.log('  Local:   http://localhost:' + this.address().port + '/') })\n",
+    'src/App.jsx': 'export default () => null\n',
+  })
+  assert.equal(devCommand(dir), 'npm run dev')
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), '')
+  assert.equal(devCommand(dir), 'pnpm run dev')
+  fs.rmSync(path.join(dir, 'pnpm-lock.yaml'))
+  assert.equal(devCommand(project({ 'package.json': '{"scripts":{"test":"x"}}' })), null)
+  const s = { root: dir, ran: [], ui: { permission: 'all', spinner() {}, stopSpin() {} } }
+  const sandboxHome = process.env.HOME // Chrome on macOS can't load http pages with the sandbox's made-up home folder (as the browser test above)
+  process.env.HOME = (await import('node:os')).userInfo().homedir
+  t.after(() => (process.env.HOME = sandboxHome))
+  startServer(s, 'README.md') // not a UI file: nothing starts
+  assert.equal(s.uiServer, undefined)
+  startServer(s, 'src/App.jsx')
+  t.after(() => stopServer(s))
+  assert.ok(s.uiServer)
+  const asked = []
+  const t0 = Date.now()
+  console.log(`  dev server address: ${await s.uiServer.url} after ${Date.now() - t0} ms`)
+  const problems = await look(s, 'add a cart button on /shop', null, async (file, errors) => (asked.push([file, errors]), 'NO\n1. there is no cart button'))
+  console.log(`  dev server + page + console + screenshot: ${Date.now() - t0} ms`)
+  assert.match(problems, /looked at http:\/\/localhost:\d+\/shop /) // the route the request names
+  assert.match(problems, /cart broke/)
+  assert.match(problems, /no cart button/)
+  assert.ok(fs.readFileSync(asked[0][0]).subarray(1, 4).toString() === 'PNG')
+  assert.equal(s.browser, null) // closed after the look
+  const clean = await look(s, 'say welcome', null, async () => 'YES') // console still has the error: said even when the screen matches
+  assert.match(clean, /cart broke/)
+  assert.doesNotMatch(clean, /found:/)
+  stopServer(s)
+  assert.equal(runningJobs(dir).length, 0) // the server is stopped
+})

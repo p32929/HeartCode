@@ -468,3 +468,19 @@ test('reviewer: a change over 20 lines is reviewed by another model of the list,
   const small = await run('Write a file hello.txt containing hello. Use write_file.')
   assert.doesNotMatch(small, /\[review\]/) // 1 line: no review by another model
 })
+
+test('after building a feature: one end-to-end smoke test is asked for (once), and a UI change starts the dev server for the look', { skip, timeout: 900_000 }, async () => {
+  const logs = (name) => path.join(SANDBOX, `${name}-logs`)
+  const agentLog = (name) => (fs.existsSync(path.join(logs(name), 'runs')) ? fs.readdirSync(path.join(logs(name), 'runs')).map((d) => fs.readFileSync(path.join(logs(name), 'runs', d, 'agent.log'), 'utf8')).join('\n') : '')
+  fs.rmSync(logs('smoke'), { recursive: true, force: true })
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'json', '--max-retries', '1', 'Make a command line tool: greet.js exports a function greet(name) that returns "Hello, <name>!", and cli.js prints greet(process.argv[2]). Use write_file for both, then say done.'], { timeout: 400_000, env: { HEART_LOGS: logs('smoke') } })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.match(agentLog('smoke'), /built a feature \(.*\) and no smoke test; asking once/)
+  // a UI file in a project that has a dev server: the server is started at the edit (the look itself needs a Chrome that can load http pages, which the sandbox's home folder prevents)
+  fs.rmSync(logs('look'), { recursive: true, force: true })
+  const cwd = project({ 'package.json': JSON.stringify({ scripts: { dev: 'node server.js' } }), 'server.js': "require('http').createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(require('fs').readFileSync('index.html')) }).listen(0, '127.0.0.1', function () { console.log('Local: http://localhost:' + this.address().port + '/') })\n", 'index.html': '<h1>Old title</h1>\n' })
+  const r2 = await heart(['-p', '-m', FAST, '--output-format', 'json', '--max-retries', '1', 'In index.html change the heading text to "Fresh title". Use write_file or edit_file.'], { cwd, timeout: 400_000, env: { HEART_LOGS: logs('look') } })
+  assert.equal(r2.code, 0, r2.err.slice(-300))
+  if (findChromeHere()) assert.match(agentLog('look'), /\[ui\] dev server started for the look: npm run dev/)
+})
+const findChromeHere = () => ['/Applications/Google Chrome.app', '/usr/bin/google-chrome', '/usr/bin/chromium', process.env.CHROME_PATH].some((p) => p && fs.existsSync(p))

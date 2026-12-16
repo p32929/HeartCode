@@ -30,6 +30,7 @@ import { typeLate, cleanupFindings, newFunctions, isTestFile, hasTests, looksLik
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { closeBrowser } from './browser.js'
+import { startServer, stopServer, look, UI_FILE } from './uilook.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
 // A file to send to another model: in the project, a saved screenshot (OUTPUTS), or a path the user gave
@@ -250,7 +251,7 @@ export class Session {
     if (!this.isSub) log('rotate', `this message starts on ${this.client.provider ?? ''} · ${this.client.model}${this.client.rotation ? ` (#${this.client.rotation.at + 1} of ${this.client.rotation.list.length})` : ''}`)
     log('task', `${text} (${this.strat.actions} mode, ${images.length} image(s))`)
     const native = this.strat.actions === 'tools'
-    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => closeBrowser(this)) // the browser a task opened is closed with it
+    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => (stopServer(this), closeBrowser(this))) // the browser a task opened (and the dev server it started for the look) is closed with it
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
@@ -1145,7 +1146,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, criteriaAsked: false, testNudged: false, reproNudged: false })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1584,6 +1585,7 @@ async function runNative(s, task, images, signal) {
             out += `\n\n${prompt('agent/reproduce-first')}`
           }
           if (args.path) s.changed.add(String(args.path))
+          if (args.path) startServer(s, String(args.path)) // a UI file: the dev server starts now, in the background, for the look before "done" (uilook.js)
           docsStart(s, args)
         } else if (CHECKS.has(name)) {
           s.lastCheckAt = s.seq // ran something: a check of what changed (the model judges its result)
@@ -1903,6 +1905,28 @@ function strongest(s, client, why) {
   return Boolean(target && client.switchTo(target, `${why}; the best-ranked of your models not tried yet`))
 }
 
+// A screenshot of the running app judged against the request, by a model that can see: your other models that can, the
+// cheapest and fastest first, then this one. Its reply, or null when none could.
+async function judgeLook(s, file, errors, signal) {
+  const cost = (t) => (t.price && (t.price.input != null || t.price.output != null) ? (t.price.input ?? 0) + (t.price.output ?? 0) : 1e3)
+  const others = (s.team?.() ?? []).filter((t) => t.images).sort((a, b) => cost(a) - cost(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9))
+  const content = [{ type: 'text', text: prompt('agent/ui-judge', { request: clip(String(s.task ?? ''), 3000), errors }) }, { type: 'image_url', image_url: { url: imageUrl(file) } }]
+  for (const t of [...others, ...(s.strat.vision ? [{ provider: s.client.provider, model: s.client.model, self: true }] : [])]) {
+    s.ui.spinner(`${t.model} is looking at the app`)
+    try {
+      const said = await askReviewer(s, t, content, signal)
+      if (said) {
+        s.ui.step('look', `${t.model}: ${/^\W*yes\b/i.test(said) ? 'the screen matches' : clip(said.replace(/^\W*no\b[\s.:—-]*/i, '').split('\n').find((l) => l.trim()) ?? 'problems', 90)}`, '', { note: true, ok: /^\W*yes\b/i.test(said) })
+        return said
+      }
+    } catch (e) {
+      if (e.name === 'AbortError' || signal?.aborted) throw e
+      log('ui', `${t.model} couldn't look: ${e.message}`)
+    }
+  }
+  return null
+}
+
 export async function notDone(s, signal, again, reply = '') {
   // questions typed out instead of asked: once a message, asked again with the tool (someone's there to answer)
   if (!s.isSub && !s.ui.noUser && !s.askedUser && !s.askNudged && askedInText(reply)) {
@@ -1976,6 +2000,23 @@ export async function notDone(s, signal, again, reply = '') {
       log('task', `changed code without touching a test (${wrote.length ? `new: ${wrote.join(', ')}` : 'a bug fix'}); asking once`)
       return prompt('agent/not-done', { tests: wrote.length ? `you added ${wrote.slice(0, 4).join('; ')}` : `this looks like a bug fix (${code.slice(0, 4).join(', ')})` })
     }
+  }
+  // a feature built (a new code file) with no test of its real flow made: one end-to-end smoke test, kept in the project, asked once
+  if (!s.isSub && !s.smokeAsked && !s.testNudged && changed.length && s.ui.permission !== 'plan' && !changed.some(isTestFile) && !looksLikeBugFix(s.task)) {
+    const made = Object.entries(s.chat.turns.at(-1)?.files ?? {}).filter(([f, before]) => before === null && !isTestFile(f) && !DOC_FILE.test(f) && !/\.(json|ya?ml|toml|lock|env|gitignore)$/i.test(f)).map(([f]) => f)
+    if (made.length && (s.newFns?.size >= 1 || made.length >= 2)) {
+      s.smokeAsked = true
+      log('task', `built a feature (${made.join(', ')}) and no smoke test; asking once`)
+      return prompt('agent/not-done', { smoke: made.slice(0, 4).join(', ') })
+    }
+  }
+  // a UI change in a project with a dev server (started at the edit): the page is opened, its console read, its screenshot
+  // compared with the request by a model that can see; only problems come back, once a message (uilook.js)
+  if (!s.isSub && !s.uiLooked && s.uiServer && s.ui.permission !== 'plan' && changed.some((f) => UI_FILE.test(f))) {
+    s.uiLooked = true
+    const problems = await look(s, s.task, signal, (file, errors) => judgeLook(s, file, errors, signal))
+    stopServer(s)
+    if (problems) return problems
   }
   // web pages it changed (or that use what it changed): HeartCode opens them in a browser itself, once
   // per batch of changes. Broken (errors, nothing shown, a canvas drawing nothing) isn't done, whatever

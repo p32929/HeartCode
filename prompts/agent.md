@@ -485,7 +485,7 @@ Keep going now, in new ways. When you're really out of ways, end with the `### R
 
 ## not-done
 
-<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{criteria}}: the plan's criteria, a "- step: criteria" per line; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
+<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{criteria}}: the plan's criteria, a "- step: criteria" per line; {{smoke}}: a feature was built and no test of the real flow was made; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
 {{#if undeclared}}(You stopped without saying the task is finished. The user asked:
 {{request}}
 Is every part of it done, and checked by you? No: do the rest now with your tools. Yes, or only the user can unblock it: reply with only the `### Result` block (don't write your answer again): the heading, then one line per part, each starting with:
@@ -515,6 +515,7 @@ Remove what is debug output, commented-out code, a TODO you added, an unused imp
 {{#if criteria}}(The plan had {{criteria_n}} steps with criteria. Before you say done, check each against your changes (changes tool) and what you ran:
 {{criteria}}
 Reply with one line per criterion: met (the proof) or not met. Do what is not met now, then check it. Don't write your answer again until each is met.){{/if}}
+{{#if smoke}}(You built a feature ({{smoke}}) and nothing runs the real flow end to end. Before you say done, make one smoke test of how the user will really use it and keep it in the project: for a command line tool, a run with real input whose output the test checks; for a web page or app, a click-through (do it once now with the browser tool, then keep a test or script that repeats it, using the project's own test setup if it has one). It exits with an error when the flow breaks. Run it and show it passing.){{/if}}
 {{#if tests}}(This project has tests, and {{tests}} without touching a test file. Add a test that covers it and run it, or say in your answer why none is needed. Then reply.){{/if}}
 {{#if early}}(You named a next step but didn't take it. If the task isn't done, do the rest now with your tools. If it is done and checked, reply with the final result only.){{/if}}
 
@@ -664,6 +665,28 @@ Find a working example before you write more against it: {{examples}}.{{/if}})
 
 <!-- Added to the first successful edit of a message that looks like a bug fix, when nothing was run before it that shows the bug. Once a message. -->
 (This looks like a bug fix and you changed code before running anything that shows the bug. Next: run the failing command, test or page and read the error, so you know your change fixes that, then run it again after the change. If you can't reproduce it here, say why.)
+
+## ui-look
+
+<!-- Sent to the model when HeartCode ran the app after a UI change and looked at it: console problems and/or what a model that can see says is wrong with the screenshot. {{url}}: the page; {{console}}: the browser console's problems (may be empty); {{wrong}}: what the screenshot shows wrong against the request (may be empty); {{shot}}: the screenshot's file. -->
+(Not done: HeartCode ran the app and looked at {{url}} itself (screenshot: {{shot}}, look at it with read_file).{{#if console}}
+The browser console says:
+{{console}}{{/if}}{{#if wrong}}
+Comparing the screen with the request, a model that looked at it found:
+{{wrong}}{{/if}}
+This is what the user gets. Fix the real problems, then open the page yourself again with the browser tool and check. A point you think is wrong: skip it and say why.)
+
+## ui-judge
+
+<!-- A model that can see judges a screenshot of the running app against the request, after a UI change. {{request}}: the user's request; {{errors}}: the browser console's problems (may be empty). -->
+You look at a screenshot of an app a coding agent just changed, and judge it against what the user asked. Say only what is visible: is what they asked for there, and does it look as asked (nothing blank, cut off, overlapping or unstyled that shouldn't be)? Don't judge taste.
+The user asked:
+{{request}}
+{{#if errors}}
+The browser console said:
+{{errors}}
+{{/if}}
+The FIRST word of your reply must be YES (it matches the request) or NO. If NO, follow with a short numbered list of what is wrong or missing on the screen. Nothing else.
 
 ## type-errors
 
