@@ -780,7 +780,7 @@ const mapOf = (s) => {
     s.mapBusy = true
     s.mapAt = Date.now()
     const tokens = Math.min(4096, Math.max(1024, Math.floor((s.strat?.context || 32768) / 8)))
-    repoMapLater(s.root, tokens * 3.5)
+    s.mapPromise = repoMapLater(s.root, tokens * 3.5)
       .then((map) => (s.mapText = map && prompt('agent/repo-map', { map })))
       .catch(() => {})
       .finally(() => (s.mapBusy = false))
@@ -1058,6 +1058,10 @@ async function runNative(s, task, images, signal) {
   // The system prompt is rebuilt for every message: files come and go, and a resumed chat's is
   // from back then (it once told the model the project was empty after it had made files).
   // Unchanged, it stays the same text, so a provider's prompt cache still holds.
+  if (!s.isSub && s.mapText === undefined) { // the first message: the map (about 100-250 ms) gets a short moment, never longer
+    mapOf(s)
+    await Promise.race([s.mapPromise, new Promise((r) => setTimeout(r, 600).unref())])
+  }
   const sys = SYSTEM(s)
   if (!s.messages) {
     // the chat so far was in guided mode (chat.history only; this message's entry isn't in it yet)
@@ -1171,7 +1175,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false, missingTold: false })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -2011,8 +2015,9 @@ export async function notDone(s, signal, again, reply = '') {
     return late
   }
   // says it made files that aren't there
-  const missing = missingFiles(s.root, reply)
+  const missing = s.missingTold ? [] : missingFiles(s.root, reply) // once a message: an answer that says "I could not create it" names the file again
   if (missing.length) {
+    s.missingTold = true
     log('task', `the answer names files that don't exist: ${missing.join(', ')}`)
     return prompt('agent/not-done', { missing: missing.join(', ') })
   }

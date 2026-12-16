@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.223 (2026-12-17)
+
+- **Fixes**: the project map is there for the first message (a headless run or the first message of a session): the map build starts with the session, and the first request waits for it at most 0.6 s (it takes 100-250 ms; nothing waits when it is ready). And "your answer names files that aren't in the project" is said once a message: an answer like "I could not create made.txt" named the file again and again, so a declined command sent the model round 30 times.
+
 ## 0.1.222 (2026-12-16)
 
 - **/council, and a model that marks itself unsure asks the council (46)**: `/council <question>` sends the question, with the conversation so far, to your best-ranked models at once (the two best of your other models, then the one in use; one that failed its test or most of its work, or is down, is left out; at most 2 tries each, so a model that is down isn't waited for). The requests go out in parallel, then the first that answered compares them in a few lines (where they agree, where they differ, which is likeliest right, what is uncertain), and the answers follow, under a `council` bar. Nothing goes into the conversation. The same is a `council` tool for the model: when it marks itself unsure about something that matters and can't settle it by looking (a real decision, a bug it can't explain, a claim it can't check) it calls it with the question, and gets the comparison and the answers back; the step shows who answered. The tool is there only for the main agent when you have other models (not in a helper, not when a single model is pinned), so it costs nothing otherwise. Logged as `[council]`; the requests are in the requests log with the purpose `council`.
