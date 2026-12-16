@@ -38,7 +38,7 @@ export function outline(text, file) {
     for (const re of LANG[lang]) {
       const m = re.exec(l)
       if (m && !KEYWORDS.has(m[1])) {
-        out.push({ line: i + 1, name: m[1], text: l.trim().slice(0, 160) })
+        out.push({ line: i + 1, name: m[1], text: l.trim().slice(0, 160), indent: l.match(/^\s*/)[0].length })
         break
       }
     }

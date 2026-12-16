@@ -184,3 +184,15 @@ test('an edit that breaks a file is said in its result at once', { skip }, async
   const results = events(r.out).filter((e) => e.type === 'user').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_result').map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
   assert.ok(results.some((t) => /doesn't parse after this change[\s\S]*SyntaxError/.test(t)), results.join('\n---\n').slice(0, 1500))
 })
+
+test('the project map: the model knows where a function is without looking', { skip }, async () => {
+  const cwd = project()
+  const put = (f, text) => (fs.mkdirSync(path.dirname(path.join(cwd, f)), { recursive: true }), fs.writeFileSync(path.join(cwd, f), text))
+  put('src/billing/fees.js', 'export function computeShippingFee(kg) {\n  return kg * 3\n}\n')
+  for (const n of ['cart', 'order', 'invoice', 'checkout', 'report']) put(`src/${n}.js`, `import { computeShippingFee } from './billing/fees.js'\nexport function ${n}Total(kg) {\n  return computeShippingFee(kg) + 1\n}\n`)
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Without using any tools, reply with only the path of the file that declares computeShippingFee.'], { cwd })
+  const used = events(r.out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use')
+  const answer = events(r.out).find((e) => e.type === 'result')?.result ?? ''
+  assert.match(answer, /src\/billing\/fees\.js/, answer)
+  assert.equal(used.length, 0, JSON.stringify(used).slice(0, 500))
+})

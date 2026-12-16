@@ -97,6 +97,12 @@ How to research (once; keep it in mind):
 {{#if caller}}Instructions from the program that started you. Where they differ from anything above (your role, where to work, paths, how to finish), follow them:{{else}}Instructions from the user. Follow them:{{/if}}
 {{instructions}}
 
+## repo-map
+
+<!-- The project's code files, most used first, each with the names it declares (repomap.js). {{map}}: the lines. -->
+Map of this project's code (file: what it declares, the most used first). Go straight to the file; read_file with symbol reads one of these by name:
+{{map}}
+
 ## known
 
 <!-- Added to the user's message: what's already known that matches it. {{notes}}: memory notes, "[[name]] — description" lines (may be empty). {{pages}}: pages already read for this project, "- title — url (read date) → file" lines (may be empty). -->

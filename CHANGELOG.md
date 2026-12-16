@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.189 (2026-12-16)
+
+- **A map of the project in the system prompt**: its code files, the most used first, each with the names it
+  declares (exported ones first), within about an eighth of the model's context (1k to 4k tokens). The model
+  goes straight to the right file instead of searching first. No parser or package: line patterns, kept per file
+  by its modification time (about 20 ms a message on HeartCode itself).
+
 ## 0.1.188 (2026-12-16)
 
 - **An edit that breaks a file is said at once**: after each write or edit, a quick parse check with what's on

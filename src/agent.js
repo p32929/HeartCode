@@ -23,6 +23,7 @@ import { fetch } from './http.js' // not the built-in one: see http.js
 import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage } from './usage.js'
+import { repoMap } from './repomap.js'
 
 // Images for a helper (the agent tool's "images"), as data: URLs: image URLs (fetched), data: URLs,
 // or files: in the project, saved screenshots (OUTPUTS), or a path the user gave in a message.
@@ -649,12 +650,24 @@ const alwaysSkill = (k) => {
   return k.body + (k.load ?? []).map((f) => `\n\n--- ${f} ---\n${readSkillFile(k, f)}`).join('') + (files.length ? `\n\n${prompt('agent/skill-files', { name: k.name, files: files.join('\n') })}` : '')
 }
 
+// The project's map (repomap.js), about an eighth of the model's context, 1k to 4k tokens; the main agent only
+const mapOf = (s) => {
+  if (s.isSub) return ''
+  const tokens = Math.min(4096, Math.max(1024, Math.floor((s.strat?.context || 32768) / 8)))
+  let map = ''
+  try {
+    map = repoMap(s.root, tokens * 3.5)
+  } catch {}
+  return map && prompt('agent/repo-map', { map })
+}
+
 const SYSTEM = (s) => {
   if (s.ownSystem) return [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n') // --system-prompt: only the program's
   const instructions = userInstructions(s.root)
   return [
     prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' }), // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     instructions && prompt('agent/instructions', { instructions }),
+    mapOf(s),
     ...[...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill), // skills that say how to work (use: always), with the files they bring
     !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s)), // the orchestrator doesn't pick models: HeartCode does
     s.isSub && prompt('agent/subagent'),
