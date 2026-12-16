@@ -8,7 +8,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family } from './client.js'
 import { scoreOf, rankIn, loadRankings } from './rankings.js'
-import { record, byRecord, recordOf, unreliable, records } from './record.js'
+import { record, byRecord, recordOf, unreliable, records, fumble, fumbled } from './record.js'
+import { repairCall, exampleCall } from './repair.js'
 import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
@@ -661,6 +662,14 @@ const mapOf = (s) => {
   return map && prompt('agent/repo-map', { map })
 }
 
+// How to call the tools this model got wrong in earlier sessions (its track record): one example each
+// from the tool's schema. Taken once per model in a session, so the prompt doesn't change under the
+// provider's cache when it gets another one wrong now.
+const howToCall = (s) => {
+  const seen = ((s.howTo ??= {})[`${s.client?.provider}/${s.client?.model}`] ??= fumbled(s.client ?? {}))
+  const defs = [...TOOL_DEFS, ...extraTools(s)].filter((f) => seen.includes(f.name) && allowed(s, f.name))
+  return defs.length ? prompt('agent/how-to-call', { examples: defs.map((d) => exampleCall(d)).join('\n') }) : ''
+}
 const SYSTEM = (s) => {
   if (s.ownSystem) return [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n') // --system-prompt: only the program's
   const instructions = userInstructions(s.root)
@@ -668,6 +677,7 @@ const SYSTEM = (s) => {
     prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' }), // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     instructions && prompt('agent/instructions', { instructions }),
     mapOf(s),
+    howToCall(s),
     ...[...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill), // skills that say how to work (use: always), with the files they bring
     !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s)), // the orchestrator doesn't pick models: HeartCode does
     s.isSub && prompt('agent/subagent'),
@@ -1167,6 +1177,18 @@ async function runNative(s, task, images, signal) {
       res.content = ''
       s.messages[s.messages.length - 1] = { role: 'assistant', content: '', tool_calls: res.toolCalls }
     }
+    // slips in the calls mended (JSON, the tool's name, argument names); what can't be: said exactly, below
+    for (const call of res.toolCalls) {
+      const r = repairCall(call.function.name, call.function.arguments, tools.map((t) => t.function))
+      call.function.name = r.name
+      if (r.error) {
+        ;(s.badCalls ??= new Map()).set(call.id, r.error)
+        if (tools.some((t) => t.function.name === r.name)) fumble(client, r.name) // its track record: later sessions show this model how to call it
+      } else if (r.fixed.length) {
+        call.function.arguments = JSON.stringify(r.args)
+        ;(s.mended ??= new Map()).set(call.id, r.fixed)
+      }
+    }
     // A tool call written as text in the model's own template (<tool_call>, <arg_key>, <function=…>,
     // <|…|>): not an answer. The model is told and asked again (twice); then the text before the
     // markup is the answer.
@@ -1411,7 +1433,8 @@ async function runNative(s, task, images, signal) {
       const planFirst = !s.isSub && !s.ownSystem && (!s.planAsked || s.planHeldIn === res) && EDITS.has(name) && args && allowed(s, name) && ui.permission !== 'plan' && !s.todoTouched && !(s.chat.todos ?? []).some((t) => t.status !== 'completed')
       if (planFirst) Object.assign(s, { planAsked: true, planHeldIn: res })
       const refused = planFirst ? prompt('agent/plan-first', { file: String(args.path ?? args.file ?? 'the file') }) : pre ? (pre.refused ?? null) : !together.has(call.id) && args && allowed(s, name) ? guard.before(name, args) : null
-      let out = refused ?? (askedWith.has(call.id) ? 'Asked together with the first ask_user call of this reply: its result has this answer too.' : pre ? await pre.running : together.has(call.id) ? await together.get(call.id) : !allowed(s, name) ? `error: the tool ${name} is not allowed here` : args ? await runTool(name, args, s, signal, call.id) : 'error: the tool arguments were not valid JSON')
+      let out = refused ?? (askedWith.has(call.id) ? 'Asked together with the first ask_user call of this reply: its result has this answer too.' : pre ? await pre.running : together.has(call.id) ? await together.get(call.id) : !allowed(s, name) ? `error: the tool ${name} is not allowed here` : args ? await runTool(name, args, s, signal, call.id) : (s.badCalls?.get(call.id) ?? 'error: the tool arguments were not valid JSON'))
+      if (s.mended?.has(call.id) && !failed(out)) out += `\n(HeartCode mended this call: ${s.mended.get(call.id).join('; ')}. Call it that way next time.)`
       if (!refused && args) out += guard.after(name, args, out)
       if (guard.stuck) stuck ??= guard.stuck
       if (s.stuckSelf) (stuck ??= s.stuckSelf), (s.stuckSelf = null), s.stuckHandovers++ // it said so itself (todo stuck, a third time)

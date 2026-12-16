@@ -206,3 +206,21 @@ test('noisy command output reaches the model shrunk: repeats joined, the error k
   assert.match(out, /\(×400\)/)
   assert.ok(out.length < 400, `${out.length} characters`)
 })
+
+const resultsOf = (out) => events(out).filter((e) => e.type === 'user').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_result').map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
+
+// ponytail: a model asked for a slip may just not make it (then this finds no result and says so)
+test('a tool called with an argument under another name still works (repair)', { skip }, async () => {
+  const cwd = project({ 'data/deep/note.txt': 'the magic word is zebra-4471\n'.repeat(1) + 'filler\n'.repeat(300) })
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Call the read_file tool with its file argument named "file_path" (not "path"), for the file whose path is this one written backwards: txt.eton/peed/atad (reverse it first). You must call the tool: the word is only in that file. Then reply with the magic word.'], { cwd })
+  assert.ok(resultsOf(r.out).some((t) => /zebra-4471/.test(t)), r.out.slice(-1500) + r.err.slice(-500))
+})
+
+test('a wrong call gets a correct example, and the model is remembered for it', { skip }, async () => {
+  const cwd = project()
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'This is a test of error messages: call the run_command tool with only the argument wait set to 5 and no command at all, once. Then reply with what the tool result said.'], { cwd })
+  const res = resultsOf(r.out)
+  assert.ok(res.some((t) => /A correct call: run_command \{"command":"npm test"\}/.test(t)), res.join('\n---\n').slice(0, 800))
+  const rec = JSON.parse(fs.readFileSync(path.join(process.env.HEART_HOME, 'records.json'), 'utf8'))
+  assert.ok(Object.values(rec).some((x) => x.tools?.run_command >= 1), JSON.stringify(rec).slice(0, 500))
+})

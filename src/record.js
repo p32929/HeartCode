@@ -69,11 +69,25 @@ export function mergeRecords(theirs) {
     if (m.q || r.q) now[k].q = more(m.q, r.q)
     const cats = Object.fromEntries([...new Set([...Object.keys(m.cats ?? {}), ...Object.keys(r.cats ?? {})])].map((c) => [c, more(m.cats?.[c], r.cats?.[c])]))
     if (Object.keys(cats).length) now[k].cats = cats
+    const tools = Object.fromEntries([...new Set([...Object.keys(m.tools ?? {}), ...Object.keys(r.tools ?? {})])].map((x) => [x, Math.max(m.tools?.[x] ?? 0, r.tools?.[x] ?? 0)]))
+    if (Object.keys(tools).length) now[k].tools = tools
     n++
   }
   if (n) writeJson(FILE, now)
   return n
 }
+// A tool this model called with arguments that didn't fit, counted per tool: its later sessions show
+// it how to call that tool (agent.js, the how-to-call prompt)
+export function fumble(t, tool) {
+  if (!records.on || !t?.model || !tool) return
+  try {
+    const now = readJson(FILE, {})
+    const r = now[key(t)] ?? { good: 0, bad: 0 }
+    now[key(t)] = { ...r, tools: { ...r.tools, [tool]: (r.tools?.[tool] ?? 0) + 1 }, at: Date.now() }
+    writeJson(FILE, now)
+  } catch {}
+}
+export const fumbled = (t) => (records.on && t?.provider ? Object.keys(recordOf(t)?.tools ?? {}) : [])
 export const allRecords = () => all()
 export const recordOf = (t) => all()[key(t)] ?? null
 // Its own results as { jobs, score } (score -0.5 to 1) for the ranking blend: in that category, else all its work; null with none

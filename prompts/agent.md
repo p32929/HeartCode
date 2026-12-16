@@ -97,6 +97,12 @@ How to research (once; keep it in mind):
 {{#if caller}}Instructions from the program that started you. Where they differ from anything above (your role, where to work, paths, how to finish), follow them:{{else}}Instructions from the user. Follow them:{{/if}}
 {{instructions}}
 
+## how-to-call
+
+<!-- Added to the system prompt for a model that sent a tool's arguments wrong in earlier sessions (its track record, record.js): only for those tools. {{examples}}: one correct call each, made from the tool's schema, "name {json}" per line. -->
+You have sent these tools wrong before. Each needs its arguments as one JSON object with double quotes, every required one given. Correct calls:
+{{examples}}
+
 ## repo-map
 
 <!-- The project's code files, most used first, each with the names it declares (repomap.js). {{map}}: the lines. -->

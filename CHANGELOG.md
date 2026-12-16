@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.191 (2026-12-16)
+
+- **Broken tool calls are mended, and a model that gets a tool wrong is shown how**: arguments in markdown fences,
+  with trailing commas, single quotes or raw line breaks, or as JSON inside a string; a tool name in the wrong
+  case, with `-` for `_` or a namespace (`functions.read_file`); argument names close to the schema's (`cmd` for
+  `command`, `filePath` for `file_path`) when exactly one fits. What can't be mended is said exactly (the JSON
+  error, the missing argument), with one correct example call made from the tool's schema. The model's record
+  (records.json) keeps which tools it got wrong; its later sessions get a short "how to call" example for those
+  tools only, fixed for the session so the provider's prompt cache stays warm.
+
 ## 0.1.190 (2026-12-16)
 
 - **Smaller command output for the model**: what a command prints is cleaned before the model reads it: a

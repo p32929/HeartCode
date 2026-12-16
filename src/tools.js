@@ -28,6 +28,8 @@ import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
 import { outline, symbolRange, langOf } from './outline.js'
+import { callProblems, exampleCall } from './repair.js'
+import { fumble } from './record.js'
 import { syntaxError } from './syntax.js'
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
@@ -1842,6 +1844,12 @@ export function allowed(s, name) {
 
 async function tool(name, args, s, signal, id) {
   if (!name.startsWith('mcp__') && !mcpTarget(s, name)) args = normalize(args) // an MCP tool's arguments are its own
+  const def = TOOL_DEFS.find((f) => f.name === name)
+  const bad = def ? callProblems(def, args) : []
+  if (bad.length) {
+    fumble(s.client, name) // its track record: later sessions show this model how to call it
+    return `error: ${name} wasn't called, nothing was done: ${bad.join('; ')}.\nA correct call: ${exampleCall(def)}`
+  }
   try {
     const { root } = s
     if (s.ui.permission === 'plan') {
@@ -1927,7 +1935,7 @@ async function tool(name, args, s, signal, id) {
       default: {
         const m = mcpTarget(s, name)
         if (m) return howTo(s, m.server.name, await callMcp(s, m.server, m.tool, args, signal))
-        return (await s.director?.tool(name, args, s, signal)) ?? `error: there is no tool named ${name}`
+        return (await s.director?.tool(name, args, s, signal)) ?? `error: there is no tool named ${name}. Tools: ${[...TOOL_DEFS, ...extraTools(s)].filter((f) => allowed(s, f.name)).map((f) => f.name).join(', ')}`
       }
     }
   } catch (e) {

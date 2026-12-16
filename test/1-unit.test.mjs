@@ -12,6 +12,7 @@ const { hideSecrets } = await import('../src/config.js')
 const { setSetting, SETTING_INFO, solidPng } = await import('../src/settings.js')
 const { newChat, saveChat, readChatFile } = await import('../src/sessions.js')
 const { resultBlock } = await import('../src/result.js')
+const { repairJson, repairCall, callProblems, exampleCall } = await import('../src/repair.js')
 const { shrink, headTail } = await import('../src/background.js')
 
 test('a dropped file goes in quoted, however the terminal sent it', () => {
@@ -207,4 +208,37 @@ test('command output is shrunk: progress, repeats and blanks go, errors stay, a 
   const cut = headTail(long, 4000, '/tmp/all.log')
   assert.ok(cut.length < 4600 && cut.startsWith('first') && cut.endsWith('last') && cut.includes('/tmp/all.log') && cut.includes('Error: the one that matters'))
   assert.equal(headTail('short', 4000), 'short')
+})
+
+test('a broken tool call is mended where it is clear, and said exactly where it is not', () => {
+  const read = { name: 'read_file', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } }
+  const run = { name: 'run_command', parameters: { type: 'object', properties: { command: { type: 'string' }, wait: { type: 'integer' } }, required: ['command'] } }
+  const mcp = { name: 'fetch_page', parameters: { type: 'object', properties: { file_path: { type: 'string' }, url: { type: 'string' } }, required: ['url'] } }
+  const defs = [read, run, mcp]
+  assert.deepEqual(repairJson('```json\n{"a": 1,}\n```').value, { a: 1 }) // fences and a trailing comma
+  assert.deepEqual(repairJson("{'a': 'it\\'s', 'b': [1, 2,]}").value, { a: "it's", b: [1, 2] }) // single quotes
+  assert.deepEqual(repairJson('{"a": "line 1\nline 2\tx"}').value, { a: 'line 1\nline 2\tx' }) // raw newline and tab in a string
+  assert.deepEqual(repairJson(JSON.stringify('{"a":1}')).value, { a: 1 }) // JSON inside a string
+  assert.deepEqual(repairJson('Here: {"a": 1} done').value, { a: 1 })
+  assert.ok(repairJson('{"a": ').error)
+  const names = (n) => repairCall(n, '{"path":"a.js"}', defs).name
+  assert.equal(names('Read_File'), 'read_file')
+  assert.equal(names('read-file'), 'read_file')
+  assert.equal(names('functions.read_file'), 'read_file')
+  assert.equal(names('default_api:read_file'), 'read_file')
+  assert.equal(names('nothing'), 'nothing') // no tool like it: left as it is
+  assert.deepEqual(repairCall('run_command', '{"cmd": "ls"}', defs).args, { command: 'ls' }) // an abbreviation
+  assert.deepEqual(repairCall('fetch_page', '{"filePath": "a", "url": "u"}', defs).args, { file_path: 'a', url: 'u' }) // camelCase of a property
+  assert.deepEqual(repairCall('read_file', '{"file_path": "a.js"}', defs).args, { path: 'a.js' }) // words within
+  assert.deepEqual(repairCall('read_file', '{"line": 3, "path": "a"}', defs).args, { line: 3, path: 'a' }) // two properties alike (start_line, end_line): left
+  assert.deepEqual(repairCall('read_file', '{"path": "a", "file": "b"}', defs).args, { path: 'a', file: 'b' }) // its place is taken: left
+  const bad = repairCall('run_command', '{"command": ls}', defs)
+  assert.match(bad.error, /not valid JSON[\s\S]*run_command \{"command":"npm test"\}/) // what was wrong, and an example
+  assert.match(repairCall('run_command', '[1]', defs).error, /one JSON object, not a list/)
+  assert.deepEqual(callProblems(run, {}), ['"command" is required'])
+  assert.deepEqual(callProblems(run, { command: 'ls' }), [])
+  assert.deepEqual(callProblems(run, { command: { a: 1 } }), ['"command" must be text, not an object'])
+  assert.deepEqual(callProblems(run, { edits: [] }), []) // a form the tool takes itself
+  const lsp = { name: 'lsp', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['hover'] }, line: { type: 'integer' }, files: { type: 'array', items: { type: 'string' } } }, required: ['action', 'line', 'files'] } }
+  assert.equal(exampleCall(lsp), 'lsp {"action":"hover","line":1,"files":["src/index.js"]}')
 })
