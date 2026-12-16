@@ -271,8 +271,8 @@ const mask = (k) => (k ? (k.length > 12 ? `${k.slice(0, 4)}…${k.slice(-4)}` : 
 // The status bar's default layout (two lines): the model and what it can do, then the run's stats and
 // controls — model and context on the left, abilities and controls pushed to the right. cfg.statusBar
 // overrides it — see App.status for the item names and format.
-const DEFAULT_STATUS = [{ left: ['provider', 'model', 'ctx', 'tps'], right: ['mode', 'thinking', 'autocompact', 'background', 'worktree', 'permissions', 'cost'] }] // one row
-const DROP_FIRST = ['tps', 'images', 'thinking', 'autocompact', 'provider', 'cost', 'mode', 'ctx', 'worktree'] // too narrow: these go, in this order (never cut mid-word)
+const DEFAULT_STATUS = [{ left: ['provider', 'model', 'ctx', 'cache', 'tps'], right: ['mode', 'thinking', 'autocompact', 'background', 'worktree', 'permissions', 'cost'] }] // one row
+const DROP_FIRST = ['cache', 'tps', 'images', 'thinking', 'autocompact', 'provider', 'cost', 'mode', 'ctx', 'worktree'] // too narrow: these go, in this order (never cut mid-word)
 
 class App {
   constructor(cfg, ui, root) {
@@ -971,6 +971,8 @@ class App {
       if (!this.s?.client.cli) parts.ctx = `${c.faint('ctx')} ${paint(`${kTokens(used)}/${guess}${kTokens(strat.context)}`)} ${c.faint(`${pct}%`)}` // a coding CLI keeps its own
       const tps = this.s?.client.tps
       if (tps) parts.tps = `${c.muted(String(tps))} ${c.faint('tok/s')}`
+      const hit = this.s?.client.cacheHit // the last request's share read from the provider's cache (when it says)
+      if (hit !== undefined) parts.cache = `${c.faint('cache')} ${(hit >= 50 ? c.ok : hit > 0 ? c.warn : c.faint)(`${hit}%`)}`
       if (this.chat.usage?.priced) parts.cost = c.muted(money(this.chat.usage.cost))
     }
     const sep = c.ghost(' │ ')

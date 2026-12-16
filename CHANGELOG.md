@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.186 (2026-12-16)
+
+- **Prompt caching asked of every provider**: each request marks where the part that stays the same ends
+  (the system prompt) and its latest message. Providers that cache by themselves ignore it; those that cache
+  only when asked (Anthropic's models, Gemini's explicit cache, through OpenRouter or a proxy) read the rest
+  from their cache, at about a tenth of the price. One that refuses the marks gets the request without them
+  (and is remembered). Tried on the free providers and 14 of yours: all took them but Mistral (learned).
+- **Cache hit in the status bar**: "cache 82%", what the provider read from its cache last time (when it says).
+- **Old tool output goes sooner**: a long result the model has moved on from (10 of its turns since) is cut to
+  a note, a few at a time (so the cache keeps a stable start); before, only once there were more than 8.
+
 ## 0.1.185 (2026-12-16)
 
 - **The workers' thinking is shown** again in the conversation, as it comes (and kept in Alt+O too).

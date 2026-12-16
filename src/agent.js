@@ -2071,11 +2071,17 @@ function callOf(messages, id) {
 // pointer: what the call was, how long, where it's saved, and its first lines. All at once, so a
 // provider's prompt cache (the conversation's unchanged start) is broken rarely, not every step.
 // An older conversation's results (no file yet) are saved now, before they're cut.
+// Long tool results go short (a note, the start, where the whole of it is): when there are many, all but the
+// newest few; and those the model has moved on from (OLD_AFTER of its turns since), a few at a time, so the
+// cache keeps a stable start (each cut makes the provider read everything after it again)
+const OLD_AFTER = 10
 export function trimOldResults(s, keep = 4, most = 8) {
   const long = s.messages.filter((m) => m.role === 'tool' && typeof m.content === 'string' && m.content.length > SAVE_AT && !shortened.has(m) && !/^\[older output/i.test(m.content) && !s.staleCopies?.has(m))
-  if (long.length <= most) return
+  const turnsAfter = (m) => s.messages.slice(s.messages.indexOf(m) + 1).filter((x) => x.role === 'assistant').length
+  const old = long.filter((m) => turnsAfter(m) >= OLD_AFTER)
+  if (long.length <= most && old.length < keep) return
   dropStale(s) // the conversation changes here anyway: the older copies of files read again go too
-  for (const m of long.slice(0, -keep)) {
+  for (const m of long.length > most ? [...new Set([...long.slice(0, -keep), ...old])] : old) {
     const call = callOf(s.messages, m.tool_call_id)
     const read = /^read_file /.test(call) ? call.slice('read_file '.length) : '' // a project file: read it again
     const file = read || s.chat.outputs?.[m.tool_call_id] || saveOutput(s.chat?.id, 'older', m.content)
@@ -2083,7 +2089,7 @@ export function trimOldResults(s, keep = 4, most = 8) {
     m.content = `${prompt('agent/output-cut', { call, shown: Math.min(300, m.content.length), total: m.content.length, file })}\n${m.content.slice(0, 300)}\n…`
     shortened.add(m)
   }
-  log('tool', `older tool output cut: ${long.length - keep} results`)
+  log('tool', `older tool output cut: ${long.length > most ? long.length - keep : old.length} results`)
 }
 
 // A file read again: the older copy in the conversation becomes a one-line note, later. Changing a

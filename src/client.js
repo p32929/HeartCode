@@ -193,6 +193,21 @@ const asJson = (a) => {
     return '{}'
   }
 }
+// The system prompt's text and the latest message's, each with a cache mark on its last text part
+export function cacheMarks(messages) {
+  const mark = (m) => {
+    if (typeof m.content === 'string' && m.content) return { ...m, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] }
+    if (Array.isArray(m.content)) {
+      const at = m.content.findLastIndex((p) => p?.type === 'text' && p.text)
+      if (at >= 0) return { ...m, content: m.content.map((p, i) => (i === at ? { ...p, cache_control: { type: 'ephemeral' } } : p)) }
+    }
+    return m
+  }
+  const sys = messages.findIndex((m) => m.role === 'system')
+  const last = messages.findLastIndex((m) => (typeof m.content === 'string' && m.content) || Array.isArray(m.content))
+  return messages.map((m, i) => (i === sys || i === last ? mark(m) : m))
+}
+
 export function fitFor(messages, can, model) {
   const tools = can.actions !== 'guided'
   return messages.map(({ writer, ...m }) => {
@@ -214,7 +229,7 @@ export function fitFor(messages, can, model) {
 // Refusals a provider may make of one part of a request, learned when sending it without that
 // part works (then kept in the model's profile for a day): temperature, reasoning_effort, the
 // usage in a stream, the thinking sent back, the tools' full schemas, images.
-export const QUIRKS = ['noTemperature', 'noEffort', 'noThoughts', 'noStreamUsage', 'noReasoningBack', 'simpleSchemas', 'noImages', 'noParallel']
+export const QUIRKS = ['noCache', 'noTemperature', 'noEffort', 'noThoughts', 'noStreamUsage', 'noReasoningBack', 'simpleSchemas', 'noImages', 'noParallel']
 
 // A model's name without its version: its date, "latest", "preview" ("mistral-large-2411" → "mistral-large").
 export const family = (m) => {
@@ -644,6 +659,12 @@ export class Client {
       const field = this.quirks.noReasoningBack ? null : (this.quirks.reasoningField ?? 'reasoning_content')
       req.messages = req.messages.map(({ reasoning_content, ...m }) => (reasoning_content && field ? { ...m, [field]: reasoning_content } : m))
     }
+    // cache marks, for every provider: where the part that stays the same ends (the system prompt) and the
+    // latest message. Providers that cache by themselves (OpenAI, DeepSeek, Gemini, Groq…) ignore them; those
+    // that cache only when asked (Anthropic's models, Gemini's explicit cache, through OpenRouter and proxies)
+    // then read the rest from their cache (~0.1× the price). One that refuses them: sent without, learned.
+    const marked = !this.quirks.noCache && req.messages?.length > 1
+    if (marked) req.messages = cacheMarks(req.messages)
     if (this.quirks.simpleSchemas && req.tools) req.tools = req.tools.map((t) => ({ ...t, function: { ...t.function, parameters: simpleSchema(t.function.parameters) } }))
     if (this.quirks.noTemperature) delete req.temperature
     if (this.effort && !this.quirks.noEffort) req.reasoning_effort = this.effort
@@ -720,6 +741,8 @@ export class Client {
       if (req.tools?.length && !this.quirks.simpleSchemas && /schema|function_declarations|parameters|additionalProperties|exclusiveM|minItems|unknown name|invalid.{0,40}(tool|function)|tools\[/i.test(said)) return without('simpleSchemas')
       if (imagesSent) return without('noImages')
       if (reasoningSent) return without('noReasoningBack')
+      if (marked && /cache_control|cache|content.{0,30}(array|list|string|type)/i.test(said)) return without('noCache')
+      if (marked) return without('noCache') // refused without naming it: the marks (they change the messages' shape) first
       if (req.parallel_tool_calls && !this.quirks.noParallel) return without('noParallel') // refused without naming it
       throw e
     }
@@ -728,6 +751,9 @@ export class Client {
     const count = (r) => {
       if (r.usage?.prompt_tokens) this.onUsage?.(r.usage.prompt_tokens, estMessages(req.messages) + est(JSON.stringify(req.tools ?? '')))
       if ((this.purpose ?? 'chat') === 'chat') this.lastTokens = r.usage?.total_tokens || estMessages(req.messages) + est(r.content + r.reasoning) // the conversation's size: not a side request's (a review, the wrap-up, a lesson)
+      // how much of the request the provider read from its cache, when it says (the status bar's "cache 82%")
+      const cachedTok = r.usage?.prompt_tokens_details?.cached_tokens ?? r.usage?.cache_read_input_tokens
+      if ((this.purpose ?? 'chat') === 'chat' && r.usage?.prompt_tokens && typeof cachedTok === 'number') this.cacheHit = Math.round((cachedTok / r.usage.prompt_tokens) * 100)
       const out = r.usage?.completion_tokens || est(r.content + r.reasoning + r.toolCalls.map((t) => t.function.arguments).join(''))
       this.onSpend?.(r.usage?.prompt_tokens || r.usage?.completion_tokens ? r.usage : { prompt_tokens: estMessages(req.messages), completion_tokens: out, estimated: true }) // usage and cost (usage.js)
       const ms = Date.now() - (firstAt ?? sent)

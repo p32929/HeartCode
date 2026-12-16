@@ -140,3 +140,31 @@ test('the Result block: the last one counts, each line read', () => {
   assert.equal(resultBlock('**Result:**\n❌ build fails').failed, true)
   assert.equal(resultBlock('All done, nothing else.'), null)
 })
+
+test('cache marks: on the system prompt and the latest message only, the rest as it was', async () => {
+  const { cacheMarks } = await import('../src/client.js')
+  const msgs = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'a' }, { role: 'assistant', content: '', tool_calls: [{ id: 'x' }] }, { role: 'tool', content: 'result', tool_call_id: 'x' }]
+  const out = cacheMarks(msgs)
+  assert.deepEqual(out[0].content, [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }])
+  assert.equal(out[1].content, 'a')
+  assert.deepEqual(out[2], msgs[2])
+  assert.deepEqual(out[3].content, [{ type: 'text', text: 'result', cache_control: { type: 'ephemeral' } }])
+  assert.equal(msgs[0].content, 'sys', 'the messages given are not changed')
+})
+
+test('old tool output: cut once the model has moved on (10 turns), a few at a time; the newest kept whole', async () => {
+  const { trimOldResults } = await import('../src/agent.js')
+  const big = 'x'.repeat(5000)
+  const s = { messages: [{ role: 'system', content: 's' }], chat: { id: 'trim-test', outputs: {} } }
+  const tool = (i) => [{ role: 'assistant', content: '', tool_calls: [{ id: `c${i}`, function: { name: 'run_command', arguments: '{"command":"ls"}' } }] }, { role: 'tool', tool_call_id: `c${i}`, content: big }]
+  for (let i = 0; i < 3; i++) s.messages.push(...tool(i))
+  for (let i = 0; i < 12; i++) s.messages.push({ role: 'assistant', content: `turn ${i}` })
+  trimOldResults(s)
+  assert.equal(s.messages.filter((m) => m.role === 'tool' && m.content === big).length, 3, 'three old ones: not yet (they go a few at a time)')
+  s.messages.splice(1, 0, ...tool(9))
+  trimOldResults(s)
+  assert.equal(s.messages.filter((m) => m.role === 'tool' && m.content === big).length, 0, 'four old ones: cut together')
+  for (let i = 10; i < 12; i++) s.messages.push(...tool(i))
+  trimOldResults(s)
+  assert.equal(s.messages.filter((m) => m.role === 'tool' && m.content === big).length, 2, 'the newest are kept whole')
+})

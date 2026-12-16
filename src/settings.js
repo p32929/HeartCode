@@ -50,6 +50,7 @@ const STATUS_ITEMS = [
   { id: 'images', label: 'Images', sample: 'images' },
   { id: 'ctx', label: 'Context used', sample: 'ctx 12k/128k 9%' },
   { id: 'tps', label: 'Tokens / sec', sample: '48 tok/s' },
+  { id: 'cache', label: 'Cache hit', sample: 'cache 82%' },
   { id: 'cost', label: 'Cost', sample: '$0.14' },
   { id: 'autocompact', label: 'Auto-compact off', sample: 'auto-compact off' },
   { id: 'worktree', label: 'Git worktree', sample: '⎇ feature' },
