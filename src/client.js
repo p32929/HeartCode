@@ -213,7 +213,10 @@ export function fitFor(messages, can, model) {
   return messages.map(({ writer, ...m }) => {
     let x = m
     if (x.reasoning_content && writer && writer !== model) delete x.reasoning_content
-    if (Array.isArray(x.content) && !can.vision) x.content = x.content.map((p) => (p.type === 'image_url' ? IMAGE_NOTE : (p.text ?? ''))).join('\n')
+    if (Array.isArray(x.content) && !can.vision) {
+      const parts = x.content.map((p) => (p.type === 'image_url' ? { type: 'text', text: IMAGE_NOTE } : p))
+      x.content = parts.some((p) => p.type === 'input_audio') ? parts : parts.map((p) => p.text ?? '').join('\n') // audio (only sent to a model that hears it) stays a part
+    }
     if (!tools && x.role === 'tool') return { role: 'user', content: `(the result of your earlier tool call)\n${x.content}` }
     if (!tools && x.tool_calls) {
       const { tool_calls, ...rest } = x
@@ -770,7 +773,9 @@ export class Client {
       const choice = data.choices?.[0] ?? {}
       const msg = choice.message ?? {}
       this.#reasoningField(msg)
-      return count(done(textOf(msg.content), msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? '', msg.tool_calls ?? [], data.usage, choice.finish_reason, thinks))
+      const r = count(done(textOf(msg.content), msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? '', msg.tool_calls ?? [], data.usage, choice.finish_reason, thinks))
+      if (msg.images?.length) r.images = msg.images // a model that makes images (OpenRouter: [{ image_url: { url: 'data:…' } }]), asked without streaming
+      return r
     }
 
     poke()

@@ -312,6 +312,13 @@ No answer. Decide yourself, carry on, and say in your reply what you assumed.
 Give a side job to a helper agent with a fresh context, to keep details out of this conversation: reading a lot of code, web research, reviewing changes. It has your tools (no helpers, no memory, can't ask the user) and sees only your prompt: say exactly what to do and report. Its final reply is the result. description: 3-5 words.
 Several agent calls in one reply run at the same time: one helper per independent part, or the same question to several helpers to compare their answers.
 
+## tool-handoff
+
+<!-- The handoff tool: a step this model can't do goes to another of the user's models that can. {{abilities}}: the abilities this model lacks and another of the user's models has. -->
+Hand one step you can't do to another of the user's models that can; its answer comes back as the result, and the user sees who did it. Use it when the task needs one of these and you don't have it, instead of guessing or saying you can't:
+{{abilities}}
+prompt: exactly what to do or answer (it sees only this and the files). files: the images, audio or text files it needs (paths in the project). image-making: save_as is where the image is saved (a new path in the project).
+
 ## orchestrator
 
 <!-- Added to the system prompt in orchestrator mode (interactive by default; -p --orchestrate). -->

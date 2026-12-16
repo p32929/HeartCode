@@ -10,8 +10,8 @@ import { fetch } from './http.js' // not the built-in one: see http.js
 
 const FILE = path.join(HOME, 'prices.json')
 const DAY = 86_400_000
-const VERSION = 4 // 2: with each model's limits; 3: and its abilities; 4: and when its training data ends
-let table = null // { v, at, providers: { id: { api, models: { id: { input, output, cache_read, cache_write, limit: { context, output }, can: { tools, thinking, images } } } } } }
+const VERSION = 5 // 2: with each model's limits; 3: and its abilities; 4: and when its training data ends; 5: and hearing audio, making images
+let table = null // { v, at, providers: { id: { api, models: { id: { input, output, cache_read, cache_write, limit: { context, output }, can: { tools, thinking, images, audio, makesImages } } } } } }
 
 // Loads the list (from the file if it's from today, else from models.dev). Never throws.
 // force: fetched again however fresh the saved one is (the settings page's retry); its failure throws.
@@ -34,7 +34,7 @@ async function fetchPrices(url, timeout, force) {
       for (const [m, info] of Object.entries(p.models ?? {})) {
         const price = info.cost && (({ input, output, cache_read, cache_write }) => ({ input, output, cache_read, cache_write }))(info.cost)
         const limit = info.limit?.context > 0 ? { context: info.limit.context, output: info.limit.output > 0 ? info.limit.output : undefined } : undefined
-        const can = { tools: info.tool_call !== false, thinking: Boolean(info.reasoning), images: Array.isArray(info.modalities?.input) ? info.modalities.input.includes('image') : Boolean(info.attachment) }
+        const can = { tools: info.tool_call !== false, thinking: Boolean(info.reasoning), images: Array.isArray(info.modalities?.input) ? info.modalities.input.includes('image') : Boolean(info.attachment), audio: Boolean(info.modalities?.input?.includes?.('audio')), makesImages: Boolean(info.modalities?.output?.includes?.('image')) }
         if (price || limit) models[m] = { ...price, limit, can, knowledge: info.knowledge }
       }
       providers[id] = { api: p.api, models }
@@ -136,7 +136,7 @@ function lookUpLimits(provider, baseUrl, model) {
   for (let name = last(model); !hits.length && /[:-][^:-]+$/.test(name); ) hits = lookup([(name = name.replace(/[:-][^:-]+$/, ''))])
   if (!hits.length) hits = newestOf(last(model)) // "magistral-small-latest" by its dated names only
   for (const { entry, info } of hits) {
-    const it = { ...info.limit, knowledge: info.knowledge, ...(info.can ?? { tools: true, thinking: false, images: false }) }
+    const it = { ...info.limit, knowledge: info.knowledge, ...(info.can ?? { tools: true, thinking: false, images: false, audio: false, makesImages: false }) }
     found.all.push(it)
     if (own(entry)) found.own.push(it)
   }
@@ -146,7 +146,7 @@ function lookUpLimits(provider, baseUrl, model) {
   const best = list.reduce((a, b) => (count(b) > count(a) || (count(b) === count(a) && b.context > a.context) ? b : a))
   // not this provider's own entry (a proxy, a provider models.dev doesn't know): images only when
   // every provider that lists it takes them (one that doesn't would refuse the request)
-  return { context: best.context, output: best.output, knowledge: best.knowledge, tools: best.tools, thinking: best.thinking, images: found.own.length ? best.images : list.every((x) => x.images) }
+  return { context: best.context, output: best.output, knowledge: best.knowledge, tools: best.tools, thinking: best.thinking, images: found.own.length ? best.images : list.every((x) => x.images), audio: found.own.length ? best.audio : list.every((x) => x.audio), makesImages: found.own.length ? best.makesImages : list.every((x) => x.makesImages) }
 }
 
 // Adds one request's usage (OpenAI's names) to the total; returns what it cost (0 if unknown).

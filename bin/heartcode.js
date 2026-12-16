@@ -1151,7 +1151,8 @@ class App {
     const cl = this.client(t.provider, t.model)
     const p = loadProfile(cl) || profileFrom(cl, limitsOf(t.provider, cl.baseUrl, t.model))
     const st = strategy(p)
-    return { tools: st.actions === 'tools', images: st.vision, thinking: st.thinking, context: st.context, guessed: p.source === 'assumed' && !p.set }
+    const k = limitsOf(t.provider, cl.baseUrl, t.model) ?? {} // models.dev: hearing audio, making images (nothing to set by hand: only what it says)
+    return { tools: st.actions === 'tools', images: st.vision, audio: Boolean(k.audio), makesImages: Boolean(k.makesImages), thinking: st.thinking, context: st.context, guessed: p.source === 'assumed' && !p.set }
   }
 
   // A row of the model lists (the picker, the /select_model suggestions): "openrouter · #1 · in use · tools · 1M".

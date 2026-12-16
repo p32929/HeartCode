@@ -902,6 +902,18 @@ async function batchTool(s, args, signal, id) {
 }
 const callLabel = (c) => `${c?.tool ?? c?.name} ${clip(JSON.stringify(c?.args ?? c?.arguments ?? {}), 100)}`
 
+// What a step can need that the model answering lacks, and which of your models can do it (from models.dev:
+// x is a model's abilities, me the one answering). The step goes to the best-ranked of those (the team's order).
+export const ABILITIES = {
+  vision: { can: 'look at images', has: (x) => x.images },
+  audio: { can: 'listen to audio (speech, sounds)', has: (x) => x.audio },
+  'image-making': { can: 'make images', has: (x) => x.makesImages },
+  reasoning: { can: 'think hard before answering', has: (x) => x.thinking },
+  'long-context': { can: 'take much more text than you can', has: (x, me) => x.context >= me.context * 1.5 },
+}
+// The abilities this model lacks and one of the team has: the handoff tool's choices
+export const handoffAbilities = (me, team) => Object.keys(ABILITIES).filter((a) => !ABILITIES[a].has(me, me) && team.some((t) => ABILITIES[a].has(t, me)))
+
 export function extraTools(s) {
   const out = []
   const servers = s.mcp?.names ?? []
@@ -913,6 +925,12 @@ export function extraTools(s) {
       return tools ? `${head}: ${tools.map((t) => t.name).join(', ')}` : `${head} (its tools aren't known yet: tool "list" shows them)`
     }
     out.push({ name: 'mcp', description: prompt('agent/tool-mcp', { servers: servers.map(list).join('\n') }), parameters: obj({ server: str, tool: str, arguments: { type: 'object' } }, ['server', 'tool']) })
+  }
+  // a step this model can't do (see an image, hear audio, make an image, think hard, read a huge text) that another of
+  // yours can: only then is the tool there
+  if (!s.isSub && !s.ownSystem && s.team && s.myAbilities) {
+    const can = handoffAbilities(s.myAbilities(), s.team())
+    if (can.length) out.push({ name: 'handoff', get description() { return prompt('agent/tool-handoff', { abilities: can.map((a) => `- ${a}: ${ABILITIES[a].can}`).join('\n') }) }, parameters: obj({ ability: { type: 'string', enum: can }, prompt: str, files: { type: 'array', items: str }, save_as: str }, ['ability', 'prompt']) })
   }
   // several lookups in one call, for a model whose provider takes one tool call per reply (the noParallel quirk)
   if (s.client?.quirks?.noParallel) out.push({ name: 'batch', get description() { return prompt('agent/tool-batch', { tools: [...READ_TOOLS].join(', ') }) }, parameters: obj({ calls: { type: 'array', items: obj({ tool: str, args: { type: 'object' } }, ['tool']) } }, ['calls']) })
@@ -1981,6 +1999,9 @@ async function tool(name, args, s, signal, id) {
       case 'web_search':
       case 'web_fetch':
         return await webTool(s, name, args, signal)
+      case 'handoff':
+        if (s.isSub || !s.handOff) return 'error: there is no handoff here. Do it yourself.'
+        return await s.handOff(args, signal)
       case 'agent':
         if (s.isSub) return 'error: a helper can\'t start helpers. Do the job yourself.' // hidden from helpers; a call anyway would nest without end
         return await s.subagent(args, signal, id)

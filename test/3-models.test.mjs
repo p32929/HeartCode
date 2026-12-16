@@ -383,3 +383,25 @@ test('docs: code that uses a package new to the project gets its installed versi
   assert.ok(saved, 'the docs of tiny-greeter were saved in research')
   assert.match(fs.readFileSync(path.join(dir, saved), 'utf8'), /tiny-greeter@3\.1\.4/)
 })
+
+test('handoff: a model that can not think hard gives the step to one of your models that can, and the result comes back', { skip }, async () => {
+  const { profilePath } = await import('../src/probe.js')
+  const [main, ...rest] = FAST.split('/')
+  const mainModel = [main, rest.join('/')]
+  const helper = ['apillmfree', 'freekeyaiapi', 'apiaifree'].find((p) => p !== main)
+  // what each can do is set by hand (profiles): this one thinks hard, the one answering doesn't (models.dev may say otherwise)
+  for (const [p, thinks] of [[main, false], [helper, true]]) {
+    const client = { baseUrl: config().providers[p].baseUrl, model: 'free-ai' }
+    fs.mkdirSync(path.dirname(profilePath(client)), { recursive: true })
+    fs.writeFileSync(profilePath(client), JSON.stringify({ version: 2, model: client.model, baseUrl: client.baseUrl, at: new Date().toISOString(), set: { thinking: thinks, tools: true } }))
+  }
+  const client = { model: 'free-ai' }
+  const cwd = project({ '.heartcode/models.json': JSON.stringify({ session: [{ provider: mainModel[0], model: mainModel[1] }, { provider: helper, model: client.model }], mode: 'manual' }) })
+  const r = await heart(['-p', '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Use the handoff tool (ability reasoning) to have another model work out 17 times 23, then tell me the number it gave.'], { cwd, timeout: 280_000 })
+  const ev = events(r.out)
+  const calls = ev.filter((e) => e.type === 'assistant').flatMap((e) => e.message.content.filter((c) => c.type === 'tool_use'))
+  const results = ev.filter((e) => e.type === 'user').flatMap((e) => (e.message.content ?? []).filter((c) => c.type === 'tool_result')).map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
+  assert.ok(calls.some((c) => c.name === 'handoff' && c.input?.ability === 'reasoning'), `the model called handoff: ${calls.map((c) => c.name).join(', ')}`)
+  assert.ok(results.some((x) => /Done by .*which can think hard/.test(x)), 'its result says who did it')
+  assert.match(ev.find((e) => e.type === 'result')?.result ?? '', /391/)
+})

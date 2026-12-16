@@ -48,6 +48,16 @@ test('speed: the checks after an edit (parse check, docs import scan)', async ()
   assert.ok(json < LIMIT.json, `json ${json.toFixed(0)} ms`)
 })
 
+test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
+  const { extraTools } = await import('../src/tools.js')
+  const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))
+  const s = { root: REPO, client: { provider: 'p', baseUrl: '', model: 'me' }, strat: { vision: false, thinking: false, context: 8000 }, team: () => team, myAbilities: () => ({ images: false, thinking: false, context: 8000 }) }
+  const runs = []
+  for (let i = 0; i < 50; i++) runs.push(ms(() => extraTools(s)))
+  show('tool list incl. handoff (median of 50)', median(runs), LIMIT.tools)
+  assert.ok(median(runs) < LIMIT.tools, `tool list ${median(runs).toFixed(2)} ms`)
+})
+
 test('speed: startup until the prompt shows (TUI)', { skip: !canPty && 'no pty' }, async () => {
   const times = []
   for (let i = 0; i < 3; i++) {
@@ -79,4 +89,4 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 
 // the limits: 4 to 100x the numbers measured when this was written (the ones that are noise-sized get the most room)
 // (was: prompt 400 / 50 ms, scan 0.2, parse 90, package.json 0.3, startup 550, headless own 600-1400)
-const LIMIT = { promptCold: 2000, promptWarm: 300, scan: 25, parse: 800, json: 100, startup: 3000, headlessOwn: 4000 }
+const LIMIT = { tools: 5, promptCold: 2000, promptWarm: 300, scan: 25, parse: 800, json: 100, startup: 3000, headlessOwn: 4000 }

@@ -1,5 +1,5 @@
 // HeartCode's own functions, called directly: real code, real files in the sandbox, no model.
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -444,4 +444,90 @@ test('the code guide tells to find a working example for a new library, and to t
   const guide = prompt('agent/guide-code', { memory: false, noUser: false })
   assert.match(guide, /find a working example before you write against it/)
   assert.match(guide, /scratch file in a temp folder outside the project/)
+})
+
+test('a step this model can not do goes to the best-ranked of your models that can: images, audio, making images, thinking, a huge text; who did it is shown', async () => {
+  const http = await import('node:http')
+  const { Session, handoffAbilities, ABILITIES } = await import('../src/agent.js').then(async (a) => ({ ...a, ...(await import('../src/tools.js')) }))
+  const { Client, fitFor } = await import('../src/client.js')
+  const { extraTools } = await import('../src/tools.js')
+  const seen = []
+  const png = Buffer.from('fake png bytes').toString('base64')
+  const server = http.createServer((q, r) => {
+    let body = ''
+    q.on('data', (d) => (body += d))
+    q.on('end', () => {
+      const b = JSON.parse(body)
+      seen.push(b)
+      if (b.model === 'broken') return r.writeHead(500).end('{"error":"down"}')
+      const msg = b.modalities ? { content: 'here it is', images: [{ image_url: { url: `data:image/png;base64,${png}` } }] } : { content: `answered by ${b.model}` }
+      if (b.stream) return r.end(`data: ${JSON.stringify({ choices: [{ delta: msg, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`)
+      r.setHeader('content-type', 'application/json').end(JSON.stringify({ choices: [{ message: msg, finish_reason: 'stop' }] }))
+    })
+  }).listen(0)
+  after(() => (server.closeAllConnections(), server.close())) // also when a check fails
+  const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
+  const events = []
+  const ui = { spinner() {}, stopSpin() {}, warn: (m) => events.push(`warn: ${m}`), step: (n, d) => events.push(`${n}: ${d}`) }
+  const root = project({ 'talk.wav': 'RIFF', 'big.txt': 'a lot of text' })
+  const mine = { images: false, thinking: false, audio: false, makesImages: false, context: 8000 }
+  const team = [
+    { provider: 'p', model: 'broken', images: true, audio: true, thinking: true, makesImages: true, context: 1_000_000 }, // best-ranked, but down: the next one does it
+    { provider: 'p', model: 'good', images: true, audio: true, thinking: true, makesImages: true, context: 1_000_000 },
+    { provider: 'p', model: 'small', context: 8000 },
+  ]
+  assert.deepEqual(handoffAbilities(mine, team), Object.keys(ABILITIES)) // lacking all five, one of the team has each
+  assert.deepEqual(handoffAbilities({ ...mine, images: true, thinking: true, context: 900_000 }, team), ['audio', 'image-making']) // what it has itself isn't offered
+  assert.deepEqual(handoffAbilities(mine, [team[2]]), []) // nobody to hand to: no tool
+  const s = new Session({ client: new Client({ baseUrl, model: 'main', provider: 'p' }), profile: {}, strat: { vision: false, thinking: false, context: 8000, actions: 'tools' }, root, ui })
+  s.team = () => team
+  s.engineFor = async (t) => ({ client: new Client({ baseUrl, model: t.model, provider: 'p' }) })
+  const def = extraTools(s).find((f) => f.name === 'handoff')
+  assert.deepEqual(def.parameters.properties.ability.enum, handoffAbilities(s.myAbilities(), team))
+  assert.match(def.description, /image-making: make images/)
+  // reasoning: one question, answered by the first that works
+  const r = await s.handOff({ ability: 'reasoning', prompt: 'a hard question', files: ['big.txt'] }, null)
+  assert.match(r, /Done by good, which can think hard/)
+  assert.match(r, /answered by good/)
+  assert.match(seen.at(-1).messages[0].content, /a hard question\n\n--- big\.txt ---\na lot of text/)
+  assert.ok(events.some((e) => /^warn: broken couldn't do it/.test(e)) && events.includes('reasoning: good thought it through')) // the failure and who did it are shown
+  // audio: the file goes as an input_audio part
+  await s.handOff({ ability: 'audio', prompt: 'what is said?', files: ['talk.wav'] }, null)
+  assert.deepEqual(seen.at(-1).messages[0].content[1], { type: 'input_audio', input_audio: { data: Buffer.from('RIFF').toString('base64'), format: 'wav' } })
+  // making an image: asked for image output, the image saved where it said
+  assert.match(await s.handOff({ ability: 'image-making', prompt: 'a red dot' }, null), /error: say where to save/)
+  const made = await s.handOff({ ability: 'image-making', prompt: 'a red dot', save_as: 'art/dot.png' }, null)
+  assert.match(made, /Saved to art\/dot\.png/)
+  assert.deepEqual(seen.at(-1).modalities, ['image', 'text'])
+  assert.equal(fs.readFileSync(path.join(root, 'art', 'dot.png')).toString(), 'fake png bytes')
+  assert.match(await s.handOff({ ability: 'image-making', prompt: 'again', save_as: 'art/dot.png' }, null), /exists already/)
+  // a file outside the project isn't sent; an ability it has itself isn't handed off
+  assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x', files: ['/etc/hosts'] }, null).catch((e) => `error: ${e.message}`), /outside the project/)
+  s.strat.thinking = true
+  assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x' }, null), /you can do this yourself/)
+  assert.match(await s.handOff({ ability: 'telepathy', prompt: 'x' }, null), /no ability "telepathy"/)
+  // an image the user attached, for a model that can't see: the same path (describeImages)
+  const png1 = 'data:image/png;base64,iVBORw0KGgo='
+  s.strat.thinking = false
+  const said = await s.describeImages([png1], team.slice(1, 2), 'what is it', null)
+  assert.match(said, /good looked at the attached image\(s\) for you/)
+  assert.match(said, /answered by good/)
+  // audio parts survive for a model that can't see images (the rest of the parts become text)
+  const kept = fitFor([{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'input_audio', input_audio: { data: 'x', format: 'wav' } }, { type: 'image_url', image_url: { url: 'u' } }] }], { vision: false, actions: 'tools' }, 'm')
+  assert.deepEqual(kept[0].content.map((p) => p.type), ['text', 'input_audio', 'text'])
+  assert.equal(fitFor([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], { vision: false, actions: 'tools' }, 'm')[0].content, 'hi') // plain text stays a string
+  server.closeAllConnections()
+  server.close()
+})
+
+test('models.dev: hearing audio and making images are read from a model\'s modalities', async () => {
+  const http = await import('node:http')
+  const server = http.createServer((q, r) => r.end(JSON.stringify({ prov: { models: { 'hears-1': { limit: { context: 1000, output: 100 }, modalities: { input: ['text', 'audio'], output: ['text'] } }, 'draws-1': { limit: { context: 1000, output: 100 }, modalities: { input: ['text'], output: ['text', 'image'] } } } } }))).listen(0)
+  const { loadPrices, limitsOf } = await import('../src/usage.js')
+  await loadPrices({ url: `http://127.0.0.1:${server.address().port}/` })
+  server.close()
+  assert.equal(limitsOf('prov', '', 'hears-1').audio, true)
+  assert.equal(limitsOf('prov', '', 'hears-1').makesImages, false)
+  assert.equal(limitsOf('prov', '', 'draws-1').makesImages, true)
+  assert.equal(limitsOf('prov', '', 'draws-1').audio, false)
 })

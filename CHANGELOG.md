@@ -2,6 +2,18 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.205 (2026-12-16)
+
+- **A step this model can't do goes to one of your models that can**: the image-description handover now covers
+  every ability, from models.dev: seeing images, hearing audio, making images, thinking hard (a reasoning
+  model), and reading far more text than the model's window (a 1.5x bigger one). A new `handoff` tool is there
+  only when the answering model lacks an ability and one of your other models has it; the step goes to the
+  best-ranked of those (the next one when it fails), its answer comes back as the result, and the conversation
+  shows who did it ("reasoning: model thought it through"). Images the user attaches for a model that can't see
+  use the same path. Made images are saved to a new file in the project. models.dev's audio and image-output
+  data are read now (the list is fetched again once). Added time: none per message (the tool list check is
+  under 0.1 ms for a team of 20; nothing runs unless the tool is called).
+
 ## 0.1.204 (2026-12-16)
 
 - **Speed baseline** (`npm test -- --only speed`, test/4-speed.test.mjs): times HeartCode's own work on this repo,

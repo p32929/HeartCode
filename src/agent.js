@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands } from './tools.js'
+import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -28,6 +28,14 @@ import { repoMap } from './repomap.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
+
+// A file to send to another model: in the project, a saved screenshot (OUTPUTS), or a path the user gave
+// in a message; the absolute path, or an error.
+function sendable(s, x, what) {
+  const abs = path.resolve(s.root, x.replace(/^~(?=\/)/, os.homedir()))
+  if (fs.existsSync(abs) && !abs.startsWith(s.root + path.sep) && !isSavedOutput(abs) && !s.toolImages?.has(abs) && !s.chat.turns.some((t) => t.task.includes(x) || t.task.includes(abs))) throw new Error(`${x} is outside the project; only ${what} in it, saved screenshots and ones the user named can be sent`)
+  return abs
+}
 
 // Images for a helper (the agent tool's "images"), as data: URLs: image URLs (fetched), data: URLs,
 // or files: in the project, saved screenshots (OUTPUTS), or a path the user gave in a message.
@@ -52,10 +60,7 @@ async function loadImages(list, s, signal) {
       if (data.length > MAX_IMAGE) throw new Error(`${x} is too big to send (${Math.round(data.length / 1e6)} MB; at most ${MAX_IMAGE / 1e6} MB)`)
       out.push(`data:${type};base64,${data.toString('base64')}`)
     } else {
-      const abs = path.resolve(s.root, x.replace(/^~(?=\/)/, os.homedir()))
-      const inside = (dir) => abs.startsWith(dir + path.sep)
-      if (fs.existsSync(abs) && !inside(s.root) && !isSavedOutput(abs) && !s.toolImages?.has(abs) && !s.chat.turns.some((t) => t.task.includes(x) || t.task.includes(abs))) throw new Error(`${x} is outside the project; only images in it, saved screenshots and ones the user named can be sent`)
-      out.push(imageUrl(abs, x))
+      out.push(imageUrl(sendable(s, x, 'images'), x))
     }
   }
   return out
@@ -427,6 +432,34 @@ export class Session {
     release()
   }
 
+  // What this model can do (the abilities table's x): from its profile and models.dev
+  myAbilities() {
+    const k = limitsOf(this.client.provider, this.client.baseUrl, this.client.model) ?? {}
+    return { images: this.strat.vision, thinking: this.strat.thinking, context: this.strat.context, audio: Boolean(k.audio), makesImages: Boolean(k.makesImages) }
+  }
+
+  // One step on the first of these models that gives an answer (the next one when one fails): { by, reply },
+  // or null. Who did it is shown as a step in the conversation. content: the message's parts or text.
+  async askOthers(models, content, { ability, doing, done, signal, body = {} }) {
+    for (const t of models) {
+      this.ui.spinner(`${t.model} is ${doing}`)
+      try {
+        const { client } = await this.engineFor(t)
+        client.retryIf = (e, attempt) => attempt < 3 && !e.notStarted
+        const reply = await client.chat({ messages: [{ role: 'user', content }], ...body }, { signal })
+        if (reply.content?.trim() || reply.images?.length) {
+          this.ui.step(ability, `${t.model} ${done}`, '', { note: true })
+          record({ provider: t.provider ?? this.client.provider, model: t.model }, 'helped') // its track record (record.js)
+          return { by: t.model, reply }
+        }
+      } catch (e) {
+        if (e.name === 'AbortError' || signal?.aborted) throw e
+        this.ui.warn(`${t.model} couldn't do it (${doing}): ${clip(e.message, 120)}`)
+      }
+    }
+    return null
+  }
+
   // Images for a model that can't see them: your models that can describe each, for the task (the
   // next one when one fails).
   // ask: the request for each (default: an image the user attached).
@@ -434,27 +467,52 @@ export class Session {
     const out = []
     let by = ''
     for (const [i, url] of images.entries()) {
-      let said = ''
-      for (const seer of seers) {
-        this.ui.spinner(`${seer.model} is looking at image ${i + 1}`)
-        try {
-          const { client } = await this.engineFor(seer)
-          client.retryIf = (e, attempt) => attempt < 3 && !e.notStarted
-          said = (await client.chat({ messages: [{ role: 'user', content: [{ type: 'text', text: ask() }, { type: 'image_url', image_url: { url } }] }] }, { signal })).content.trim()
-        } catch (e) {
-          if (e.name === 'AbortError' || signal?.aborted) throw e
-          this.ui.warn(`${seer.model} couldn't look at image ${i + 1}: ${clip(e.message, 120)}`)
-        }
-        if (said) {
-          by = seer.model
-          this.ui.step('image', `${seer.model} described image ${i + 1}`, '', { note: true })
-          break
-        }
-      }
-      out.push(`Image ${i + 1}:\n${said || '(none of your models that see images could look at it)'}`)
+      const got = await this.askOthers(seers, [{ type: 'text', text: ask() }, { type: 'image_url', image_url: { url } }], { ability: 'image', doing: `looking at image ${i + 1}`, done: `described image ${i + 1}`, signal })
+      if (got) by = got.by
+      out.push(`Image ${i + 1}:\n${got?.reply.content.trim() || '(none of your models that see images could look at it)'}`)
     }
     log('images', `described by ${by}`, out)
     return `\n\n${prompt('agent/images-described', { model: by || 'another model', descriptions: out.join('\n\n') })}`
+  }
+
+  // The handoff tool: a step this model can't do (see ABILITIES) goes to the best-ranked of your models
+  // that can; what it answers (or the file it made) comes back as the result.
+  async handOff(args, signal) {
+    const ability = String(args.ability ?? '').trim().toLowerCase()
+    const a = ABILITIES[ability]
+    if (!a) return `error: no ability "${args.ability}". Abilities: ${handoffAbilities(this.myAbilities(), this.team?.() ?? []).join(', ') || 'none here'}`
+    const me = this.myAbilities()
+    if (a.has(me, me)) return `error: you can do this yourself (you can ${a.can}).`
+    const models = (this.team?.() ?? []).filter((t) => a.has(t, me))
+    if (!models.length) return `error: none of your other models can ${a.can}`
+    const task = String(args.prompt ?? '').trim()
+    if (!task) return 'error: say what the step is in "prompt"'
+    const files = (typeof args.files === 'string' ? [args.files] : [].concat(args.files ?? [])).filter(Boolean).map(String)
+    let content = task
+    let body = {}
+    let save
+    if (ability === 'vision') content = [{ type: 'text', text: task }, ...(await loadImages(files, this, signal)).map((url) => ({ type: 'image_url', image_url: { url } }))]
+    else if (ability === 'audio') content = [{ type: 'text', text: task }, ...files.map((f) => ({ type: 'input_audio', input_audio: { data: fs.readFileSync(sendable(this, f, 'audio')).toString('base64'), format: path.extname(f).slice(1).toLowerCase() || 'wav' } }))]
+    else if (ability === 'image-making') {
+      if (!args.save_as) return 'error: say where to save the image in "save_as" (a path in the project, like public/hero.png)'
+      save = resolveIn(this.root, String(args.save_as))
+      if (fs.existsSync(save)) return `error: ${args.save_as} exists already; pick another name`
+      body = { modalities: ['image', 'text'], stream: false }
+    } else content = [task, ...files.map((f) => `--- ${f} ---\n${fs.readFileSync(sendable(this, f, 'files'), 'utf8')}`)].join('\n\n') // reasoning, long context: the files' text goes in whole
+    const doing = { vision: 'looking at the image(s)', audio: 'listening', 'image-making': 'making the image', reasoning: 'thinking it through', 'long-context': 'reading it all' }[ability]
+    const got = await this.askOthers(models, content, { ability, doing, done: { vision: 'looked at it', audio: 'listened to it', 'image-making': 'made the image', reasoning: 'thought it through', 'long-context': 'read it all' }[ability], signal, body })
+    if (!got) return `error: none of your models that can do this managed (tried ${models.map((t) => t.model).join(', ')})`
+    const head = `(Done by ${got.by}, which can ${a.can}; you can't.)`
+    if (save) {
+      const url = got.reply.images?.[0]?.image_url?.url ?? got.reply.images?.[0]?.url ?? ''
+      const m = /^data:image\/[\w+.-]+;base64,(.+)$/s.exec(url)
+      if (!m) return `error: ${got.by} answered without an image${got.reply.content ? `: ${clip(got.reply.content, 200)}` : ''}`
+      fs.mkdirSync(path.dirname(save), { recursive: true })
+      fs.writeFileSync(save, Buffer.from(m[1], 'base64'))
+      this.track(path.relative(this.root, save), null)
+      return `${head}\nSaved to ${args.save_as}.${got.reply.content?.trim() ? `\n${got.reply.content.trim()}` : ''}`
+    }
+    return `${head}\n${got.reply.content.trim()}`
   }
 
   // /btw: a side question, answered from the conversation so far. Nothing goes into the
