@@ -25,6 +25,7 @@ import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage } from './usage.js'
 import { repoMap } from './repomap.js'
+import { fileState, filesChanged, renderFiles } from './summary.js'
 
 // Images for a helper (the agent tool's "images"), as data: URLs: image URLs (fetched), data: URLs,
 // or files: in the project, saved screenshots (OUTPUTS), or a path the user gave in a message.
@@ -215,6 +216,7 @@ export class Session {
     }
     const epoch = chat.epoch ?? 0
     chat.turns.push({ id: Math.random().toString(36).slice(2, 10), task, at: new Date().toISOString(), epoch, msgIndex: chat.messages?.length ?? 0, histIndex: chat.history.length, logIndex: ui.inputMark ?? Math.max(0, ui.log.length - 1), files: {} })
+    const stateBefore = this.isSub ? null : fileState(this.root) // for the files summary under the answer
     this.onTurn?.() // saved now: a message sent and not answered yet (quit, crash) can still be continued
     // a summary of the branch the user left (/tree) goes in before this message
     if (chat.branchNote && this.strat.actions !== 'tools') {
@@ -236,8 +238,16 @@ export class Session {
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
+    if (stateBefore) this.showFiles(filesChanged(this.root, stateBefore, chat.turns.at(-1)))
     this.history.push({ task: text, answer })
     return answer
+  }
+
+  // The files summary under the answer (the screen), and as an event (headless): nothing when no file changed
+  showFiles(list) {
+    if (!list.length) return
+    this.onEvent?.({ type: 'files_changed', files: list.map(({ path, status, added, removed }) => ({ path, status, added, removed })) })
+    if (!this.ui.noUser) for (const l of renderFiles(list)) this.ui.print(l)
   }
 
   // The agent tool: a helper with a fresh conversation and the same tools (but no helpers of its

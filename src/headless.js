@@ -221,6 +221,8 @@ export async function runHeadless(app, opts) {
         if (e.content && !e.parent) said = e.content
         // a helper's (agent) steps too, as Claude Code sends a subagent's: parent_tool_use_id is its agent call
         if (content.length) emit({ type: 'assistant', message: { role: 'assistant', model: e.model ?? model, content, stop_reason: stopOf(e.stop) }, parent_tool_use_id: e.parent ?? null, session_id })
+      } else if (e.type === 'files_changed') {
+        emit({ type: 'files_changed', files: e.files, session_id })
       } else if (e.type === 'tool') {
         emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: e.id, content: e.output, is_error: toolFailed(e.output) }] }, model: e.model ?? null, parent_tool_use_id: e.parent ?? null, session_id }) // model: the one that made the call
       }

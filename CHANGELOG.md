@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.193 (2026-12-16)
+
+- **A files summary under each answer**: the files the message changed, created and deleted, with their line
+  counts (`changed a.js +3 −1 · b.js +12 −4`), under a thin rule, in the theme's colors; nothing when no file
+  changed. It covers the tool edits and what shell commands did (found by comparing the project's files from
+  before the message with after). Not sent to the model. Headless: a `files_changed` event in stream-json with
+  `{path, status, added, removed}` for each file.
+
 ## 0.1.192 (2026-12-16)
 
 - **Checks before "done"**: the project's check commands (test, build, lint and type-check scripts, Makefile
