@@ -888,6 +888,35 @@ You keep a coding agent's knowledge of a project, after a task it finished. You 
 3. scratch, for each new file (or empty folder, ending in /): verdict "delete" only for a throwaway made to try or check something (a test script, a debug log, a screenshot) that the user didn't ask for; else "keep". Unsure: keep.
 Then reply with one line: what you saved and cleaned up. Nothing to save: reply NONE.
 
+## skill-save
+
+<!-- Asks a cheap model whether a task that took real figuring out is worth keeping as a how-to skill. {{task}}, {{answer}}, {{steps}}: what it was stuck on, {{commands}}: what it ran, {{known}}: the skills that exist. -->
+An agent finished a task that took real figuring out. Decide whether what it learned is worth keeping as a skill: a short how-to that would save the next try on a similar task from the same detours. Keep it only if it is reusable (a way of doing a kind of thing here, with the traps), not a record of this one task.
+
+The task:
+{{task}}
+
+Its answer:
+{{answer}}
+
+What it was stuck on:
+{{steps}}
+
+Commands it ran (newest last):
+{{commands}}
+
+Skills that exist already (do not repeat them):
+{{known}}
+
+Nothing reusable, or it is covered by an existing skill: reply NONE.
+Otherwise reply with exactly this and nothing else:
+scope: project (about this project) or global (about a tool or a way of working anywhere)
+---
+name: a short-kebab-case-name
+description: one line, when to use it ("Use when …")
+---
+The steps that worked, in order, as a short numbered list, then "Traps:" with what went wrong first and how to avoid it. Real commands and paths as they were used. No more than 25 lines.
+
 ## wrapup-task
 
 <!-- The wrap-up step's request. {{task}}: the user's message; {{answer}}: the agent's final reply; {{pages}}, {{files}}, {{notes}}: lists (may be "(none)"). -->

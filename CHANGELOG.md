@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.221 (2026-12-16)
+
+- **A task that took figuring out is saved as a skill (45)**: after the answer, when a task got done but needed real figuring out (it got stuck on a step and got out, was handed to another model, or fixed a failing command twice or more), a cheap model of your list (the chore model of 36) is asked whether there is a reusable how-to in it. If so it writes a skill: the steps that worked, in order, and the traps; HeartCode saves it as `.heartcode/skills/<name>.md` (this project) or `~/.heart/skills/<name>.md` (a tool or way of working anywhere), `use: both` (you type `/<name>`, or the model loads it when a task matches), and tells you in the conversation: `skill  saved /name (this project): when to use it`. The model may answer NONE (a one-off, or covered by a skill you have); a skill with that name is never overwritten, and the file says it can be edited or deleted. It runs in the wrap-up beside what you do next, so the answer comes at the same time as before; a task that went smoothly or failed asks for nothing. Logged as `[skillsave]`.
+
 ## 0.1.220 (2026-12-16)
 
 - **Your design theme goes with UI tasks (33)**: put your theme (a CSS file, like a tweakcn theme: `:root`, `.dark`, `@theme inline`) in `~/.heart/design-theme.css` for every project, or `.heartcode/design-theme.css` in one (it wins), or edit the global one on the settings page (Files). When a message is about a UI (a page, screen, component, layout, button, form, Tailwind, React, Flutter, design, styling…), the theme is added to it, once a conversation (again when the file changes), with the rule to build with its variables: its colors, fonts, radius and shadows. Any other message gets nothing, and nothing is sent without a file. Not in helpers. Added time: a regex test per message (microseconds) and, for a UI message, reading the file once a conversation (about 0.1 ms); nothing waits on a request.

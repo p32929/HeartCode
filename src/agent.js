@@ -33,6 +33,7 @@ import { closeBrowser } from './browser.js'
 import { startServer, stopServer, look, UI_FILE } from './uilook.js'
 import { readAhead } from './readahead.js'
 import { designTheme, UI_TASK } from './design.js'
+import { tookFiguring, saveHowTo } from './howto.js'
 import { conventionsText, learnConventions } from './conventions.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
@@ -620,7 +621,7 @@ export class Session {
   // It runs after the answer is back (wrapUpLater), beside whatever you do next: its own connection,
   // one wrap-up at a time; what it needs is taken from the task first, before the next one changes it.
   wrapUpLater(task, answer) {
-    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned }
+    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0 }
     const job = (this.wrapping ?? Promise.resolve())
       .then(() => this.wrapUp(task, answer, undefined, at))
       .catch((e) => log('wrapup', `failed: ${e.message}`))
@@ -642,6 +643,8 @@ export class Session {
       const what = [`${unsolved ? 'Not done' : `Done by ${at.model} after other tries failed`}. Its answer: ${clip(String(answer ?? '').replace(/\s+/g, ' '), 400)}`, at.review?.verdict === 'no' && `The review said: ${clip(at.review.issues.replace(/\s+/g, ' '), 300)}`, steps.length && `Stuck on: ${steps.join(' / ')}`].filter(Boolean).join('\n')
       await learnFromFixes(this, [{ error: what, context: 'general' }], signal, { unsolved, task }).catch((e) => log('learn', `troubles: ${e.message}`))
     }
+    // a task that took real figuring out and got done: its how-to is kept as a skill (howto.js), by a cheap model, and the user told
+    if (!unsolved && !this.ownSystem && tookFiguring({ ...at, troubles: at.troubles ?? [] })) await saveHowTo(this, { task, answer, ran: at.ran, troubles: at.troubles ?? [] }, (purpose, messages, sig, need) => chore(this, purpose, messages, sig, need)).catch((e) => log('skillsave', `failed: ${e.message}`))
     const pages = at.research ?? []
     const turn = at.turn
     const made = Object.entries(turn?.files ?? {}).filter(([rel, before]) => before === null && fs.existsSync(path.join(this.root, rel))).map(([rel]) => rel)
@@ -1168,7 +1171,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1872,6 +1875,7 @@ async function noteRun(s, name, args, out, signal) {
   const prev = s.runFails.get(tool)
   if (prev && s.edits > prev.atEdits) {
     s.runFails.delete(tool)
+    s.fixes = (s.fixes ?? 0) + 1 // fixed and run clean again: counts toward "took real figuring out" (howto.js)
     await learnFromFixes(s, [{ error: prev.error, context: `${prev.cmd} ${prev.error}` }], signal)
   }
 }

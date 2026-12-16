@@ -575,3 +575,26 @@ test('headless: a UI task gets the design theme with the request, a plain task i
   const after = fs.readdirSync(process.env.HEART_LOGS, { recursive: true }).filter((f) => /debug\.log$/.test(f)).map((f) => fs.readFileSync(path.join(process.env.HEART_LOGS, f), 'utf8')).join('\n')
   assert.ok(!after.includes('99ee88'), 'a plain task is not sent the theme')
 })
+
+test('a how-to skill: a real model, asked after a task that took figuring out, writes one HeartCode can save', { skip, timeout: 300_000 }, async () => {
+  const { Client } = await import('../src/client.js')
+  const { saveHowTo } = await import('../src/howto.js')
+  const { loadSkills } = await import('../src/skills.js')
+  const [provider, ...rest] = FAST.split('/')
+  const p = config().providers[provider]
+  const client = new Client({ baseUrl: p.baseUrl, apiKey: p.apiKey, model: rest.join('/'), provider })
+  const dir = project()
+  const steps = []
+  const s = { root: dir, ui: { step: (...a) => steps.push(a) }, skills: new Map() }
+  const ask = async (purpose, messages) => (await client.chat({ messages })).content
+  const file = await saveHowTo(s, {
+    task: 'Deploy the app to Fly.io from this repo',
+    answer: 'Deployed. fly deploy needed the app name set in fly.toml and the internal port 3000 matching the Dockerfile EXPOSE; the first two deploys failed with a health check timeout until the server listened on 0.0.0.0 instead of localhost.',
+    ran: [{ command: 'fly deploy', result: 'failed: health checks timed out' }, { command: 'fly deploy', result: 'failed: health checks timed out' }, { command: 'fly deploy', result: 'ok' }],
+    troubles: [{ step: 'fly deploy', why: 'health checks timed out, the server listened on localhost only' }],
+  }, ask)
+  assert.ok(file, `a skill was saved (steps: ${JSON.stringify(steps)})`)
+  const k = loadSkills(dir).values().next().value
+  assert.ok(k.description.length > 9 && k.body.length > 59, JSON.stringify(k))
+  console.log(`  skill saved by ${FAST}: /${k.name} · ${k.description}`)
+})

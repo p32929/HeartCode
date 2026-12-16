@@ -1006,3 +1006,42 @@ test('the design theme: the project\'s file wins over the global one, and only a
     fs.rmSync(path.join(HOME, 'design-theme.css'))
   }
 })
+
+test('a how-to skill is saved after a task that took figuring out: parsed from the cheap model, written once, never over an existing one, the user told', async () => {
+  const { tookFiguring, parseSkill, saveHowTo } = await import('../src/howto.js')
+  const { loadSkills } = await import('../src/skills.js')
+  assert.ok(!tookFiguring({ troubles: [], fixes: 1 }) && tookFiguring({ troubles: [], fixes: 2 }) && tookFiguring({ troubles: [{ step: 's', why: 'w' }] }) && tookFiguring({ unstuckLearned: true }))
+  assert.equal(parseSkill('NONE'), null)
+  assert.equal(parseSkill('scope: project\n---\nname: x\ndescription: y\n---\nshort'), null, 'too thin to keep')
+  const reply = 'scope: global\n---\nname: Run Prisma Migrations!\ndescription: Use when a Prisma migration fails on a shadow database\n---\n1. Set DATABASE_URL and SHADOW_DATABASE_URL.\n2. Run npx prisma migrate dev.\n\nTraps: the shadow database must exist first; without it the error says only "P3014".'
+  const k = parseSkill(reply)
+  assert.deepEqual([k.name, k.scope], ['run-prisma-migrations', 'global'])
+  const dir = project()
+  const steps = []
+  const s = { root: dir, ui: { step: (...a) => steps.push(a) }, skills: new Map() }
+  const ask = async () => reply.replace('scope: global', 'scope: project')
+  const file = await saveHowTo(s, { task: 'migrate the db', answer: 'done', ran: [{ command: 'npx prisma migrate dev', result: 'ok' }], troubles: [] }, ask)
+  assert.equal(file, path.join(dir, '.heartcode', 'skills', 'run-prisma-migrations.md'))
+  assert.match(fs.readFileSync(file, 'utf8'), /use: both[\s\S]*Traps:/)
+  assert.ok(s.skills.has('run-prisma-migrations'), 'the session has it')
+  assert.ok(loadSkills(dir).has('run-prisma-migrations'))
+  assert.match(steps[0][1], /saved \/run-prisma-migrations \(this project\)/)
+  fs.writeFileSync(file, 'MINE')
+  assert.equal(await saveHowTo(s, { task: 't', answer: 'a' }, ask), undefined, 'not written again')
+  assert.equal(fs.readFileSync(file, 'utf8'), 'MINE', 'never over an existing skill')
+  assert.equal(await saveHowTo(s, { task: 't', answer: 'a' }, async () => 'NONE'), null)
+})
+
+test('the wrap-up saves the skill for a solved task that got unstuck, and not for one that failed or went smoothly', async () => {
+  const { Session: Agent } = await import('../src/agent.js')
+  const dir = project()
+  const reply = 'scope: project\n---\nname: fix-the-flaky-port\ndescription: Use when the dev server fails to start with EADDRINUSE\n---\n1. Find the process with lsof -i :3000 and stop it.\n2. Start the server on PORT=3001.\n\nTraps: the old process is a zombie of the watcher; kill it by PID, not by name.'
+  const mk = () => ({ isSub: false, ownSystem: false, memory: {}, ui: { permission: 'default', step() {} }, root: dir, client: { provider: 'p', model: 'me' }, skills: new Map(), engineFor: async () => ({ client: { chat: async () => ({ content: reply }) } }), team: () => [] })
+  const wrap = (s, at, answer = 'Done: the server runs on 3001.') => Agent.prototype.wrapUp.call(s, 'start the dev server', answer, undefined, { troubles: [], ran: [], research: [], ...at })
+  await wrap(mk(), { fixes: 1 })
+  assert.ok(!fs.existsSync(path.join(dir, '.heartcode', 'skills')), 'a smooth task: nothing saved')
+  await wrap(mk(), { unstuckLearned: true }, 'I could not start it. ### Result\n❌ the server: failed')
+  assert.ok(!fs.existsSync(path.join(dir, '.heartcode', 'skills')), 'not done: nothing saved')
+  await wrap(mk(), { unstuckLearned: true })
+  assert.ok(fs.existsSync(path.join(dir, '.heartcode', 'skills', 'fix-the-flaky-port.md')), 'got unstuck and done: saved')
+})

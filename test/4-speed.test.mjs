@@ -181,7 +181,12 @@ test('speed: Batch E, the design theme lookup, a UI message and a plain one (the
   show('a plain message: the UI test (median of 50)', median(plain), LIMIT.tools)
   show('a UI message: the test and reading a 9 KB theme file (median of 50)', median(ui), LIMIT.themeRead)
   show('the tool list with brief and council (median of 50)', median(tools), LIMIT.tools)
-  assert.ok(median(plain) < LIMIT.tools && median(ui) < LIMIT.themeRead && median(tools) < LIMIT.tools)
+  const { tookFiguring, parseSkill } = await import('../src/howto.js')
+  const reply = 'scope: project\n---\nname: a-how-to\ndescription: Use when something fails the same way\n---\n' + '1. Do the thing that worked.\n'.repeat(20)
+  const how = []
+  for (let i = 0; i < 50; i++) how.push(ms(() => tookFiguring({ troubles: [], fixes: 1 }) || parseSkill(reply)))
+  show('the skill check after an answer (is it worth keeping) and parsing a skill (median of 50; the request itself is in the background)', median(how), LIMIT.tools)
+  assert.ok(median(plain) < LIMIT.tools && median(ui) < LIMIT.themeRead && median(tools) < LIMIT.tools && median(how) < LIMIT.tools)
 })
 
 test('speed: startup until the prompt shows (TUI)', { skip: !canPty && 'no pty' }, async () => {
