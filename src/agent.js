@@ -20,6 +20,7 @@ import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
 import { takeConfigErrors, HELPER_JOBS } from './config.js'
 import { c, Block, Markdown, color, diffLines, renderDiff, STEP_NAMES } from './ui.js'
+import { onPath } from './spawn.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
@@ -714,6 +715,18 @@ const envLine = () => {
   return `${OS_NAMES[process.platform] ?? process.platform} (${process.platform} ${os.release()}, ${process.arch})${shell ? `, shell ${shell}` : ''}`
 }
 
+// The installers on this machine's PATH, looked for once (a list of what to look for, not of what's allowed;
+// the model picks), and the project's own Node manager from its lock file (once a session)
+const INSTALLERS = ['brew', 'apt', 'dnf', 'yum', 'pacman', 'zypper', 'apk', 'nix', 'winget', 'scoop', 'choco', 'uv', 'pipx', 'pip', 'pip3', 'npm', 'pnpm', 'yarn', 'bun', 'cargo', 'go']
+let installersFound
+const NODE_LOCKS = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['package-lock.json', 'npm']]
+const installOf = (s) => {
+  if (s.ownSystem || s.appendSystem) return ''
+  installersFound ??= INSTALLERS.filter((m) => onPath(m))
+  s.nodeManager ??= NODE_LOCKS.find(([f]) => fs.existsSync(path.join(s.root, f)))?.[1] ?? ''
+  return prompt('agent/install', { managers: installersFound.join(', ') || 'none found', node: s.nodeManager, mac: process.platform === 'darwin', linux: process.platform === 'linux', win: process.platform === 'win32', memory: Boolean(s.memory) && !s.isSub })
+}
+
 // The project root's entries, every one (names only), for the system prompt.
 const rootList = (root) => {
   const v = folderView(root)
@@ -766,6 +779,7 @@ export const systemParts = (s) => {
     ['project map', mapOf(s)],
     ['how to call', howToCall(s)],
     ['check commands', checksOf(s)],
+    ['installing', installOf(s)],
     ['skills', [...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill).join('\n\n')], // skills that say how to work (use: always), with the files they bring
     ['team', !s.isSub && (s.orchestrator ? prompt('agent/orchestrator') : teamPrompt(s))], // the orchestrator doesn't pick models: HeartCode does
     ['helper', s.isSub && prompt('agent/subagent')],

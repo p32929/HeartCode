@@ -405,3 +405,14 @@ test('handoff: a model that can not think hard gives the step to one of your mod
   assert.ok(results.some((x) => /Done by .*which can think hard/.test(x)), 'its result says who did it')
   assert.match(ev.find((e) => e.type === 'result')?.result ?? '', /391/)
 })
+
+test('installing: the model knows to use uv, not a bare pip, for a Python package', { skip }, async () => {
+  // a few free models (some of them answer off the point): at least one that reads the rules gets it right
+  const answers = []
+  for (const m of [FAST, 'freekeyaiapi/free-ai', 'apiaifree/free-ai', 'grexlabs/inclusionai/ling-3.2-flash:free']) {
+    const r = await heart(['-p', '-m', m, ...json, 'What command installs the Python package requests in this project? Reply with just the command.'], { cwd: project({ 'app.py': 'import sys\n' }) })
+    answers.push(`${m}: ${r.json?.result ?? r.err.slice(-100)}`)
+    if (r.code === 0 && /\buv\b/.test(r.json?.result ?? '') && !/^\s*`?pip3? install/.test(r.json.result)) return
+  }
+  assert.fail(`none said uv:\n${answers.join('\n')}`)
+})

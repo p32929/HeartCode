@@ -2,6 +2,18 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.206 (2026-12-16)
+
+- **Installing the tool a task needs**: the system prompt now has a short rule (about 170 tokens) for when a
+  command or tool is missing: check it isn't there, install it with the safe installer for this machine, say so,
+  carry on. It names the installers found on this machine's PATH (looked for once per run, about 1 ms), and says:
+  Python with uv (`uv add`, `uv pip install` in a venv, `uv tool install`), never a bare pip into the system
+  Python; Node with the project's own manager (from its lock file: pnpm, yarn, bun or npm); macOS brew; Linux the
+  distro's manager or a user-level install; Windows winget or scoop; look the exact command up; note each install
+  in memory so it isn't repeated. It runs under the existing "run any command" permission. The model picks the
+  tool; nothing is installed by HeartCode itself. Added time: none per message beyond building those lines
+  (the later prompt build stays about the same).
+
 ## 0.1.205 (2026-12-16)
 
 - **A step this model can't do goes to one of your models that can**: the image-description handover now covers

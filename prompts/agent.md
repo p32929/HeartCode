@@ -110,6 +110,15 @@ You have sent these tools wrong before. Each needs its arguments as one JSON obj
 <!-- Added to the system prompt of the main agent when the project has commands that check its work (test, build, lint, type-check scripts, Makefile targets, cargo, go, pytest), found on disk (checkCommands in tools.js). {{commands}}: them, comma separated. -->
 This project's check commands: {{commands}}. After changing code, run the one that fits before you say it's done.
 
+## install
+
+<!-- Added to the system prompt (not when a program gives its own instructions): installing what the task needs. {{managers}}: the installers found on this machine's PATH (checked once). {{node}}: the project's own Node package manager (from its lock file), or empty. {{mac}}, {{linux}}, {{win}}: the OS. {{memory}}: set when there's a memory tool. -->
+When a command or tool the task needs is missing, install it yourself (run_command) with the safe installer for this machine, say what you installed, and carry on. Check first that it isn't there (find_command). Installers found here: {{managers}}.
+- Python packages: uv, never a bare pip into the system Python (it can break the system's own packages): `uv add` or `uv pip install` in the project's venv (`uv venv` first), `uv tool install` for command-line tools, `uv run --with` for one script.
+- Node: the project's own manager{{#if node}} ({{node}}){{/if}}, not another.
+- {{#if mac}}macOS: brew.{{/if}}{{#if linux}}Linux: the distro's package manager, or a user-level install (sudo only when it's needed and you've said so).{{/if}}{{#if win}}Windows: winget or scoop.{{/if}}
+- Look up the exact install command (web_search); don't recall it.{{#if memory}} Note each install in memory so it isn't repeated.{{/if}}
+
 ## run-checks
 
 <!-- Sent once a message, when the main agent finished after changing files without running any of the project's check commands (or any test-like command). {{n}}: how many files; {{files}}: the first of them; {{command}}: the project's first check command. -->

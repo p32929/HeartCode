@@ -531,3 +531,19 @@ test('models.dev: hearing audio and making images are read from a model\'s modal
   assert.equal(limitsOf('prov', '', 'draws-1').makesImages, true)
   assert.equal(limitsOf('prov', '', 'draws-1').audio, false)
 })
+
+test('installing what a task needs: the system prompt says which installers this machine has, uv for Python, the project\'s own Node manager; not under a program\'s own instructions', async () => {
+  const { systemParts } = await import('../src/agent.js')
+  const mk = (files, extra = {}) => ({ root: project(files), strat: {}, ui: {}, client: {}, ...extra })
+  const part = (s) => systemParts(s).find(([n]) => n === 'installing')?.[1]
+  const text = part(mk({ 'pnpm-lock.yaml': '' }))
+  assert.match(text, /Installers found here: [a-z0-9, ]*npm/) // npm is what runs these tests
+  assert.match(text, /uv, never a bare pip into the system Python/)
+  assert.match(text, /Node: the project's own manager \(pnpm\)/)
+  assert.match(part(mk({ 'yarn.lock': '' })), /\(yarn\)/)
+  assert.match(part(mk({})), /Node: the project's own manager, not another/) // no lock file: no name
+  assert.match(text, process.platform === 'darwin' ? /macOS: brew/ : process.platform === 'linux' ? /Linux: the distro/ : /Windows: winget/)
+  assert.doesNotMatch(text, process.platform === 'darwin' ? /Windows: winget/ : /macOS: brew/) // only this OS's line
+  assert.equal(part(mk({}, { appendSystem: 'You are a bot' })), undefined)
+  assert.match(part(mk({}, { memory: { tagSummary: () => '' } })), /Note each install in memory/)
+})
