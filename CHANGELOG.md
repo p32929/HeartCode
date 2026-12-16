@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.203 (2026-12-16)
+
+- **Try it before writing it**: the code guide says that a call it isn't sure about is tried first in a scratch
+  file in a temp folder outside the project (run there, the folder deleted afterwards), then written into the
+  project. A prompt rule on run_command and the shell it already has, so nothing new runs. Added time: none
+  (about 40 tokens, once per conversation).
+
 ## 0.1.202 (2026-12-16)
 
 - **Find a working example first**: the code guide (sent with the first plan or change) says that for a library

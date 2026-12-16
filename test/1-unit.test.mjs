@@ -439,8 +439,9 @@ test('the same error twice: found by its message (paths, line numbers and counts
   assert.equal(g.after('run_command', { command: 'x' }, 'ok\n'), '') // a command that worked
 })
 
-test('the code guide tells to find a working example for a new library', async () => {
+test('the code guide tells to find a working example for a new library, and to try an uncertain call in a scratch folder first', async () => {
   const { prompt } = await import('../src/prompts.js')
   const guide = prompt('agent/guide-code', { memory: false, noUser: false })
   assert.match(guide, /find a working example before you write against it/)
+  assert.match(guide, /scratch file in a temp folder outside the project/)
 })
