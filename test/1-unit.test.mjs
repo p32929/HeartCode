@@ -951,3 +951,21 @@ test('a lesson from a fixed mistake is saved as a global memory, written by the 
   assert.equal(note.scope, 'project')
   assert.match(steps[0][1], /npm ci/)
 })
+
+test('read ahead: the files a request most likely needs are read into the cache beside the request, and read_file finds them there', async () => {
+  const { likelyFiles, readAhead } = await import('../src/readahead.js')
+  const { readFileTool } = await import('../src/tools.js')
+  const files = ['src/cart.js', 'src/checkout.js', 'src/util/money.js', 'README.md', 'docs/guide.md']
+  const names = [{ file: 'src/util/money.js', name: 'formatPrice' }, { file: 'src/cart.js', name: 'addToCart' }]
+  assert.deepEqual(likelyFiles('the checkout page shows the wrong formatPrice total', files, names), ['src/checkout.js', 'src/util/money.js'])
+  assert.deepEqual(likelyFiles('hi', files, names, ['src/cart.js']), ['src/cart.js']) // the changed ones, whatever the words
+  const dir = project({ 'src/cart.js': 'export const addToCart = 1\n', 'src/checkout.js': 'export const pay = 1\n', 'src/a.js': '1', 'src/b.js': '2', 'src/c.js': '3', 'src/d.js': '4' })
+  const s = { root: dir, changed: new Set() }
+  assert.equal(await readAhead(s, 'fix the checkout and cart pages'), 2)
+  assert.match(s.fileCache.get('src/checkout.js').text, /pay/)
+  assert.equal(await readAhead(s, 'fix the checkout and cart pages'), 0) // already there, unchanged
+  s.fileCache.get('src/cart.js').text = 'export const FROM_THE_CACHE = 1\n' // proves read_file takes it from there
+  assert.match(readFileTool(dir, 'src/cart.js', undefined, undefined, 400, { cached: s.fileCache }), /FROM_THE_CACHE/)
+  fs.writeFileSync(path.join(dir, 'src/cart.js'), 'export const addToCart = 22222222\n') // changed on disk: its entry is no longer used
+  assert.match(readFileTool(dir, 'src/cart.js', undefined, undefined, 400, { cached: s.fileCache }), /22222222/)
+})

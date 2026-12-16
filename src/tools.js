@@ -249,7 +249,7 @@ export const numberLines = (lines, from = 1) => lines.map((l, i) => `${from + i}
 
 // symbol: just that function, class or method (its lines, by name); outline: what the file declares, a line
 // each with its number. A big file cut at maxLines: its outline comes with it, to go on by name or line.
-export function readFileTool(root, p, start, end, maxLines = 400, { symbol, outline: wantOutline } = {}) {
+export function readFileTool(root, p, start, end, maxLines = 400, { symbol, outline: wantOutline, cached } = {}) {
   const abs = resolveIn(root, p, true)
   const rel = path.relative(root, abs)
   if (!fs.existsSync(abs)) {
@@ -257,10 +257,16 @@ export function readFileTool(root, p, start, end, maxLines = 400, { symbol, outl
     const near = listFiles(root).filter((f) => path.basename(f) === base)
     return `error: ${rel} does not exist${near.length ? `. Did you mean: ${near.slice(0, 5).join(', ')}` : ''}`
   }
-  if (fs.statSync(abs).isDirectory()) return fs.readdirSync(abs).join('\n') || '(empty directory)'
-  const buf = fs.readFileSync(abs)
-  if (isBinary(buf)) return `${rel} is a binary file (${buf.length} bytes)`
-  const text = buf.toString('utf8')
+  const st = fs.statSync(abs)
+  if (st.isDirectory()) return fs.readdirSync(abs).join('\n') || '(empty directory)'
+  const ahead = cached?.get(rel) // read ahead while the model was thinking (readahead.js), still as it was
+  let text
+  if (ahead?.sig === `${st.mtimeMs}:${st.size}` && typeof ahead.text === 'string') text = ahead.text
+  else {
+    const buf = fs.readFileSync(abs)
+    if (isBinary(buf)) return `${rel} is a binary file (${buf.length} bytes)`
+    text = buf.toString('utf8')
+  }
   const lines = text.split('\n')
   if (wantOutline || symbol) {
     if (!langOf(abs)) return `error: no outline for this kind of file (${path.extname(abs) || 'no extension'}): read it by start_line and end_line`
@@ -1996,7 +2002,7 @@ async function tool(name, args, s, signal, id) {
     }
     switch (name) {
       case 'read_file':
-        return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line, 400, { symbol: args.symbol, outline: args.outline === true || args.outline === 'true' })
+        return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line, 400, { symbol: args.symbol, outline: args.outline === true || args.outline === 'true', cached: s.fileCache })
       case 'list_files': {
         if (args.path !== undefined && args.path !== '' && !args.filter) {
           const v = folderView(root, String(args.path))

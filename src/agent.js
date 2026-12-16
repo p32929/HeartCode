@@ -31,6 +31,7 @@ import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { closeBrowser } from './browser.js'
 import { startServer, stopServer, look, UI_FILE } from './uilook.js'
+import { readAhead } from './readahead.js'
 import { conventionsText, learnConventions } from './conventions.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
@@ -1131,6 +1132,7 @@ async function runNative(s, task, images, signal) {
   s.messages.push({ role: 'user', content })
   const askedAt = s.messages.length // this message's steps start here (what it tried: effortOf)
   s.domainGuides = detect(s.root, task) // the guides for this kind of work, added once it starts on it (guidesFor)
+  if (!s.isSub && !s.client.cli && !s.ownSystem) setImmediate(() => readAhead(s, task).then((n) => n && log('ahead', `${n} file${n === 1 ? '' : 's'} read ahead`)).catch(() => {})) // (after the request is on its way: starting git costs 2 ms) beside the request: the likely files into the cache, nothing waits for it
   if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
   // one that can't call tools; plan mode may be left mid-message)

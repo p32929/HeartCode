@@ -539,3 +539,12 @@ test('compacting the conversation is a chore: a cheap model of the list writes t
   console.log(`  compaction answered by ${done.find((r) => r.ok).provider}/${done.find((r) => r.ok).model}`)
   await t.close()
 })
+
+test('headless: the files a request names are read ahead beside the request (logged), and the answer is right', { skip }, async () => {
+  const cwd = project({ 'src/checkout.js': 'export const payNow = () => 1\n', 'src/cart.js': 'export const addItem = () => 2\n' })
+  const r = await heart(['-p', '-m', FAST, ...json, '--logs', 'all', 'What does src/checkout.js export? Answer with the name only.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.match(r.json.result, /payNow/)
+  const logs = fs.readdirSync(process.env.HEART_LOGS, { recursive: true }).filter((f) => /debug\.log$/.test(f)).map((f) => fs.readFileSync(path.join(process.env.HEART_LOGS, f), 'utf8')).join('\n')
+  assert.match(logs, /\[ahead\] \d+ files? read ahead/)
+})
