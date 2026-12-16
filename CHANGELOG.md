@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.194 (2026-12-16)
+
+- **/rewind puts back everything, shell commands included**: before each message the project is snapshotted
+  into a shadow git repo of its own (`~/.heart/snapshots/<project>`, git's `--git-dir` and `--work-tree`: the
+  project's own .git gets no commit, stash or index change). The project's .gitignore and .git/info/exclude are
+  respected; node_modules, .git, dist, build and HeartCode's folder are always left out. "Restore code" puts every
+  file back as it was: files made since are deleted, deleted ones come back. /rewind's list shows what each
+  message did (changed, created, deleted, how many by shell). The snapshots stay while the session does. No
+  git on the machine: /rewind works as before. About 0.45 s the first time on HeartCode's own folder, 0.13 s after.
+
 ## 0.1.193 (2026-12-16)
 
 - **A files summary under each answer**: the files the message changed, created and deleted, with their line

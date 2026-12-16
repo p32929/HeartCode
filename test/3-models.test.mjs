@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { heart, events, project, started, KEY, MODELS, canPty, config } from './lib.mjs'
+import { heart, events, project, started, sleep, KEY, MODELS, canPty, config } from './lib.mjs'
 
 const skip = !MODELS && 'no models (--ui)'
 const FAST = process.env.HEART_TEST_FAST || 'apillmfree/free-ai' // a free model that answered when the run began (run.mjs)
@@ -256,5 +256,32 @@ test('files summary: on screen under the answer (and nothing for an answer that 
   t.send('Reply with just the word OK. Do not use any tools.' + KEY.enter)
   await t.settle({ quiet: 6000, max: 120_000 })
   assert.ok(!/created\s|changed\s|deleted\s/.test(t.since()), t.since().slice(-600))
+  await t.close()
+})
+
+test('/rewind puts back what shell commands did (rm, sed -i), and removes what they made', { skip: skip || (!canPty && 'needs a pseudo-terminal'), timeout: 600_000 }, async () => {
+  const cwd = project({ 'old.txt': 'keep me\n', 'note.txt': 'colour: red\n' })
+  const [p, ...m] = FAST.split('/')
+  fs.mkdirSync(path.join(cwd, '.heartcode'), { recursive: true })
+  fs.writeFileSync(path.join(cwd, '.heartcode', 'models.json'), JSON.stringify({ mode: 'manual', session: [{ provider: p, model: m.join('/') }] }))
+  const t = await started([], { cwd })
+  t.send('Run these two shell commands, one at a time, with the run_command tool, and nothing else: first `rm old.txt`, then `sed -i.bak s/red/blue/ note.txt`. Then reply done.' + KEY.enter)
+  const end = Date.now() + 240_000
+  while (Date.now() < end && !(fs.existsSync(path.join(cwd, 'note.txt.bak')) && !fs.existsSync(path.join(cwd, 'old.txt')))) await sleep(1000)
+  assert.ok(!fs.existsSync(path.join(cwd, 'old.txt')) && /blue/.test(fs.readFileSync(path.join(cwd, 'note.txt'), 'utf8')), 'the model ran the commands')
+  await t.settle({ quiet: 4000, max: 60_000 })
+  t.mark()
+  t.send('/rewind' + KEY.enter)
+  await t.waitFor('Go back to before which message?', 20_000)
+  assert.match(t.since(), /it: 1 changed, 1 created, 1 deleted/)
+  t.send(KEY.enter)
+  await t.waitFor('Restore what?', 20_000)
+  assert.match(t.since(), /every file as it was then/) // from the snapshot
+  t.send(KEY.down + KEY.down + KEY.enter) // Restore code
+  const back = Date.now() + 30_000
+  while (Date.now() < back && !fs.existsSync(path.join(cwd, 'old.txt'))) await sleep(300)
+  assert.equal(fs.readFileSync(path.join(cwd, 'old.txt'), 'utf8'), 'keep me\n')
+  assert.equal(fs.readFileSync(path.join(cwd, 'note.txt'), 'utf8'), 'colour: red\n')
+  assert.ok(!fs.existsSync(path.join(cwd, 'note.txt.bak')), 'the file the command made is gone')
   await t.close()
 })

@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { HOME, projectDir, readJson, writeJson } from './config.js'
+import { forget } from './snapshots.js'
 
 const LEGACY = path.join(HOME, 'sessions') // where they all were; also where one goes if its project folder can't be written
 const INDEX = path.join(HOME, 'sessions.json') // id → its folder, so --resume <id> and an editor's session/load work from anywhere
@@ -176,6 +177,7 @@ export function saveChat(chat) {
   const file = path.join(dir, `${chat.id}.json`)
   const first = chat.turns[0] ?? chat.branches?.[0]?.state.turns[0] // gone back to the start: its branches remain
   if (!first) {
+    forget(chat.root, chat.id) // its snapshots' names go too (snapshots.js)
     fs.rmSync(path.join(HOME, 'outputs', chat.id), { recursive: true, force: true }) // its saved tool output goes with it
     fs.rmSync(legacy, { force: true })
     fs.rmSync(partsOf(file), { recursive: true, force: true })

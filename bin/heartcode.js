@@ -18,6 +18,7 @@ import { notify as telegram } from '../src/telegram.js'
 import { alert, playSound } from '../src/alert.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs } from '../src/log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from '../src/prompts.js'
+import { restore as restoreSnapshot } from '../src/snapshots.js'
 import { newChat, saveChat, listChats, loadChat, restoreFiles, ago, forkChat, exportChat } from '../src/sessions.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from '../src/usage.js'
 import { Mcp, mcpAuth, loadServers } from '../src/mcp.js'
@@ -738,23 +739,28 @@ class App {
       turns.map(({ t, i }) => {
         const n = Object.keys(chat.turns.slice(i).reduce((all, x) => Object.assign(all, x.files), {})).length
         const num = `${i + 1}.`.padStart(String(chat.turns.length).length + 1) // its number in the conversation, newest first
-        return { label: `${num} ${t.task.split('\n')[0].slice(0, 70)}`, desc: `${ago(t.at)}${n ? ` · ${n} file${n > 1 ? 's' : ''} changed since` : ''}`, i }
+        const k = t.counts // what that message did to the files (shell commands' included)
+        const did = k ? [k.changed && `${k.changed} changed`, k.created && `${k.created} created`, k.deleted && `${k.deleted} deleted`].filter(Boolean).join(', ') + (k.shell ? ` (${k.shell} by shell)` : '') : ''
+        return { label: `${num} ${t.task.split('\n')[0].slice(0, 70)}`, desc: `${ago(t.at)}${did ? ` · it: ${did}` : ''}${n ? ` · ${n} file${n > 1 ? 's' : ''} changed since` : ''}`, i }
       }),
     )
     if (!pickTurn) return
     const i = pickTurn.i
     const turn = chat.turns[i]
     const changed = Object.keys(chat.turns.slice(i).reduce((all, x) => Object.assign(all, x.files), {}))
+    const code = changed.length > 0 || Boolean(turn.snap) // the files HeartCode changed, or (a snapshot) every file, shell commands' changes too
     const options = [
-      ...(changed.length ? [{ label: 'Restore conversation and code', conversation: true, code: true }] : []),
-      { label: 'Restore conversation', desc: changed.length ? 'keep the files as they are now' : '', conversation: true },
-      ...(changed.length ? [{ label: 'Restore code', desc: `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
+      ...(code ? [{ label: 'Restore conversation and code', conversation: true, code: true }] : []),
+      { label: 'Restore conversation', desc: code ? 'keep the files as they are now' : '', conversation: true },
+      ...(code ? [{ label: 'Restore code', desc: turn.snap ? 'every file as it was then (also what commands changed); keep the conversation' : `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
       { label: 'Cancel' },
     ]
     const how = await ui.pick('Restore what?', options)
     if (!how || (!how.conversation && !how.code)) return
     if (how.code && !how.conversation) {
       const files = restoreFiles(chat, i)
+      const snap = turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       for (const t of chat.turns.slice(i)) t.files = {}
       chat.messages?.push({ role: 'user', content: prompt('agent/files-restored', { task: turn.task, files: files.join(', ') }) })
@@ -765,6 +771,8 @@ class App {
       // so the move puts the files back (not restoreFiles before it)
       chat.log = ui.log
       const { files } = move(chat, null, i, { code: Boolean(how.code) })
+      const snap = how.code && turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       ui.setLog(chat.log)
       ui.notice(`${how.code ? `Restored ${files.join(', ') || 'nothing (no file differed)'} · ` : ''}the messages after it are kept as a branch: /tree goes back to them`, 8000)

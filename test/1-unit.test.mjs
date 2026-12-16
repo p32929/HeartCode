@@ -267,3 +267,38 @@ test('the files summary: tool edits with their line counts, shell changes by com
   assert.match(text, /deleted\s+old\.js \(by shell\)/)
   assert.deepEqual(renderFiles([]), [])
 })
+
+test('snapshots: every file back as it was (shell changes too), the project\'s own git untouched, ignored folders left alone', async () => {
+  const { snapshot, restore, shadowDir, forget, haveGit } = await import('../src/snapshots.js')
+  if (!haveGit()) return
+  const { execFileSync } = await import('node:child_process')
+  const dir = project({ 'a.txt': 'one\ntwo\n', 'old.txt': 'bye\n', 'sub/deep.txt': 'deep\n', '.gitignore': 'secret.txt\n', 'secret.txt': 's\n'})
+  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' })
+  g('init', '-q'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'first')
+  fs.mkdirSync(path.join(dir, 'node_modules/x'), { recursive: true }) // (the project's git leaves it out: .git/info/exclude)
+  fs.writeFileSync(path.join(dir, '.git/info/exclude'), 'node_modules\n')
+  fs.writeFileSync(path.join(dir, 'node_modules/x/i.js'), 'm\n')
+  const own = [g('status', '--porcelain'), g('rev-parse', 'HEAD'), g('stash', 'list')]
+  const snap = await snapshot(dir, 'chat1', 'turn1')
+  assert.match(snap, /^[0-9a-f]{40}$/)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\nCHANGED\n') // sed -i
+  fs.rmSync(path.join(dir, 'old.txt')) // rm
+  fs.rmSync(path.join(dir, 'sub'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'made/inner'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'made/inner/new.txt'), 'n\n')
+  fs.writeFileSync(path.join(dir, 'secret.txt'), 'changed secret\n') // ignored: not touched
+  fs.writeFileSync(path.join(dir, 'node_modules/x/i.js'), 'changed\n')
+  const r = await restore(dir, snap)
+  assert.deepEqual([...r.removed], ['made/inner/new.txt'])
+  assert.deepEqual([...r.restored].sort(), ['a.txt', 'old.txt', 'sub/deep.txt'])
+  assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'one\ntwo\n')
+  assert.equal(fs.readFileSync(path.join(dir, 'old.txt'), 'utf8'), 'bye\n')
+  assert.equal(fs.readFileSync(path.join(dir, 'sub/deep.txt'), 'utf8'), 'deep\n')
+  assert.ok(!fs.existsSync(path.join(dir, 'made')), 'the emptied folders went too')
+  assert.equal(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8'), 'changed secret\n')
+  assert.equal(fs.readFileSync(path.join(dir, 'node_modules/x/i.js'), 'utf8'), 'changed\n')
+  assert.deepEqual([g('status', '--porcelain'), g('rev-parse', 'HEAD'), g('stash', 'list')], own) // the project's git: as it was
+  assert.ok(fs.existsSync(shadowDir(dir)))
+  await forget(dir, 'chat1')
+  assert.equal(execFileSync('git', ['--git-dir', shadowDir(dir), 'for-each-ref', 'refs/heart/'], { encoding: 'utf8' }), '')
+})

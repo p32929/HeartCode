@@ -25,6 +25,7 @@ import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage } from './usage.js'
 import { repoMap } from './repomap.js'
+import { snapshot } from './snapshots.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
 // Images for a helper (the agent tool's "images"), as data: URLs: image URLs (fetched), data: URLs,
@@ -217,6 +218,7 @@ export class Session {
     const epoch = chat.epoch ?? 0
     chat.turns.push({ id: Math.random().toString(36).slice(2, 10), task, at: new Date().toISOString(), epoch, msgIndex: chat.messages?.length ?? 0, histIndex: chat.history.length, logIndex: ui.inputMark ?? Math.max(0, ui.log.length - 1), files: {} })
     const stateBefore = this.isSub ? null : fileState(this.root) // for the files summary under the answer
+    if (!this.isSub) chat.turns.at(-1).snap = await snapshot(this.root, chat.id, chat.turns.at(-1).id) // the project as it is now, for /rewind (snapshots.js)
     this.onTurn?.() // saved now: a message sent and not answered yet (quit, crash) can still be continued
     // a summary of the branch the user left (/tree) goes in before this message
     if (chat.branchNote && this.strat.actions !== 'tools') {
@@ -238,7 +240,12 @@ export class Session {
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
-    if (stateBefore) this.showFiles(filesChanged(this.root, stateBefore, chat.turns.at(-1)))
+    if (stateBefore) {
+      const list = filesChanged(this.root, stateBefore, chat.turns.at(-1))
+      const count = (k) => list.filter((f) => f.status === k).length
+      if (list.length) chat.turns.at(-1).counts = { changed: count('changed'), created: count('created'), deleted: count('deleted'), shell: list.filter((f) => f.shell).length } // for /rewind's list
+      this.showFiles(list)
+    }
     this.history.push({ task: text, answer })
     return answer
   }
