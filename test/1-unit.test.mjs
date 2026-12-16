@@ -547,3 +547,56 @@ test('installing what a task needs: the system prompt says which installers this
   assert.equal(part(mk({}, { appendSystem: 'You are a bot' })), undefined)
   assert.match(part(mk({}, { memory: { tagSummary: () => '' } })), /Note each install in memory/)
 })
+
+test('the browser tool: a real headless Chrome (no packages) opens a project page, reads it, types, clicks, waits, shows console errors, takes a screenshot, and is gone after', async (t) => {
+  const { findChrome } = await import('../src/check.js')
+  if (!findChrome()) return t.skip('no Chrome, Chromium or Edge here')
+  const { runTool, extraTools } = await import('../src/tools.js')
+  const http = await import('node:http')
+  const os = await import('node:os')
+  const page = '<title>Greeter</title><h1>Hello there</h1><input id="name" placeholder="Your name"><button onclick="document.getElementById(\'out\').textContent=\'Hi \'+document.getElementById(\'name\').value">Greet</button> <a href="two.html">Next page</a><p id="out"></p><script>console.error("boom on load")</script>'
+  const dir = project({ 'index.html': page, 'two.html': '<title>Two</title><p>second page</p>' })
+  const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {} }
+  const s = { root: dir, ui, chat: { id: 'browser-test', turns: [] }, client: {}, strat: {}, track() {} }
+  const profiles = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('heart-chrome-')).length
+  const before = profiles()
+  const b = (args) => runTool('browser', args, s)
+  // Chrome on macOS can't load http pages with the sandbox's made-up home folder: it gets the real one (it writes nothing there: its profile is a temp folder)
+  const sandboxHome = process.env.HOME
+  process.env.HOME = os.userInfo().homedir
+  t.after(async () => {
+    process.env.HOME = sandboxHome
+    await (await import('../src/browser.js')).closeBrowser(s) // also when a check failed
+  })
+  assert.ok(extraTools(s).some((f) => f.name === 'browser'))
+  assert.match(await b({ action: 'read' }), /no page is open/)
+  assert.match(await b({ action: 'open', url: 'index.html' }), /Opened index\.html\nNow at http:\/\/127\.0\.0\.1:\d+\/index\.html \("Greeter"\)/)
+  assert.ok(profiles() === before + 1) // its own temp profile
+  assert.match(await b({ action: 'read' }), /Hello there/)
+  assert.match(await b({ action: 'type', selector: '#name', text: 'Ada' }), /Typed into #name/)
+  assert.match(await b({ action: 'click', text: 'greet' }), /Clicked button "greet"/)
+  assert.match(await b({ action: 'wait', text: 'Hi Ada', seconds: 5 }), /Found "Hi Ada"/)
+  assert.match(await b({ action: 'read' }), /Hi Ada/)
+  assert.match(await b({ action: 'console' }), /boom on load/)
+  assert.match(await b({ action: 'click', text: 'no such thing' }), /error: nothing on the page matches/)
+  assert.match(await b({ action: 'wait', text: 'never shown', seconds: 1 }), /error: "never shown" didn't appear/)
+  assert.match(await b({ action: 'click', text: 'next page' }), /Now at http:\/\/127\.0\.0\.1:\d+\/two\.html \("Two"\)/) // a click that loads another page
+  const shot = await b({ action: 'screenshot' })
+  const file = /Saved: (\S+\.png)/.exec(shot)?.[1]
+  assert.ok(file && fs.readFileSync(file).subarray(1, 4).toString() === 'PNG', shot)
+  assert.match(shot, /not shown: this model can't see images/) // the model can't see: the note says so
+  // a dev server on localhost
+  const server = http.createServer((q, r) => r.end('<title>Dev</title><p>from the dev server</p>'))
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
+  t.after(() => (server.closeAllConnections(), server.close()))
+  try {
+    assert.match(await b({ action: 'open', url: `http://127.0.0.1:${server.address().port}/` }), /\("Dev"\)/)
+    assert.match(await b({ action: 'read' }), /from the dev server/)
+  } finally {
+    server.close()
+  }
+  assert.equal(await b({ action: 'close' }), 'closed')
+  assert.equal(s.browser, null)
+  assert.equal(profiles(), before) // the browser is killed and its profile folder deleted
+  assert.match(await b({ action: 'nope' }), /no page is open|no action/)
+})

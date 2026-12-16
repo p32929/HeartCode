@@ -2,11 +2,24 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.207 (2026-12-16)
+
+- **A browser tool, no packages**: `browser` drives a real headless Chrome, Chromium or Edge over the DevTools
+  protocol (Node's own WebSocket, Node 22+), the code a page check already used, now kept open between calls.
+  Actions: open (a web address, localhost, or a file in the project, served from the project folder), click (by
+  its text or a selector), type (into a selector or the focused field, submit presses Enter), read (the page's
+  text), screenshot (saved; shown to a model that sees images, else described through your models that can, or
+  the handoff tool), console (errors the page logged, exceptions, failed requests), wait (for text or a
+  selector), close. Port 0, its own temp profile (deleted), killed by its PID when the task ends, after 5
+  minutes unused, or when HeartCode exits; never port 9333 and never your own browser. No Chrome found: the tool
+  says so and how to install one. Hidden in plan mode. Added time: none unless used (opening takes about 2 s);
+  the tool's description adds about 200 tokens to each request's tool list.
+
 ## 0.1.206 (2026-12-16)
 
 - **Installing the tool a task needs**: the system prompt now has a short rule (about 170 tokens) for when a
   command or tool is missing: check it isn't there, install it with the safe installer for this machine, say so,
-  carry on. It names the installers found on this machine's PATH (looked for once per run, about 1 ms), and says:
+  carry on. It names the installers found on this machine's PATH (looked for once per run, about 3 ms), and says:
   Python with uv (`uv add`, `uv pip install` in a venv, `uv tool install`), never a bare pip into the system
   Python; Node with the project's own manager (from its lock file: pnpm, yarn, bun or npm); macOS brew; Linux the
   distro's manager or a user-level install; Windows winget or scoop; look the exact command up; note each install

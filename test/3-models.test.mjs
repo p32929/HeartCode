@@ -416,3 +416,18 @@ test('installing: the model knows to use uv, not a bare pip, for a Python packag
   }
   assert.fail(`none said uv:\n${answers.join('\n')}`)
 })
+
+test('browser: the model opens a page, clicks a button, reads what appeared, and the browser is closed after', { skip }, async () => {
+  const { findChrome } = await import('../src/check.js')
+  if (!findChrome()) return // no Chrome here
+  const os = await import('node:os')
+  const profiles = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('heart-chrome-')).length
+  const before = profiles()
+  // a data: page (Chrome can't load http pages under the sandbox's made-up home folder)
+  const url = `data:text/html,<h1>Secret</h1><button onclick="document.getElementById('o').textContent='PINEAPPLE42'">Reveal</button><p id="o"></p>`
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', `Use the browser tool: open ${url} then click the button Reveal, then read the page. Reply with just the word that appeared.`], { timeout: 280_000 })
+  const calls = events(r.out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content.filter((c) => c.type === 'tool_use' && c.name === 'browser')).map((c) => c.input?.action)
+  assert.ok(calls.includes('open') && calls.includes('click'), `browser calls: ${calls.join(', ')}`)
+  assert.match(events(r.out).find((e) => e.type === 'result')?.result ?? '', /PINEAPPLE42/)
+  assert.equal(profiles(), before) // closed with the task
+})

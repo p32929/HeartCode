@@ -32,6 +32,8 @@ import { effective } from './permissions.js'
 import { callProblems, exampleCall, repairCall } from './repair.js'
 import { fumble } from './record.js'
 import { syntaxError } from './syntax.js'
+import { browserTool } from './browser.js'
+import { findChrome } from './check.js'
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
 
@@ -837,7 +839,7 @@ export const TOOL_DEFS = [
 
 // Plan mode (permission "plan"): looking around is fine, changing things isn't. Edits are refused,
 // and a command runs only when it only reads (else it's refused, not asked about).
-export const PLAN_HIDDEN = new Set(['edit_file', 'write_file', 'apply_patch'])
+export const PLAN_HIDDEN = new Set(['edit_file', 'write_file', 'apply_patch', 'browser'])
 const READ_ONLY = /^(cd|ls|cat|head|tail|wc|grep|egrep|rg|find|fd|tree|pwd|file|stat|du|df|which|type|echo|date|diff|cmp|sort|uniq|cut|jq|nl|basename|dirname|realpath|readlink|uname|whoami|(node|npm|python3?|go|cargo) --version|npm (ls|list|view|outdated)|git (status|log|diff|show|ls-files|blame|grep|describe|shortlog|rev-parse|config --get)|git (branch|tag|remote)( -[avlr]+| --list| -v)*$)\b/
 // A command that went into a folder outside the project (a small model copying the project's long
 // path wrong, then lost in what it finds there): told where the project is.
@@ -932,6 +934,8 @@ export function extraTools(s) {
     const can = handoffAbilities(s.myAbilities(), s.team())
     if (can.length) out.push({ name: 'handoff', get description() { return prompt('agent/tool-handoff', { abilities: can.map((a) => `- ${a}: ${ABILITIES[a].can}`).join('\n') }) }, parameters: obj({ ability: { type: 'string', enum: can }, prompt: str, files: { type: 'array', items: str }, save_as: str }, ['ability', 'prompt']) })
   }
+  // a real browser, no packages (browser.js); the tool is always there, and says so when there's no Chrome
+  if (!s.ownSystem) out.push({ name: 'browser', get description() { return prompt('agent/tool-browser') }, parameters: obj({ action: { type: 'string', enum: ['open', 'click', 'type', 'read', 'screenshot', 'console', 'wait', 'close'] }, url: str, text: str, selector: str, submit: { type: 'boolean' }, seconds: { type: 'number' } }, ['action']) })
   // several lookups in one call, for a model whose provider takes one tool call per reply (the noParallel quirk)
   if (s.client?.quirks?.noParallel) out.push({ name: 'batch', get description() { return prompt('agent/tool-batch', { tools: [...READ_TOOLS].join(', ') }) }, parameters: obj({ calls: { type: 'array', items: obj({ tool: str, args: { type: 'object' } }, ['tool']) } }, ['calls']) })
   if (s.memory) {
@@ -1599,6 +1603,15 @@ async function callMcp(s, server, tool, a, signal) {
   })
   const returned = parts.filter((p) => p.type === 'image' && p.data).map((p, i) => ({ p, file: saveOutput(s.chat?.id, `${tool}-${i + 1}`, Buffer.from(p.data, 'base64'), (p.mimeType ?? 'image/png').split('/')[1].replace('jpeg', 'jpg')) }))
   const files = [...returned.map((x) => x.file).filter(Boolean), ...made]
+  const note = await imageNote(s, files, returned)
+  const mendNote = mended.fixed.length ? `\n(HeartCode corrected the arguments: ${mended.fixed.join('; ')}. Use them that way next time.)` : ''
+  return `${r.isError ? 'error: ' : ''}${text || '(no text)'}${note}${mendNote}`
+}
+
+// What a tool's images become for the model: shown in its next message when it sees images, else a note
+// (a model of yours that can see them, or a description of each). files: the saved files; returned: the
+// image parts that came with the result ({ p, file }), shown as they came when they couldn't be saved.
+async function imageNote(s, files, returned = []) {
   s.toolImages ??= new Set()
   for (const f of files) s.toolImages.add(f) // may be sent to a helper (agent images)
   let note = ''
@@ -1617,8 +1630,7 @@ async function callMcp(s, server, tool, a, signal) {
   } else if (files.length && s.team?.().some((t) => t.images)) note = `\n${prompt('agent/tool-images', { files: files.join('\n'), unseen: true })}`
   else if (files.length && s.describeFor) note = `\n${await s.describeFor(files).catch((e) => `(couldn't have the image(s) described: ${e.message})`)}`
   else if (files.length) note = `\n(${files.length} image(s) not shown: this model can't see images)`
-  const mendNote = mended.fixed.length ? `\n(HeartCode corrected the arguments: ${mended.fixed.join('; ')}. Use them that way next time.)` : ''
-  return `${r.isError ? 'error: ' : ''}${text || '(no text)'}${note}${mendNote}`
+  return note
 }
 
 // tool "search": the tools of every server (or one) whose name or description has the query's
@@ -1999,6 +2011,14 @@ async function tool(name, args, s, signal, id) {
       case 'web_search':
       case 'web_fetch':
         return await webTool(s, name, args, signal)
+      case 'browser': {
+        if (args.action === 'open' && !s.browser && !findChrome()) return 'error: no Chrome, Chromium or Edge found on this computer. Install one (the installing rules above say how: for example brew install --cask google-chrome) or set CHROME_PATH, then open again.'
+        s.ui.spinner(`browser: ${args.action}`)
+        const r = await browserTool(s, args, signal)
+        if (!r.png) return r.text
+        const file = saveOutput(s.chat?.id, 'browser-screenshot', r.png, 'png')
+        return `${r.text} Saved: ${file}${file ? await imageNote(s, [file]) : ''}`
+      }
       case 'handoff':
         if (s.isSub || !s.handOff) return 'error: there is no handoff here. Do it yourself.'
         return await s.handOff(args, signal)

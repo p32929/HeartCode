@@ -321,6 +321,11 @@ No answer. Decide yourself, carry on, and say in your reply what you assumed.
 Give a side job to a helper agent with a fresh context, to keep details out of this conversation: reading a lot of code, web research, reviewing changes. It has your tools (no helpers, no memory, can't ask the user) and sees only your prompt: say exactly what to do and report. Its final reply is the result. description: 3-5 words.
 Several agent calls in one reply run at the same time: one helper per independent part, or the same question to several helpers to compare their answers.
 
+## tool-browser
+
+<!-- The browser tool (browser.js). -->
+A real headless browser (Chrome) that stays open between your calls: read pages, and test what you build (a dev server on localhost, or a file in the project). Steps: open (url: a web address, localhost, or a project file like index.html) → read (the page's text) → click (text: what the button or link says, or selector) → type (text into selector, or the field that has focus; submit presses Enter) → wait (text or selector appears, or seconds) → console (errors the page logged, exceptions, failed requests) → screenshot (saved as a file). After a change to a page, open it, use it, and check console. It closes when your task ends; close it yourself when done earlier.
+
 ## tool-handoff
 
 <!-- The handoff tool: a step this model can't do goes to another of the user's models that can. {{abilities}}: the abilities this model lacks and another of the user's models has. -->
@@ -408,7 +413,7 @@ Use them with the agent tool ("model" picks one, "images" gives it images):
 <!-- Images a tool returned (a browser screenshot). {{files}}: where they're saved. {{unseen}}: set when this model can't see images. -->
 {{#if unseen}}(You can't see the image(s) this tool returned. Saved as:
 {{files}}
-To act on them, ask a model that can see: the agent tool with these in "images" and a precise question.){{else}}(The images from the tool calls above. Also saved, to give to a helper (agent tool, "images"): {{files}}){{/if}}
+To act on them, ask a model that can see: the handoff tool (ability vision, these in "files") or the agent tool with these in "images", with a precise question.){{else}}(The images from the tool calls above. Also saved, to give to a helper (agent tool, "images"): {{files}}){{/if}}
 
 ## describe-screenshot
 

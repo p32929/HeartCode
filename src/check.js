@@ -106,7 +106,7 @@ export function unzip(buf, dest) {
 // A file server for a folder, on a free port: { url, close() } (pages loaded as files can't use
 // modules or fetch, so they'd fail in a way they don't for the user)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg' }
-function serve(dir) {
+export function serve(dir) {
   const server = http.createServer((req, res) => {
     let file
     try {
@@ -128,10 +128,20 @@ function serve(dir) {
 }
 
 // Opens url in a headless browser and calls fn(page) with it; returns what fn returns. page:
-// { send(method, params), run(js) (its value), errors (the page's errors so far), size(w, h), key(name) }.
-// Every step has a time limit (a page stuck in a loop answers nothing), and signal (Esc) ends it at once.
+// { send(method, params), run(js) (its value), errors (the page's errors so far), size(w, h), key(name),
+// goto(url) }. Every step has a time limit (a page stuck in a loop answers nothing), and signal (Esc) ends
+// it at once. The browser is closed when fn is done. openPage: the same, left open for the caller to use
+// over several calls: { page, close() } (the browser killed by its PID, its profile folder deleted).
 const STEP_WAIT = 20_000
-export async function browse(url, fn, { width = 1280, height = 800, signal } = {}) {
+export async function browse(url, fn, opts) {
+  const { page, close } = await openPage(url, opts)
+  try {
+    return await fn(page)
+  } finally {
+    await close()
+  }
+}
+export async function openPage(url, { width = 1280, height = 800, signal } = {}) {
   if (typeof WebSocket === 'undefined') throw new Error('page checks need Node 22 or newer (this is ' + process.version + ')')
   const exe = await ensureChrome()
   if (!exe) throw new Error('no Chrome, Chromium or Edge found, and none could be fetched (set CHROME_PATH)')
@@ -157,6 +167,20 @@ export async function browse(url, fn, { width = 1280, height = 800, signal } = {
   }
   const stop = () => (fail(signal.reason ?? Object.assign(new Error('stopped'), { name: 'AbortError' })), ws?.close())
   signal?.addEventListener('abort', stop, { once: true })
+  const onExit = () => proc.kill('SIGKILL') // never left running when HeartCode ends
+  process.once('exit', onExit)
+  const close = async () => {
+    process.off('exit', onExit)
+    signal?.removeEventListener('abort', stop)
+    try {
+      ws?.close()
+    } catch {}
+    proc.kill('SIGKILL')
+    await Promise.race([exited, wait(3000)]) // gone before its folder is: it writes there until then
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+    } catch {} // (Windows can hold a file a moment longer: the system's temp folder is cleaned anyway)
+  }
   try {
     let port
     for (let round = 0; round < 2 && !port; round++) {
@@ -179,7 +203,9 @@ export async function browse(url, fn, { width = 1280, height = 800, signal } = {
     let id = 0
     const errors = []
     let loaded = null
-    const onLoad = new Promise((r) => (loaded = r))
+    let onLoad
+    const loadWait = () => (onLoad = new Promise((r) => (loaded = r)))
+    loadWait()
     ws.onmessage = (m) => {
       const d = JSON.parse(m.data)
       if (d.id) return pending.get(d.id)?.(null, d), pending.delete(d.id)
@@ -226,20 +252,18 @@ export async function browse(url, fn, { width = 1280, height = 800, signal } = {
     }
     const size = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 })
     await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Network.enable')])
-    await send('Page.navigate', { url })
-    await Promise.race([onLoad, wait(20_000)])
-    await wait(1500) // what starts after the load (a game's first frames)
-    return await fn({ send, run, errors, size, key })
-  } finally {
-    signal?.removeEventListener('abort', stop)
-    try {
-      ws?.close()
-    } catch {}
-    proc.kill('SIGKILL')
-    await Promise.race([exited, wait(3000)]) // gone before its folder is: it writes there until then
-    try {
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
-    } catch {} // (Windows can hold a file a moment longer: the system's temp folder is cleaned anyway)
+    const goto = async (to) => {
+      loadWait()
+      const r = await send('Page.navigate', { url: to })
+      if (r.errorText) throw new Error(`couldn't open ${to}: ${r.errorText}`)
+      await Promise.race([onLoad, wait(20_000)])
+      await wait(1500) // what starts after the load (a game's first frames)
+    }
+    if (url) await goto(url)
+    return { page: { send, run, errors, size, key, goto }, close }
+  } catch (e) {
+    await close()
+    throw e
   }
 }
 

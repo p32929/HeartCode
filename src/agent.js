@@ -28,6 +28,7 @@ import { addUsage, limitsOf } from './usage.js'
 import { repoMap } from './repomap.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
+import { closeBrowser } from './browser.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
 // A file to send to another model: in the project, a saved screenshot (OUTPUTS), or a path the user gave
@@ -243,7 +244,7 @@ export class Session {
     if (!this.isSub) log('rotate', `this message starts on ${this.client.provider ?? ''} · ${this.client.model}${this.client.rotation ? ` (#${this.client.rotation.at + 1} of ${this.client.rotation.list.length})` : ''}`)
     log('task', `${text} (${this.strat.actions} mode, ${images.length} image(s))`)
     const native = this.strat.actions === 'tools'
-    const answer = native ? await runNative(this, text, images, signal) : await runGuided(this, text, images, signal)
+    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => closeBrowser(this)) // the browser a task opened is closed with it
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
