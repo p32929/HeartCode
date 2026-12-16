@@ -367,3 +367,19 @@ test('a big paste reaches the model whole: it answers from it, no file made', { 
   assert.ok(!fs.existsSync(path.join(process.env.HEART_HOME, 'outputs', 'pastes')), 'no paste file')
   await t.close()
 })
+
+test('docs: code that uses a package new to the project gets its installed version looked up and saved, without waiting', { skip }, async () => {
+  const cwd = project({
+    'package.json': JSON.stringify({ dependencies: { 'tiny-greeter': '^3.1.0' } }),
+    'node_modules/tiny-greeter/package.json': JSON.stringify({ name: 'tiny-greeter', version: '3.1.4', main: 'index.js' }),
+    'node_modules/tiny-greeter/index.js': 'module.exports = { greet: (n) => `Hi ${n}` }\n',
+    'node_modules/tiny-greeter/README.md': '# tiny-greeter\ngreet(name) returns a greeting.\n',
+  })
+  const r = await heart(['-p', '-m', FAST, ...json, 'Create app.js that requires the package tiny-greeter and prints greet("Ann"). Then run it with node.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-500))
+  assert.ok(fs.existsSync(path.join(cwd, 'app.js')), 'the model wrote the file')
+  const dir = path.join(cwd, '.heartcode', 'research')
+  const saved = fs.existsSync(dir) ? fs.readdirSync(dir).find((f) => f.includes('tiny-greeter')) : null
+  assert.ok(saved, 'the docs of tiny-greeter were saved in research')
+  assert.match(fs.readFileSync(path.join(dir, saved), 'utf8'), /tiny-greeter@3\.1\.4/)
+})

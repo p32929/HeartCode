@@ -379,3 +379,45 @@ test('the system prompt says when the model\'s training data ends (models.dev) a
   assert.doesNotMatch(systemParts(s)[0][1], /training data ends/) // not listed: no date, the rule stays
   assert.match(systemParts(s)[0][1], /you look up, never recall/)
 })
+
+test('docs for the installed version: packages found in code, the version from the lock file or manifest, local docs with the changes since the cutoff first, saved once', async () => {
+  const { importsOf, versionOf, lookUp, changesSince } = await import('../src/docs.js')
+  assert.deepEqual(importsOf('a.ts', "import a from 'foo'\nimport {b} from '@s/q/deep'\nconst c = require('node:fs'); import './x.js'; import fs from 'fs'"), [{ eco: 'npm', name: 'foo' }, { eco: 'npm', name: '@s/q' }])
+  assert.deepEqual(importsOf('a.py', 'import requests\nfrom Flask_Login import x'), [{ eco: 'pypi', name: 'requests' }, { eco: 'pypi', name: 'Flask_Login' }])
+  assert.deepEqual(importsOf('a.go', 'import (\n\t"fmt"\n\t"github.com/gin-gonic/gin"\n)'), [{ eco: 'go', name: 'github.com/gin-gonic/gin' }])
+  assert.deepEqual(importsOf('a.rs', 'use serde::Serialize;'), [{ eco: 'crates', name: 'serde' }])
+  assert.deepEqual(importsOf('a.txt', "import 'foo'"), [])
+  const dir = project({
+    'package.json': JSON.stringify({ dependencies: { foo: '^2.0.0', bar: '~1.4.2' } }),
+    'node_modules/foo/package.json': JSON.stringify({ name: 'foo', version: '2.3.1', types: 'index.d.ts' }),
+    'node_modules/foo/README.md': '# foo\nUse foo() to do things.\n',
+    'node_modules/foo/CHANGELOG.md': '# Changelog\n## 2.3.1 - 2025-06-01\n- foo is async now\n## 2.0.0 - 2024-01-01\n- old stuff\n## 1.0.0 - 2023-01-01\n- first\n',
+    'node_modules/foo/examples/basic.js': 'x',
+    'requirements.txt': 'requests==2.31.0\nflask-login>=0.6\n',
+    'uv.lock': '[[package]]\nname = "rich"\nversion = "13.7.1"\n',
+    'go.mod': 'module m\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n)\n',
+    'Cargo.lock': '[[package]]\nname = "serde"\nversion = "1.0.200"\n',
+  })
+  assert.equal(versionOf(dir, { eco: 'npm', name: 'foo' }).version, '2.3.1') // installed
+  assert.equal(versionOf(dir, { eco: 'npm', name: 'bar' }).version, '1.4.2') // manifest only
+  assert.equal(versionOf(dir, { eco: 'npm', name: 'nope' }), null) // not this project's
+  assert.equal(versionOf(dir, { eco: 'pypi', name: 'Requests' }).version, '2.31.0')
+  assert.equal(versionOf(dir, { eco: 'pypi', name: 'rich' }).version, '13.7.1') // lock file
+  assert.equal(versionOf(dir, { eco: 'pypi', name: 'flask_login' }).version, '0.6')
+  assert.equal(versionOf(dir, { eco: 'pypi', name: 'os' }), null)
+  assert.equal(versionOf(dir, { eco: 'go', name: 'github.com/gin-gonic/gin/binding' }).version, 'v1.9.1')
+  assert.equal(versionOf(dir, { eco: 'crates', name: 'serde' }).version, '1.0.200')
+  const t0 = Date.now()
+  const r = await lookUp(dir, { eco: 'npm', name: 'foo' }, { cutoff: '2024-06' })
+  assert.ok(Date.now() - t0 < 500, 'local docs: no network')
+  assert.equal(r.version, '2.3.1')
+  assert.match(r.changes, /foo is async now/)
+  assert.doesNotMatch(r.changes, /old stuff/) // before the cutoff
+  assert.match(r.examples, /node_modules\/foo\/examples/)
+  const saved = fs.readFileSync(path.join(dir, r.file), 'utf8')
+  assert.match(saved, /foo@2\.3\.1/)
+  assert.match(saved, /index\.d\.ts/)
+  assert.match(saved, /Use foo\(\) to do things/)
+  assert.equal((await lookUp(dir, { eco: 'npm', name: 'foo' })).again, true) // saved once per project and version
+  assert.equal(changesSince('# Log\n## 1.2.0\n- a\n## 1.1.0\n- b', '2025-01-01').includes('- a'), true) // no dates: the top
+})

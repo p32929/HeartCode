@@ -622,6 +622,13 @@ Steps not done:
 <!-- Added to a tool's result when the same tool failed three times in a row (not commands: those have "repeating"). {{tool}}: the tool. -->
 ({{tool}} failed three times in a row. Don't try it again with other values (a longer wait, another selector): find out why it fails, and look at what's there now. If you're stuck, mark that todo stuck with why.)
 
+## docs-ready
+
+<!-- Added to a tool result when the docs of a package the code just used for the first time in this project (docs.js) are ready: looked up in the background for the installed version, saved in research. {{package}}, {{version}}: the installed one. {{file}}: the saved summary. {{changes}}: what changed since the model's training (may be empty). {{examples}}: where working examples are (may be empty). -->
+(Docs for {{package}}@{{version}}, the version installed here, are saved in {{file}}: read_file it and use this version's API, not what you remember.{{#if changes}} Changed since your training:
+{{changes}}{{/if}}{{#if examples}}
+Find a working example before you write more against it: {{examples}}.{{/if}})
+
 ## same-spot
 
 <!-- Added to an edit's result at the third change to the same spot (same file, within a few lines) in this message. {{file}}, {{line}}: where. -->

@@ -25,6 +25,7 @@ import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage, limitsOf } from './usage.js'
 import { repoMap } from './repomap.js'
+import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
 import { fileState, filesChanged, renderFiles } from './summary.js'
 
@@ -696,12 +697,13 @@ const howToCall = (s) => {
   const defs = [...TOOL_DEFS, ...extraTools(s)].filter((f) => seen.includes(f.name) && allowed(s, f.name))
   return defs.length ? prompt('agent/how-to-call', { examples: defs.map((d) => exampleCall(d)).join('\n') }) : ''
 }
+const cutoffOf = (s) => limitsOf(s.client?.provider, s.client?.baseUrl, s.client?.model)?.knowledge ?? '' // when its training data ends (models.dev)
 // The system prompt in its parts: [name, text] (/context shows each one's size)
 export const systemParts = (s) => {
   if (s.ownSystem) return [['program', [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n')]] // --system-prompt: only the program's
   const instructions = userInstructions(s.root)
   return [
-    ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: limitsOf(s.client?.provider, s.client?.baseUrl, s.client?.model)?.knowledge ?? '', rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
+    ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: cutoffOf(s), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     ['instructions', instructions && prompt('agent/instructions', { instructions })],
     ['project map', mapOf(s)],
     ['how to call', howToCall(s)],
@@ -1482,6 +1484,7 @@ async function runNative(s, task, images, signal) {
             if (n === 3) out += `\n\n${prompt('agent/same-spot', { file: String(args.path), line: at })}`
           }
           if (args.path) s.changed.add(String(args.path))
+          docsStart(s, args)
         } else if (CHECKS.has(name)) {
           s.lastCheckAt = s.seq // ran something: a check of what changed (the model judges its result)
           // checking on and on with nothing changed (sleeps, screenshots, play-throughs): told once per
@@ -1525,6 +1528,7 @@ async function runNative(s, task, images, signal) {
       const msg = { role: 'tool', tool_call_id: call.id, content: fitResult(s, name, out, s.chat.outputs?.[call.id]) }
       if (args && !refused && !failed(out)) msg.content += guidesFor(s, name) // the fuller guidance for this kind of work, the first time
       if (s.nudge) (msg.content += `\n\n${s.nudge}`), (s.nudge = null) // the orchestrator's watch: quiet too long
+      msg.content += docsReady(s)
       if (name === 'read_file' && args && !args.start_line && !args.end_line && !failed(out)) replaceCopy(s, args.path, msg)
       s.messages.push(msg)
       s.onEvent?.({ type: 'tool', id: call.id, name, output: out, model: `${client.provider}/${client.model}` })
@@ -1566,6 +1570,40 @@ const GUIDES = { list_files: ['find'], search: ['find'], lsp: ['find'], find_com
 // The guide for the kind of work (guides.js: a web app, a game, a scraper…) comes the same way, with the
 // first plan or change of a message whose words or project show that kind: not for a question
 // answered by looking. Once per conversation each, and not when the model already read it (guide tool).
+// Docs for the exact installed version of a package the code just used for the first time in this project
+// (docs.js), looked up in the background: the notes come with a later tool result, whenever they're ready.
+function docsStart(s, args) {
+  if (s.ownSystem || !args?.path || !/\.(m?[jt]sx?|cjs|cts|vue|svelte|py|go|rs)$/.test(String(args.path))) return
+  const text = (() => {
+    try {
+      return fs.readFileSync(path.resolve(s.root, String(args.path)), 'utf8')
+    } catch {
+      return ''
+    }
+  })()
+  const d = (s.docs ??= { seen: new Set(), jobs: [] })
+  for (const pkg of importsOf(String(args.path), text)) {
+    const key = `${pkg.eco}:${pkg.name}`
+    if (d.seen.has(key)) continue
+    d.seen.add(key)
+    const job = { note: '' }
+    d.jobs.push(job)
+    lookUp(s.root, pkg, { cutoff: cutoffOf(s) })
+      .then((r) => {
+        if (r) job.note = prompt('agent/docs-ready', { package: r.name, version: r.version, file: r.file, changes: clip(r.changes ?? '', 1200), examples: r.examples ?? '' })
+      })
+      .catch((e) => log('docs', `${pkg.name}: ${e.message}`))
+      .finally(() => (job.done = true))
+  }
+}
+// The notes that are ready (the ones still looking come with a later result)
+function docsReady(s) {
+  const jobs = s.docs?.jobs
+  if (!jobs?.length) return ''
+  const done = jobs.filter((j) => j.done)
+  s.docs.jobs = jobs.filter((j) => !j.done)
+  return done.map((j) => (j.note ? `\n\n${j.note}` : '')).join('')
+}
 const STARTS_WORK = new Set(['todo', 'edit_file', 'write_file', 'append_file', 'apply_patch'])
 function guidesFor(s, name) {
   if (s.ownSystem) return ''

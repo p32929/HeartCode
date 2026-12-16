@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.200 (2026-12-16)
+
+- **Docs for the exact installed version, found by itself**: the first time code uses a package that's new to
+  the project (an import in a file it wrote or changed: npm, Python, Go or Rust), HeartCode reads the version the
+  project has (node_modules, the lock file or the manifest: package.json, uv.lock, poetry.lock,
+  requirements.txt, go.mod, Cargo.lock), then the package's own README, types, CHANGELOG and examples, and when
+  they aren't there, the registry (npm, PyPI, crates.io) and its GitHub changelog. A short summary, the changes
+  since the model's training cutoff first, is saved in research per project and version (looked up once), and
+  comes with a later tool result, with a pointer to a working example to find before writing more. It runs in
+  the background: nothing waits for it. Added time: about 1 ms per edit in the edit itself (reading the file,
+  finding its imports) and 4 ms per new package to find its version; the lookup itself runs beside the model:
+  6 ms from node_modules, 0.4 to 1.9 s through the registry.
+
 ## 0.1.199 (2026-12-16)
 
 - **The model is told what it doesn't know**: the system prompt says when its training data ends (models.dev's
