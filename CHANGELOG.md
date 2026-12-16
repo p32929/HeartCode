@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.185 (2026-12-16)
+
+- **The workers' thinking is shown** again in the conversation, as it comes (and kept in Alt+O too).
+- **No "✻ thinking" over nothing**: a server that sends blank thinking (some local ones) no longer leaves an
+  empty thinking line before the answer.
+
 ## 0.1.184 (2026-12-16)
 
 - **A job runs on the model its card names**: with one orchestrator model picked, the job went to the

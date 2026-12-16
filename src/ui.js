@@ -1171,6 +1171,7 @@ export class UI {
       think: (t) => {
         if (!t || text) return
         this.tokenAt = Date.now() // it answers: no longer "waiting for" it
+        if (!think && !String(t).trim()) return // blank thinking (some servers send it): no "✻ thinking" over nothing
         if (!think) {
           mark()
           this.replying = true // its own text shows it's at work: no spinner line after it

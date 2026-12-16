@@ -1964,8 +1964,8 @@ const lineCount = (out) => {
 const asking = new WeakMap() // ui → the question being asked
 const streaming = new WeakMap() // ui → helper replies coming in now (only one: its thinking is shown as it comes)
 // model: the helper's, named on each of its steps
-// job: an orchestrator's job (orchestrator.js): its steps are counted on it, and its thinking is kept for the
-// jobs dialog (Alt+O) instead of printed
+// job: an orchestrator's job (orchestrator.js): its steps are counted on it, and its thinking kept for the jobs
+// dialog (Alt+O) as well as shown
 function helperUI(ui, label, model, job) {
   // What the helper says is shown in full under its name. Its thinking is shown as it comes, like the
   // conversation's; with other helpers replying at the
@@ -1975,9 +1975,9 @@ function helperUI(ui, label, model, job) {
     let said = ''
     const alone = !streaming.get(ui)
     streaming.set(ui, (streaming.get(ui) ?? 0) + 1)
-    const live = alone && !job ? ui.response(label, { helper: true }) : null // "✻ <model> is thinking…", then its thinking as it comes
+    const live = alone ? ui.response(label, { helper: true }) : null // "✻ <model> is thinking…", then its thinking as it comes
     return {
-      think: (t) => (job ? (job.thoughts += t ?? '') : live ? live.think(t) : (thought += t ?? '')),
+      think: (t) => (job && (job.thoughts += t ?? ''), live ? live.think(t) : (thought += t ?? '')), // a job's is shown as any helper's, and kept for Alt+O too
       text: (t) => (said += t ?? ''),
       end() {
         streaming.set(ui, streaming.get(ui) - 1)
