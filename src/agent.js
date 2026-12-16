@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -1058,7 +1058,7 @@ async function runNative(s, task, images, signal) {
   // again once it has grown by another 5%.
   const used = () => {
     const ratio = strat.ratio ?? 1
-    const all = tokensOf(s.messages, [...TOOL_DEFS, ...extraTools(s)], ratio)
+    const all = tokensOf(s.messages, toolsFor(s), ratio)
     const k = s.counted
     if (!k?.tokens || k.upTo > s.messages.length) return all
     return Math.max(all, k.tokens + tokensOf(s.messages.slice(k.upTo), null, Math.max(1, ratio)))
@@ -1118,7 +1118,7 @@ async function runNative(s, task, images, signal) {
   if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
   // one that can't call tools; plan mode may be left mid-message)
-  const toolList = () => [...TOOL_DEFS, ...extraTools(s)].filter((f) => allowed(s, f.name) && !(ui.permission === 'plan' && PLAN_HIDDEN.has(f.name)) && !(f.name === 'ask_user' && (ui.noUser || s.isSub))).map((f) => ({ type: 'function', function: f })) // ask_user: not headless, nor a helper (it reports to the main agent, which asks)
+  const toolList = () => toolsFor(s).filter((f) => allowed(s, f.name) && !(ui.permission === 'plan' && PLAN_HIDDEN.has(f.name)) && !(f.name === 'ask_user' && (ui.noUser || s.isSub))).map((f) => ({ type: 'function', function: f })) // ask_user: not headless, nor a helper (it reports to the main agent, which asks)
   // finished, said by the model: its answer ends with the Result block (result.js). The interactive CLI's
   // main conversation only, not -p (its caller checks), a helper (it reports), plan mode (the plan's
   // approval ends it) or another program's system prompt

@@ -835,3 +835,18 @@ test('the look after a UI change: the dev server starts at the edit, the page is
   stopServer(s)
   assert.equal(runningJobs(dir).length, 0) // the server is stopped
 })
+
+test('a small model (by its level in the rankings) gets the core tools and more_tools; the others are turned on by name', async () => {
+  const { toolsFor, runTool, smallModel } = await import('../src/tools.js')
+  const mk = (model) => ({ root: process.cwd(), client: { provider: 'p', model }, strat: { vision: false, thinking: false, context: 8000 }, chat: {}, ui: {} })
+  const small = mk('qwen3.5-0.8b')
+  assert.equal(smallModel(small), true)
+  const names = () => toolsFor(small).map((f) => f.name)
+  assert.ok(names().includes('more_tools') && names().includes('edit_file') && !names().includes('browser'), names().join())
+  assert.match(toolsFor(small).find((f) => f.name === 'more_tools').description, /- browser: /)
+  assert.match(await runTool('more_tools', { names: ['browser', 'nope'] }, small, undefined, 'x'), /Turned on: browser.*No tool named: nope/)
+  const big = mk('claude-opus-4-1')
+  assert.equal(smallModel(big), false)
+  assert.ok(toolsFor(big).some((f) => f.name === 'browser') && !toolsFor(big).some((f) => f.name === 'more_tools'))
+  assert.ok(toolsFor(small).length < toolsFor(big).length)
+})

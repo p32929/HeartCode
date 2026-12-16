@@ -77,6 +77,19 @@ test('speed: Batch D, the stuck watch on a tool result (a guard step, with edits
   assert.ok(median(runs) < LIMIT.guard)
 })
 
+test('speed: Batch D, the tool list for a small model (more_tools) and a big one, built every step', async () => {
+  const { toolsFor } = await import('../src/tools.js')
+  const mk = (model) => ({ root: REPO, client: { provider: 'p', baseUrl: '', model }, strat: { vision: false, thinking: false, context: 8000 }, chat: {}, ui: {} })
+  const small = mk('qwen3.5-0.8b')
+  const big = mk('claude-opus-4-1')
+  const a = []
+  const b = []
+  for (let i = 0; i < 50; i++) (a.push(ms(() => toolsFor(small))), b.push(ms(() => toolsFor(big))))
+  show('tool list, a small model (median of 50)', median(a), LIMIT.tools)
+  show('tool list, a big model (median of 50)', median(b), LIMIT.tools)
+  assert.ok(median(a) < LIMIT.tools && median(b) < LIMIT.tools)
+})
+
 test('speed: the tool list with the handoff tool (a team of 20 models, built every step)', async () => {
   const { extraTools } = await import('../src/tools.js')
   const team = Array.from({ length: 20 }, (_, i) => ({ provider: 'p', model: `m${i}`, images: i % 2 === 0, audio: i === 7, thinking: i % 3 === 0, context: 8000 * (i + 1) }))

@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.213 (2026-12-16)
+
+- **Fewer tools for small models (30)**: a model whose level in the rankings is "small" for agentic work (the same levels the orchestrator uses; a model the rankings don't know is placed by its name) is sent the core tools only (read, search, list files, edit, write, run command, todo, ask) and a `more_tools` tool whose description lists the others in one line each; calling it with names (`["browser"]`) turns them on for the rest of the session. A bigger model gets everything as before. The level is asked once per model. Measured: the tool list is 6,300 characters instead of 10,900 (about 1,100 tokens saved on every request, more with MCP servers or skills). Added time: under 0.1 ms per step.
+
 ## 0.1.212 (2026-12-16)
 
 - **Stuck is noticed: a note, a new approach, then the next model (29)**: the same error 3 times (paths and numbers ignored), the same lines of a file edited back and forth (an edit puts back text an earlier edit took out, 3 times), or 8 calls in a row that found nothing new (an answer already had, or a failure). The first sign adds a note to the tool result: write "Tried:" and "Know:" and change the approach completely. The next sign after it hands over to the next model in your list (the existing handover), with the model's own note in the message the next model gets (else a line of what was seen). The old limits (5 identical calls, 8 failed commands, 10 repeats) hand over as before. Added time: under 0.1 ms per tool result.

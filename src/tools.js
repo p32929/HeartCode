@@ -15,7 +15,7 @@ import { readJson, HOME, outOfGit, hideSecrets } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
 import { pageCheck } from './check.js'
 import { killTree } from './spawn.js'
-import { scoreOf } from './rankings.js'
+import { scoreOf, levelOf } from './rankings.js'
 import { byRecord } from './record.js'
 import { family } from './client.js'
 import { guarded } from './guard.js'
@@ -932,6 +932,30 @@ export const ABILITIES = {
 }
 // The abilities this model lacks and one of the team has: the handoff tool's choices
 export const handoffAbilities = (me, team) => Object.keys(ABILITIES).filter((a) => !ABILITIES[a].has(me, me) && team.some((t) => ABILITIES[a].has(t, me)))
+
+// A small model (its level in the rankings, agentic work: rankings.js levelOf) gets the core tools and a
+// more_tools tool that turns the others on by name: each tool's text costs tokens a small model's window can't spare
+const CORE = new Set(['read_file', 'search', 'list_files', 'edit_file', 'write_file', 'run_command', 'todo', 'ask_user', 'more_tools'])
+export function smallModel(s) {
+  const c = s.client
+  if (!c?.model || s.ownSystem) return false
+  const key = `${c.provider}/${c.model}`
+  if (s.smallKey !== key) (s.smallKey = key), (s.small = levelOf({ provider: c.provider, model: c.model }, 'agentic') === 'small') // asked once per model
+  return s.small
+}
+export function toolsFor(s) {
+  const all = [...TOOL_DEFS, ...extraTools(s)]
+  if (!smallModel(s)) return all
+  const on = (s.moreOn ??= new Set())
+  const off = all.filter((f) => !CORE.has(f.name) && !on.has(f.name))
+  if (!off.length) return all.filter((f) => CORE.has(f.name) || on.has(f.name))
+  const key = off.map((f) => f.name).join()
+  if (s.moreKey !== key) {
+    s.moreKey = key
+    s.moreDef = { name: 'more_tools', description: prompt('agent/tool-more_tools', { tools: off.map((f) => `- ${f.name}: ${String(f.description).split(/(?<=[.:])\s/)[0].slice(0, 90)}`).join('\n') }), parameters: obj({ names: { type: 'array', items: { type: 'string', enum: off.map((f) => f.name) } } }, ['names']) }
+  }
+  return [...all.filter((f) => CORE.has(f.name) || on.has(f.name)), s.moreDef]
+}
 
 export function extraTools(s) {
   const out = []
@@ -2051,6 +2075,13 @@ async function tool(name, args, s, signal, id) {
         const sent = (s.chat.sentNotes ??= [])
         if (!sent.includes(`domain:${g}`)) sent.push(`domain:${g}`) // not added again by itself (agent.js guidesFor)
         return guideText(s, g)
+      }
+      case 'more_tools': {
+        const names = [].concat(args.names ?? args.name ?? []).map(String)
+        const known = new Set([...TOOL_DEFS, ...extraTools(s)].map((f) => f.name))
+        const ok = names.filter((n) => known.has(n))
+        for (const n of ok) (s.moreOn ??= new Set()).add(n)
+        return ok.length ? `Turned on: ${ok.join(', ')}. They are in your tool list from the next step.${names.length > ok.length ? ` No tool named: ${names.filter((n) => !known.has(n)).join(', ')}.` : ''}` : `error: no tool named ${names.join(', ') || '(none given)'}`
       }
       case 'skill': {
         const k = s.skills?.get(String(args.name ?? ''))

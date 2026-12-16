@@ -703,6 +703,12 @@ Fix them before you go on, unless one was there before your change.)
 <!-- Added to an edit's result when a new top-level function has a name close to one in another file (from the project map). {{found}}: "new → existing in file", up to three, separated by "; ". -->
 (Similar names already exist: {{found}}. If one does what you need, call it instead of writing a new one, and remove yours.)
 
+## tool-more_tools
+
+<!-- The more_tools tool's description, for a small model: its tool list holds the core tools only. {{tools}}: the others, one line each. -->
+Turn on more tools by name. You have the core tools; these others exist and are not in your list yet. Call this with the names you need, then use them from the next step.
+{{tools}}
+
 ## stuck-note
 
 <!-- Added to a tool's result when the model looks stuck: the same error 3 times, the same lines edited back and forth, or 8 calls in a row finding nothing new. Once; the next such sign hands over to the next model with its note. {{why}}: what was seen. -->

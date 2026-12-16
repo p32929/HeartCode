@@ -484,3 +484,15 @@ test('after building a feature: one end-to-end smoke test is asked for (once), a
   if (findChromeHere()) assert.match(agentLog('look'), /\[ui\] dev server started for the look: npm run dev/)
 })
 const findChromeHere = () => ['/Applications/Google Chrome.app', '/usr/bin/google-chrome', '/usr/bin/chromium', process.env.CHROME_PATH].some((p) => p && fs.existsSync(p))
+
+// A small model (ling flash, level "small" in the rankings) gets the core tools and more_tools, not the others
+test('headless: a small model is sent the core tools and more_tools only', { skip }, async () => {
+  const cwd = project({ 'a.txt': 'hello small model\n' })
+  await heart(['-p', '-m', 'grexlabs/inclusionai/ling-3.2-flash:free', ...json, 'Read a.txt and say what it says.'], { cwd })
+  const files = fs.readdirSync(process.env.HEART_LOGS, { recursive: true }).filter((f) => /ling.*\.json$/.test(f))
+  assert.ok(files.length, 'a request was logged')
+  const body = fs.readFileSync(path.join(process.env.HEART_LOGS, files[0]), 'utf8')
+  const names = [...body.matchAll(/"function": \{\s*"name": "(\w+)"/g)].map((m) => m[1])
+  assert.ok(names.includes('more_tools') && names.includes('edit_file'), names.join())
+  assert.ok(!names.includes('browser') && !names.includes('web_fetch'), names.join())
+})
