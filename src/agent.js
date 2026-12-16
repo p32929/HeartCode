@@ -1444,7 +1444,9 @@ async function runNative(s, task, images, signal) {
             ? `${args.action} ${args.name ? `[[${args.name}]]` : (args.query ?? '')}`
             : name === 'manage' || name === 'background'
               ? [args.action, args.kind, args.name, args.id && `#${args.id}`].filter(Boolean).join(' ')
-              : name === 'agent'
+              : name === 'batch'
+                ? `${[args.calls ?? []].flat().length} lookups: ${[args.calls ?? []].flat().map((x) => `${x?.tool ?? x?.name} ${x?.args?.path ?? x?.args?.query ?? x?.args?.url ?? ''}`.trim()).join(' · ')}`
+                : name === 'agent'
                 ? ''
                 : name === 'todo' || name === 'ask_user'
                   ? ''

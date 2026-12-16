@@ -28,7 +28,7 @@ import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
 import { outline, symbolRange, langOf } from './outline.js'
-import { callProblems, exampleCall } from './repair.js'
+import { callProblems, exampleCall, repairCall } from './repair.js'
 import { fumble } from './record.js'
 import { syntaxError } from './syntax.js'
 
@@ -859,6 +859,29 @@ export const mcpName = (server, tool) => `mcp__${server}__${tool}`.replace(/[^\w
 
 // The MCP servers (one tool for all of their tools), the memory and the skill loader; each only when
 // there's something to offer.
+// The tools that only read: the ones a batch may hold
+export const READ_TOOLS = new Set(['read_file', 'list_files', 'search', 'changes', 'find_command', 'web_search', 'web_fetch'])
+
+// The calls of a batch, each through the same path as any call (hooks, hidden keys, mended arguments), at the same time
+async function batchTool(s, args, signal, id) {
+  let calls = args.calls
+  if (typeof calls === 'string') {
+    try {
+      calls = JSON.parse(calls)
+    } catch {}
+  }
+  if (!Array.isArray(calls) || !calls.length) return `error: batch needs "calls": a list of {"tool": …, "args": {…}}. A correct call: batch {"calls":[{"tool":"read_file","args":{"path":"src/index.js"}}]}`
+  const defs = [...TOOL_DEFS, ...extraTools(s)].map((f) => ({ name: f.name, parameters: f.parameters }))
+  const outs = await Promise.all(calls.map(async (call) => {
+    const r = repairCall(String(call?.tool ?? call?.name ?? ''), JSON.stringify(call?.args ?? call?.arguments ?? {}), defs)
+    if (!READ_TOOLS.has(r.name) || !allowed(s, r.name)) return `error: a batch holds only these tools: ${[...READ_TOOLS].filter((n) => allowed(s, n)).join(', ')}; "${r.name}" isn't one (call it on its own)`
+    if (r.error) return r.error
+    return await runTool(r.name, r.args, s, signal, id)
+  }))
+  return outs.map((o, i) => `## ${i + 1}. ${callLabel(calls[i])}\n${o}`).join('\n\n')
+}
+const callLabel = (c) => `${c?.tool ?? c?.name} ${clip(JSON.stringify(c?.args ?? c?.arguments ?? {}), 100)}`
+
 export function extraTools(s) {
   const out = []
   const servers = s.mcp?.names ?? []
@@ -871,6 +894,8 @@ export function extraTools(s) {
     }
     out.push({ name: 'mcp', description: prompt('agent/tool-mcp', { servers: servers.map(list).join('\n') }), parameters: obj({ server: str, tool: str, arguments: { type: 'object' } }, ['server', 'tool']) })
   }
+  // several lookups in one call, for a model whose provider takes one tool call per reply (the noParallel quirk)
+  if (s.client?.quirks?.noParallel) out.push({ name: 'batch', get description() { return prompt('agent/tool-batch', { tools: [...READ_TOOLS].join(', ') }) }, parameters: obj({ calls: { type: 'array', items: obj({ tool: str, args: { type: 'object' } }, ['tool']) } }, ['calls']) })
   if (s.memory) {
     out.push({
       name: 'memory',
@@ -1917,6 +1942,8 @@ async function tool(name, args, s, signal, id) {
         return (await runConfirmed(s, String(args.command ?? ''), signal, args.background === true || args.background === 'true', args.wait)) + outsideNote(root, String(args.command ?? ''))
       case 'background':
         return await backgroundTool(s, args, signal)
+      case 'batch':
+        return await batchTool(s, args, signal, id)
       case 'apply_patch':
         return await applyPatch(s, args.input ?? args.patch ?? args.command ?? '')
       case 'mcp':

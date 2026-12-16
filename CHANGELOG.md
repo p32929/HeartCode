@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.195 (2026-12-16)
+
+- **A batch tool for models that take one tool call per reply**: only offered when the model's provider has
+  refused parallel calls (the noParallel quirk). `batch` takes `{calls: [{tool, args}]}`, holds only the read-only
+  tools (read_file, list_files, search, changes, find_command, web_search, web_fetch), runs them at the same
+  time, and returns each result under its number. Each call goes through the same path as any (hooks, hidden
+  keys, mended names and arguments). One step on screen, with its lookups listed.
+
 ## 0.1.194 (2026-12-16)
 
 - **/rewind puts back everything, shell commands included**: before each message the project is snapshotted

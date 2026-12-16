@@ -302,3 +302,19 @@ test('snapshots: every file back as it was (shell changes too), the project\'s o
   await forget(dir, 'chat1')
   assert.equal(execFileSync('git', ['--git-dir', shadowDir(dir), 'for-each-ref', 'refs/heart/'], { encoding: 'utf8' }), '')
 })
+
+test('batch: offered only with the noParallel quirk; runs read-only calls together, labelled; refuses the rest; mends names', async () => {
+  const { extraTools, runTool } = await import('../src/tools.js')
+  const dir = project({ 'a.txt': 'alpha\n', 'b.txt': 'beta\n' })
+  const ui = { permission: 'all', print() {}, step() {}, result() {}, spinner() {}, stopSpin() {} }
+  const s = { root: dir, ui, chat: { id: 'c' }, client: { quirks: {} } }
+  assert.ok(!extraTools(s).some((t) => t.name === 'batch'))
+  s.client.quirks.noParallel = true
+  assert.ok(extraTools(s).some((t) => t.name === 'batch'))
+  const out = await runTool('batch', { calls: [{ tool: 'read_file', args: { path: 'a.txt' } }, { tool: 'Read-File', args: { file_path: 'b.txt' } }, { tool: 'run_command', args: { command: 'echo hi' } }, { tool: 'read_file', args: {} }] }, s)
+  assert.match(out, /## 1\. read_file[\s\S]*alpha/)
+  assert.match(out, /## 2\. Read-File[\s\S]*beta/) // a name and an argument mended
+  assert.match(out, /## 3\. run_command[\s\S]*a batch holds only these tools/)
+  assert.match(out, /## 4\. read_file[\s\S]*"path" is required/)
+  assert.match(await runTool('batch', {}, s), /batch needs "calls"/)
+})

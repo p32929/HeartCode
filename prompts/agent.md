@@ -282,6 +282,11 @@ Steps that stand alone can run at the same time on your other models (parallel, 
 <!-- The result of a call to the done tool, which is gone (a conversation from before may still show it): a finished answer ends with the Result block now. -->
 There's no done tool. When every part is done and checked, write your final answer ending with the `### Result` block.
 
+## tool-batch
+
+<!-- The batch tool, offered only to a model whose provider takes one tool call per reply. {{tools}}: the tools it may hold (the read-only ones). -->
+Several lookups in one call, run at the same time: calls is a list of {"tool": name, "args": {…}}. Only {{tools}}. Each result comes back under its number. Use it when you need several files or searches before you can go on.
+
 ## tool-web_search
 
 Search the web. Returns titles, URLs and snippets; read a page with web_fetch. When pages this project already saved match, you get those instead of a search (with the date read): use them, or search with fresh: true for something that changes (a latest version).

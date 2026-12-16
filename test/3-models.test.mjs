@@ -285,3 +285,25 @@ test('/rewind puts back what shell commands did (rm, sed -i), and removes what t
   assert.ok(!fs.existsSync(path.join(cwd, 'note.txt.bak')), 'the file the command made is gone')
   await t.close()
 })
+
+test('batch: a model marked as taking one call per reply gets the batch tool, and it runs the lookups', { skip, timeout: 300_000 }, async () => {
+  const cwd = project({ 'data/one.txt': 'the first word is QX-4417\n', 'data/two.txt': 'the second word is ZL-9032\n' })
+  const args = ['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1']
+  const first = await heart([...args, 'Reply with just the word OK.'], { cwd }) // makes the model's profile
+  const dir = path.join(process.env.HEART_HOME, 'models')
+  const name = fs.readdirSync(dir).find((f) => f.includes(FAST.split('/').pop().replace(/[^\w.-]+/g, '_')))
+  assert.ok(name, `no profile in ${dir}: ${fs.readdirSync(dir)}\n${first.err.slice(-300)}`)
+  const file = path.join(dir, name)
+  const p = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...p, quirks: { ...p.quirks, noParallel: Date.now() } })) // as if its provider had refused parallel calls
+  const r = await heart([...args, 'Use the batch tool once, with a read_file call for each of the two files in the folder data (look at the folder first), then reply with both words, nothing else.'], { cwd })
+  const init = events(r.out).find((e) => e.subtype === 'init')
+  assert.ok(init.tools.includes('batch'), init.tools.join(','))
+  const used = events(r.out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use' && c.name === 'batch')
+  assert.ok(used.length, r.out.slice(-800))
+  assert.ok(resultsOf(r.out).some((t) => /QX-4417/.test(t) && /ZL-9032/.test(t)), resultsOf(r.out).join('\n---\n').slice(0, 800))
+  // and without the quirk the tool isn't there
+  fs.writeFileSync(file, JSON.stringify(p))
+  const plain = await heart([...args, 'Reply with just the word OK.'], { cwd })
+  assert.ok(!events(plain.out).find((e) => e.subtype === 'init').tools.includes('batch'))
+})
