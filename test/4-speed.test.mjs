@@ -90,6 +90,18 @@ test('speed: startup until the prompt shows (TUI)', { skip: !canPty && 'no pty' 
   assert.ok(median(times) < LIMIT.startup, `startup ${median(times).toFixed(0)} ms`)
 })
 
+test('speed: starting HeartCode and printing its version (process start, imports, config)', async () => {
+  const times = []
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now()
+    const r = await heart(['--version'])
+    times.push(performance.now() - t0)
+    assert.equal(r.code, 0, r.err.slice(-300))
+  }
+  show('process start to --version printed (median of 5)', median(times), LIMIT.version)
+  assert.ok(median(times) < LIMIT.version, `version ${median(times).toFixed(0)} ms`)
+})
+
 test('speed: headless "Reply with just OK": HeartCode\'s own time against the model\'s', { skip }, async () => {
   const logs = path.join(SANDBOX, 'speed-logs')
   fs.rmSync(logs, { recursive: true, force: true })
@@ -110,4 +122,5 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // the limits: 3 to 50x the numbers measured when this was written (the ones that are noise-sized get the most room)
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
-const LIMIT = { newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 1500 }
+// (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
+const LIMIT = { newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000 }

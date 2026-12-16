@@ -286,6 +286,7 @@ Files of this skill (read one with the skill tool: name "{{name}}", file "<path>
 <!-- The todo tool: the model's checklist, shown to the user. How parts run on other models (parallel, model, files, compare) comes with the first list's result (agent/guide-parts). -->
 Your plan and checklist: first the result in one line and what "done" looks like, then each step with how you'll check it. Send the whole list each time: content and status (pending, in_progress, completed or stuck). One item in_progress at a time; mark it completed as soon as it's done. A small task: one item (changing files needs a plan first).
 Stuck (a step failed twice, or you don't know how to go on): mark it stuck at once, with why (what you tried, what happened). That gets you help: a new approach, a second opinion, another model. Never claim it works when it doesn't.
+A plan of 4 or more steps: give each step criteria, one line on how you will know it is met (a command's output, a behavior, a file). Before you say done, each one is checked against your changes.
 Steps that stand alone can run at the same time on your other models (parallel, model, files, compare): how comes with your first list's result.
 
 ## no-done-tool
@@ -484,7 +485,7 @@ Keep going now, in new ways. When you're really out of ways, end with the `### R
 
 ## not-done
 
-<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
+<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{criteria}}: the plan's criteria, a "- step: criteria" per line; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
 {{#if undeclared}}(You stopped without saying the task is finished. The user asked:
 {{request}}
 Is every part of it done, and checked by you? No: do the rest now with your tools. Yes, or only the user can unblock it: reply with only the `### Result` block (don't write your answer again): the heading, then one line per part, each starting with:
@@ -511,6 +512,9 @@ This is what the user gets, whatever your own checks said. Look at the screensho
 {{#if cleanup}}(Before you say done, your changes leave this behind:
 {{cleanup}}
 Remove what is debug output, commented-out code, a TODO you added, an unused import, or a file the task didn't need. Keep what is on purpose, and say why in your answer. Then reply.){{/if}}
+{{#if criteria}}(The plan had {{criteria_n}} steps with criteria. Before you say done, check each against your changes (changes tool) and what you ran:
+{{criteria}}
+Reply with one line per criterion: met (the proof) or not met. Do what is not met now, then check it. Don't write your answer again until each is met.){{/if}}
 {{#if tests}}(This project has tests, and {{tests}} without touching a test file. Add a test that covers it and run it, or say in your answer why none is needed. Then reply.){{/if}}
 {{#if early}}(You named a next step but didn't take it. If the task isn't done, do the rest now with your tools. If it is done and checked, reply with the final result only.){{/if}}
 

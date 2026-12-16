@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.210 (2026-12-16)
+
+- **The reviewer starts early, and only for real changes (20)**: a change under about 20 lines (added plus removed) is no longer sent to another model; its own checks do. A bigger one is reviewed by one of your other models, picked as: the ones ticked for Code & logic first, then a different family than the model that wrote the change (the name before its first `-`), then the cheapest, then the fastest, never one without tool calls; this model last if no other works. The review now starts while the model writes its final answer (its first words show that its changes are in), so it runs beside it instead of after it; if nothing changed since, its verdict is used and no second request is made. Findings still go back once. Added time per message: none (the early request runs beside the model; a model that goes on with more calls instead leaves it unused).
+- **A plan with acceptance criteria (19)**: the todo tool takes a `criteria` line per step ("how I'll know it's met"). A plan of 4 or more steps with criteria, and files changed: before "done" the model gets the list once and answers each criterion with met (and the proof) or not met, then does what is missing. Smaller plans and plans without criteria: nothing is asked. Added time: none.
+
 ## 0.1.209 (2026-12-16)
 
 - **The model checks its own work (Batch C, part 1)**, each only when its condition is met:

@@ -444,3 +444,27 @@ test('checks: a type error in the file the model wrote is found by the project\'
   const tools = fs.readdirSync(path.join(logs, 'runs')).map((d) => fs.readFileSync(path.join(logs, 'runs', d, 'tools.log'), 'utf8')).join('\n')
   assert.match(tools, /\[types\] go vet on main\.go: [1-9]\d* error line/)
 })
+
+test('plan criteria: a task of four steps gets a plan whose steps say how they are checked, and the model checks them before done', { skip, timeout: 400_000 }, async () => {
+  const cwd = project()
+  const r = await heart(['-p', '-m', FAST, '--output-format', 'stream-json', '--verbose', '--max-retries', '1', 'Make four small files: a.txt containing one, b.txt containing two, c.txt containing three, d.txt containing four. Use the todo tool for a plan with a step per file, each step with criteria, then make them.'], { cwd, timeout: 380_000 })
+  const calls = events(r.out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content.filter((c) => c.type === 'tool_use' && c.name === 'todo'))
+  assert.ok(calls.some((c) => (c.input?.todos ?? []).filter((t) => t.criteria).length >= 3), `todo calls: ${JSON.stringify(calls.map((c) => c.input)).slice(0, 400)}`)
+  for (const [f, v] of [['a', 'one'], ['b', 'two'], ['c', 'three'], ['d', 'four']]) assert.match(fs.readFileSync(path.join(cwd, `${f}.txt`), 'utf8'), new RegExp(v))
+})
+
+test('reviewer: a change over 20 lines is reviewed by another model of the list, started early; a small one is not', { skip, timeout: 600_000 }, async () => {
+  const [main, ...rest] = FAST.split('/')
+  const helper = ['apillmfree', 'freekeyaiapi', 'apiaifree'].find((p) => p !== main)
+  const run = async (task) => {
+    const logs = path.join(SANDBOX, `review-logs-${Math.random().toString(36).slice(2, 6)}`)
+    const cwd = project({ '.heartcode/models.json': JSON.stringify({ session: [{ provider: main, model: rest.join('/') }, { provider: helper, model: 'free-ai' }], mode: 'manual' }) })
+    const r = await heart(['-p', '--output-format', 'stream-json', '--verbose', '--max-retries', '1', task], { cwd, timeout: 280_000, env: { HEART_LOGS: logs } })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    return fs.existsSync(path.join(logs, 'runs')) ? fs.readdirSync(path.join(logs, 'runs')).map((d) => fs.readFileSync(path.join(logs, 'runs', d, 'agent.log'), 'utf8')).join('\n') : ''
+  }
+  const big = await run('Write a file numbers.txt with the numbers 1 to 40, one per line. Use write_file.')
+  assert.match(big, new RegExp(`\\[review\\] (started early with|${helper}|free-ai)`), `another model reviewed:\n${big.slice(-600)}`)
+  const small = await run('Write a file hello.txt containing hello. Use write_file.')
+  assert.doesNotMatch(small, /\[review\]/) // 1 line: no review by another model
+})

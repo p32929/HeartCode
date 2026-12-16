@@ -1145,7 +1145,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, testNudged: false, reproNudged: false })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, criteriaAsked: false, testNudged: false, reproNudged: false })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1241,7 +1241,7 @@ async function runNative(s, task, images, signal) {
       // a coding CLI (clis.js) works on the message itself: its steps shown as they come, each after the words before it
       // a coding CLI's step (clis.js): on the screen, and to a program reading the output (headless)
       const cliStep = (name, detail) => (live && (live.end(), (live = null)), ui.step(name, detail, '', {}), ui.cliStep?.(name, detail))
-      res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: out.text, onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => (ui.result('failed', { ok: false }), ui.cliStepFailed?.()) })
+      res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: (t) => ((sinceNudge || s.undeclaredSent) && startReview(s, task, signal), out.text(t)), onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => (ui.result('failed', { ok: false }), ui.cliStepFailed?.()) })
     } catch (e) {
       if (!e.tooBig) {
         ui.stopSpin()
@@ -1960,6 +1960,13 @@ export async function notDone(s, signal, again, reply = '') {
       return prompt('agent/not-done', { cleanup: found.map((f) => `- ${f}`).join('\n') })
     }
   }
+  // a big plan (4 or more steps) with acceptance criteria: each one checked against the changes before "done", once a message
+  const plan = (s.chat.todos ?? []).filter((t) => t.criteria)
+  if (!s.isSub && !s.criteriaAsked && s.todoTouched && (s.chat.todos ?? []).length >= 4 && plan.length && changed.length && s.ui.permission !== 'plan') {
+    s.criteriaAsked = true
+    log('task', `a plan of ${s.chat.todos.length} steps with criteria; asking for each one checked`)
+    return prompt('agent/not-done', { criteria: plan.map((t) => `- ${t.content}: ${t.criteria}`).join('\n'), criteria_n: String(s.chat.todos.length) })
+  }
   // new code, or a bug fixed, in a project that has tests, and no test file touched: asked once (it may say why none is needed)
   if (!s.isSub && !s.testNudged && changed.length && s.ui.permission !== 'plan' && !changed.some(isTestFile)) {
     const code = changed.filter((f) => !DOC_FILE.test(f))
@@ -2068,34 +2075,64 @@ const isEmptyDir = (abs) => {
 // gets no "is every part done?" and no review.
 const worked = (s) => Boolean(s.changed?.size || (s.ran ?? []).some((r) => !r.look))
 
-export async function review(s, task, answer, signal) {
-  // no files changed, but it ran things to do the task (a browser, commands, helpers): its answer is
-  // checked against the request too (once per new batch of them)
-  const acted = !s.changed?.size && (s.ran ?? []).slice(s.reviewedRan ?? 0).some((r) => !r.look) // only looked (a question answered with git log, ls…): nothing to review
-  if (s.isSub || s.ui.permission === 'plan' || (!acted && (!s.changed?.size || s.lastChangeAt <= s.reviewedAt))) return null
-  s.reviewedAt = s.lastChangeAt
-  s.reviewedRan = s.ran?.length ?? 0
-  const turn = s.chat.turns.at(-1)
+// The changes this message made, as the review reads them: { diffs: [text], lines (added + removed, all files) }
+function changesOf(s) {
+  const key = `${s.lastChangeAt}:${s.changed?.size}`
+  if (s.changesMemo?.key === key) return s.changesMemo.v
   const diffs = []
+  let lines = 0
   let room = 16_000
-  for (const [rel, before] of Object.entries(turn?.files ?? {})) {
+  for (const [rel, before] of Object.entries(s.chat.turns.at(-1)?.files ?? {})) {
     let now = null
     try {
       now = fs.readFileSync(path.join(s.root, rel), 'utf8')
     } catch {}
     if (now === before) continue
-    const text = before === null ? `${rel} (new file):\n${now ?? ''}` : now === null ? `${rel}: deleted` : renderDiff(diffLines(before, now), rel, false, 3, 400)
+    const ops = before === null || now === null ? null : diffLines(before, now)
+    lines += ops ? ops.filter(([t]) => t !== ' ').length : String(before ?? now ?? '').split('\n').length
+    if (room <= 500) continue
+    const text = before === null ? `${rel} (new file):\n${now ?? ''}` : now === null ? `${rel}: deleted` : renderDiff(ops, rel, false, 3, 400)
     // cut to save room, said so in words: a bare "…" reads as a file left unfinished
     const most = Math.min(5000, room)
     const piece = text.length > most ? `${text.slice(0, most)}\n[${text.length - most} more characters of this change not shown here, to save room. The file itself is whole.]` : text
     room -= piece.length
     diffs.push(piece)
-    if (room <= 500) {
-      diffs.push('(more changes not shown)')
-      break
-    }
+    if (room <= 500) diffs.push('(more changes not shown)')
   }
-  if (!diffs.length && !acted) return null
+  return (s.changesMemo = { key, v: { diffs, lines } }).v
+}
+// Small changes (under about 20 lines) aren't reviewed by another model: the model's own checks are enough
+const REVIEW_LINES = 20
+
+// Who reviews: not the model that made the changes; the ones ticked for Code & logic first, then a different family
+// than the worker's (its name before the first - or /), then the cheapest and fastest. Two at most, then this one.
+const familyOf = (m) => String(m ?? '').split('/').pop().split(/[-_:.\d]/)[0].toLowerCase()
+export function reviewersOf(s) {
+  const self = { provider: s.client.provider, model: s.client.model, self: true }
+  const worker = familyOf(s.workBy?.model ?? s.client.model)
+  const cost = (t) => (t.price && (t.price.input != null || t.price.output != null) ? (t.price.input ?? 0) + (t.price.output ?? 0) : 1e3) // unknown: after the priced ones
+  const others = (s.team?.() ?? []).filter((t) => t.tools !== false && !(t.provider === self.provider && t.model === self.model))
+  const rank = (t) => [t.jobs?.includes('code') ? 0 : 1, familyOf(t.model) === worker ? 1 : 0, cost(t), t.ms ?? 1e9]
+  others.sort((a, b) => ((x, y) => { const i = x.findIndex((v, k) => v !== y[k]); return i < 0 ? 0 : x[i] - y[i] })(rank(a), rank(b)))
+  return [...others.slice(0, 2), self]
+}
+
+// One reviewer's verdict, or null when it couldn't. content: the review prompt (text, or text and screenshots)
+async function askReviewer(s, t, content, signal) {
+  const { client } = t.self ? { client: s.client } : await s.engineFor(t)
+  if (!t.self) client.retryIf = (e, attempt) => attempt < 2 && !e.notStarted
+  const was = client.purpose
+  client.purpose = 'review'
+  try {
+    return (await client.chat({ messages: [{ role: 'user', content }] }, { signal })).content.trim()
+  } finally {
+    client.purpose = was
+  }
+}
+
+// The review's text for these changes (answer: the model's final reply, or a note that it's still being written)
+function reviewContent(s, task, answer) {
+  const { diffs } = changesOf(s)
   if (!diffs.length) diffs.push('(no files changed)')
   const plan = s.todoTouched ? (s.chat.todos ?? []).map((t) => `- [${t.status === 'completed' ? 'x' : ' '}] ${t.content}`).join('\n') : '' // a plan from an earlier message isn't this one's
   const ran = (s.ran ?? []).slice(-15).map((r) => `- ${clip(r.command.replace(/\s+/g, ' '), 160)} → ${r.result}`).join('\n')
@@ -2109,24 +2146,40 @@ export async function review(s, task, answer, signal) {
       return []
     }
   })
-  const askFor = (t) => ((t.self ? s.strat.vision : t.images) && shots.length ? [{ type: 'text', text: prompt('agent/review', { ...vars, shots: true }) }, ...shots] : prompt('agent/review', vars))
-  const self = { provider: s.client.provider, model: s.client.model, self: true }
-  const others = (s.team?.() ?? []).filter((t) => t.tools !== false && !(t.provider === self.provider && t.model === self.model))
-  const reviewers = others.filter((t) => t.jobs?.includes('code')).sort((a, b) => Boolean(b.thinking) - Boolean(a.thinking)) // ticked for Code & logic on Your models, the thinking ones first
-  const team = [...reviewers, ...others.filter((t) => !reviewers.includes(t))] // then your others, in your order (two at most, then this one)
-  for (const t of [...team.slice(0, 2), self]) {
+  return (t) => ((t.self ? s.strat.vision : t.images) && shots.length ? [{ type: 'text', text: prompt('agent/review', { ...vars, shots: true }) }, ...shots] : prompt('agent/review', vars))
+}
+
+// Started as early as it can be: when the model's final reply starts to stream (its changes are all in by then), the
+// reviewer starts reading them beside it. Used by review() when nothing changed since; thrown away when the model
+// went on with more calls instead. The reviewer's own model: the first of reviewersOf (cheap and fast), not this one.
+export function startReview(s, task, signal) {
+  if (s.isSub || s.ui.permission === 'plan' || !s.changed?.size || s.lastChangeAt <= s.reviewedAt || changesOf(s).lines < REVIEW_LINES) return
+  const key = `${s.lastChangeAt}:${s.ran?.length ?? 0}`
+  if (s.earlyReview?.key === key) return
+  const t = reviewersOf(s)[0]
+  if (t.self) return // nobody else to ask: the normal review (after the answer) asks this model
+  const ask = reviewContent(s, task, '(the final answer is being written now: judge the work itself)')
+  const early = { key, t, said: askReviewer(s, t, ask(t), signal).catch((e) => (log('review', `early review by ${t.model} failed: ${e.message}`), null)) }
+  s.earlyReview = early
+  log('review', `started early with ${t.model} (${changesOf(s).lines} changed lines)`)
+}
+
+export async function review(s, task, answer, signal) {
+  // no files changed, but it ran things to do the task (a browser, commands, helpers): its answer is
+  // checked against the request too (once per new batch of them)
+  const acted = !s.changed?.size && (s.ran ?? []).slice(s.reviewedRan ?? 0).some((r) => !r.look) // only looked (a question answered with git log, ls…): nothing to review
+  if (s.isSub || s.ui.permission === 'plan' || (!acted && (!s.changed?.size || s.lastChangeAt <= s.reviewedAt))) return null
+  if (!acted && changesOf(s).lines < REVIEW_LINES) return null // a small change: its own checks do
+  s.reviewedAt = s.lastChangeAt
+  s.reviewedRan = s.ran?.length ?? 0
+  if (!changesOf(s).diffs.length && !acted) return null
+  const askFor = reviewContent(s, task, answer)
+  const early = s.earlyReview?.key === `${s.lastChangeAt}:${s.ran?.length ?? 0}` ? s.earlyReview : null // started when its answer began, nothing changed since
+  s.earlyReview = null
+  for (const t of early ? [early.t, ...reviewersOf(s).filter((x) => x.model !== early.t.model)] : reviewersOf(s)) {
     s.ui.spinner(`${t.model} is reviewing the work`)
     try {
-      const { client } = t.self ? { client: s.client } : await s.engineFor(t)
-      if (!t.self) client.retryIf = (e, attempt) => attempt < 2 && !e.notStarted
-      const was = client.purpose
-      client.purpose = 'review'
-      let said
-      try {
-        said = (await client.chat({ messages: [{ role: 'user', content: askFor(t) }] }, { signal })).content.trim()
-      } finally {
-        client.purpose = was
-      }
+      const said = t === early?.t ? (await early.said) ?? '' : await askReviewer(s, t, askFor(t), signal)
       s.ui.stopSpin()
       log('review', `${t.model}: ${said}`)
       if (/^\W*yes\b/i.test(said)) {

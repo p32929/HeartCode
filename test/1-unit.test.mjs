@@ -695,3 +695,81 @@ test('an edit through the tools: the type check\'s note comes with a Go edit, an
   const clean = await runTool('write_file', { path: 'y.go', content: 'package main\n\nfunc Unrelated() int { return 2 }\n' }, { ...s, changed: new Set(['y.go']), newFns: undefined })
   assert.doesNotMatch(clean, /reports errors|Similar names/)
 })
+
+test('before "done": a plan of 4+ steps with criteria is checked once; cleanup leftovers and missing tests are said once, only when found', async () => {
+  const { notDone } = await import('../src/agent.js')
+  const dir = project({ 'src/app.js': 'export function go() {\n  return 1\n}\n', 'test/app.test.js': 'x\n' })
+  fs.writeFileSync(path.join(dir, 'src/app.js'), "export function go() {\n  console.log('here')\n  return 2\n}\nexport function fresh() {}\n")
+  const base = () => ({ root: dir, ui: { permission: 'all' }, chat: { todos: [], turns: [{ files: { 'src/app.js': 'export function go() {\n  return 1\n}\n' } }] }, changed: new Set(['src/app.js']), checkList: [], ran: [], ranAt: 0, lastCheckAt: 5, lastChangeAt: 1, task: 'add a feature', newFns: new Set(['src/app.js: fresh']), todoTouched: true })
+  // 4 steps with criteria: asked once
+  let s = base()
+  s.cleanedUp = true
+  s.chat.todos = ['a', 'b', 'c', 'd'].map((x) => ({ content: `step ${x}`, status: 'completed', criteria: `${x} works: output shows ${x}` }))
+  let said = await notDone(s, null, false, 'done')
+  assert.match(said, /plan had 4 steps with criteria/)
+  assert.match(said, /- step c: c works: output shows c/)
+  s.testNudged = true
+  assert.equal(await notDone(s, null, false, 'done'), null) // once
+  // a small plan: not asked
+  s = base()
+  s.cleanedUp = true
+  s.testNudged = true
+  s.chat.todos = [{ content: 'one', status: 'completed', criteria: 'works' }]
+  assert.equal(await notDone(s, null, false, 'done'), null)
+  // leftovers: said once, with what was found
+  s = base()
+  said = await notDone(s, null, false, 'done')
+  assert.match(said, /debug output added/)
+  // new code in a project with tests, no test touched: asked next (the leftovers aren't said again), once; a changed test file ends it
+  said = (await notDone(s, null, false, 'done')) ?? ''
+  assert.doesNotMatch(said, /debug output/)
+  assert.match(said, /This project has tests, and you added src\/app\.js: fresh/)
+  assert.equal(await notDone(s, null, false, 'done'), null)
+  s = base()
+  s.cleanedUp = true
+  s.changed.add('test/app.test.js')
+  assert.equal(await notDone(s, null, false, 'done'), null)
+})
+
+test('the reviewer: a different family, cheap and fast first; small changes aren\'t reviewed; one started early is used', async () => {
+  const { reviewersOf, review, startReview } = await import('../src/agent.js')
+  const team = [
+    { provider: 'a', model: 'claude-big', price: { input: 15, output: 75 }, ms: 3000 },
+    { provider: 'b', model: 'gpt-mini', price: { input: 0.1, output: 0.4 }, ms: 900 },
+    { provider: 'c', model: 'gpt-free', price: { input: 0, output: 0 }, ms: 1500 },
+    { provider: 'd', model: 'gemini-flash', price: { input: 0.1, output: 0.3 }, ms: 500 },
+    { provider: 'e', model: 'claude-small', price: { input: 0, output: 0 }, ms: 100 },
+  ]
+  const s = { client: { provider: 'w', model: 'claude-worker' }, workBy: { model: 'claude-worker' }, team: () => team }
+  const order = reviewersOf(s).map((t) => t.model)
+  assert.deepEqual(order, ['gpt-free', 'gemini-flash', 'claude-worker']) // not claude (the worker's family) first; free before paid; this model last
+  team[2].jobs = ['code']
+  team.push({ provider: 'f', model: 'llama-x', tools: false })
+  assert.equal(reviewersOf(s)[0].model, 'gpt-free') // ticked for Code & logic comes first; one without tool calls never
+  // a small change: no review at all; a big one: the early reviewer's answer is used and no second request is made
+  const dir = project({ 'a.js': 'x\n' })
+  const asked = []
+  const mk = (n) => {
+    const after = Array.from({ length: n }, (_, i) => `line ${i}`).join('\n') + '\n'
+    fs.writeFileSync(path.join(dir, 'a.js'), after)
+    const calls = []
+    const reviewer = { chat: async ({ messages }) => (calls.push(messages[0].content), { content: 'NO 1. a.js is wrong' }) }
+    return { calls, s: { root: dir, client: { provider: 'w', model: 'claude-worker' }, workBy: { model: 'claude-worker' }, team: () => team.slice(1, 3), engineFor: async () => ({ client: reviewer }), strat: {}, ui: { permission: 'all', spinner() {}, stopSpin() {}, step() {}, event() {} }, chat: { turns: [{ files: { 'a.js': 'x\n' } }], todos: [] }, changed: new Set(['a.js']), lastChangeAt: 3, reviewedAt: -1, reviewedRan: 0, ran: [], task: 'do it' } }
+  }
+  let m = mk(5)
+  assert.equal(await review(m.s, 'do it', 'done'), null)
+  assert.equal(m.calls.length, 0) // 5 lines: not reviewed by another model
+  m = mk(40)
+  startReview(m.s, 'do it')
+  assert.equal(m.s.earlyReview.t.model, 'gpt-free')
+  startReview(m.s, 'do it')
+  const verdict = await review(m.s, 'do it', 'all done')
+  assert.match(verdict, /gpt-free reviewed your work and found/)
+  assert.match(verdict, /a\.js is wrong/)
+  assert.equal(m.calls.length, 1, 'one request: the early one') // not asked again
+  assert.match(m.calls[0], /being written now/)
+  m = mk(40)
+  assert.match(await review(m.s, 'do it', 'all done'), /found/) // not started early: asked after the answer
+  assert.equal(m.calls.length, 1)
+  assert.match(m.calls[0], /all done/)
+})
