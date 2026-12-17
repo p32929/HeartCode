@@ -302,16 +302,15 @@ export class Client {
     const n = r.list.length
     const was = family(r.list[r.at].model)
     const ok0 = (t) => !avoid.has(`${t.provider}/${t.model}`) && t !== r.list[r.at]
-    // a model that failed its test (a fresh one) is skipped, unless that leaves none
-    const live = r.list.some((t) => ok0(t) && !failedTest(t))
-    const ok = (t) => ok0(t) && (!live || !failedTest(t))
-    let k = 1
-    while (k < n && (family(r.list[(r.at + k) % n].model) === was || !ok(r.list[(r.at + k) % n]))) k++
-    if (k === n) { // only versions of this model (or ones given up on) left: the first of those not given up on
+    // the first of your models not given up on: not another version of this one, and not one that failed its
+    // test; then those; a failed test only comes later, never out
+    let k = 0
+    for (const [fresh, other] of [[1, 1], [1, 0], [0, 1], [0, 0]]) {
       k = 1
-      while (k < n && !ok(r.list[(r.at + k) % n])) k++
-      if (k === n) return false
+      while (k < n && !(ok0(r.list[(r.at + k) % n]) && (!fresh || !failedTest(r.list[(r.at + k) % n])) && (!other || family(r.list[(r.at + k) % n].model) !== was))) k++
+      if (k < n) break
     }
+    if (k === n) return false
     this.#next(why, () => (r.at + k) % n)
     return true
   }
@@ -346,8 +345,7 @@ export class Client {
     const n = r.list.length
     const data = loadRankings()
     const order = [...Array(n - 1).keys()].map((k) => (r.at + k + 1) % n).map((i) => ({ i, t: r.list[i], score: (r.list[i].score ??= scoreOf(r.list[i].model, data)) })).sort(byRecord).map((x) => x.i) // stable: unranked keep your order; moved by each model's track record (record.js)
-    const live = order.filter((i) => !failedTest(r.list[i])) // a fresh failed test: skipped, unless every model failed
-    const pool = live.length ? live : order
+    const pool = [...order.filter((i) => !failedTest(r.list[i])), ...order.filter((i) => failedTest(r.list[i]))] // a failed test: later, not out
     const after = (ok) => pool.find(ok) ?? -1
     let i = after((i) => !tried.has(i) && !down.has(r.list[i].provider))
     if (i < 0) i = after((i) => !tried.has(i))

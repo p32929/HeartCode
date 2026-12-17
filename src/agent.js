@@ -2373,8 +2373,8 @@ export function reviewersOf(s) {
 // less and don't wait for it. This model's own client when none fits or the other can't be reached.
 export function choreModels(s, need = 0, tools = false) {
   const own = { provider: s.client.provider, model: s.client.model }
-  const ok = (x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`) && !s.choreBad?.has(`${x.provider}/${x.model}`) && !failedTest(x) && !unreliable(x)
-  const by = (s.team?.() ?? []).filter(ok).sort((a, b) => costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9)).slice(0, 3) // three at most, then this model
+  const ok = (x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`) && !s.choreBad?.has(`${x.provider}/${x.model}`)
+  const by = (s.team?.() ?? []).filter(ok).sort((a, b) => Number(failedTest(a) || unreliable(a)) - Number(failedTest(b) || unreliable(b)) || costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9)).slice(0, 3) // three at most, then this model
   return [...by, { ...own, self: true }]
 }
 async function choreClientOf(s, t) {
