@@ -621,7 +621,7 @@ export class Session {
   // It runs after the answer is back (wrapUpLater), beside whatever you do next: its own connection,
   // one wrap-up at a time; what it needs is taken from the task first, before the next one changes it.
   wrapUpLater(task, answer) {
-    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0 }
+    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0, cantTold: this.cantTold }
     const job = (this.wrapping ?? Promise.resolve())
       .then(() => this.wrapUp(task, answer, undefined, at))
       .catch((e) => log('wrapup', `failed: ${e.message}`))
@@ -747,7 +747,7 @@ const installOf = (s) => {
   if (s.ownSystem || s.appendSystem) return ''
   installersFound ??= INSTALLERS.filter((m) => onPath(m))
   s.nodeManager ??= NODE_LOCKS.find(([f]) => fs.existsSync(path.join(s.root, f)))?.[1] ?? ''
-  return prompt('agent/install', { managers: installersFound.join(', ') || 'none found', node: s.nodeManager, mac: process.platform === 'darwin', linux: process.platform === 'linux', win: process.platform === 'win32', memory: Boolean(s.memory) && !s.isSub })
+  return prompt('agent/install', { managers: installersFound.join(', ') || 'none found', node: s.nodeManager, mac: process.platform === 'darwin', linux: process.platform === 'linux', win: process.platform === 'win32', memory: Boolean(s.memory) && !s.isSub, noUser: Boolean(s.ui.noUser) })
 }
 
 // The project root's entries, every one (names only), for the system prompt.
@@ -1175,7 +1175,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false, missingTold: false })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false, missingTold: false, cantTold: false, webUsed: false })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1362,6 +1362,7 @@ async function runNative(s, task, images, signal) {
     if (res.toolCalls.length) {
       showHeld(res.content) // not the answer: shown now, before its calls
       s.acted = sinceNudge = true // did real work this message, for the premature-stop check
+      if (res.toolCalls.some((t) => /^web_(search|fetch)$/.test(t.function.name))) s.webUsed = true
     }
     s.lastStop = res.finishReason // why the last reply ended (headless: its stop_reason)
     s.onEvent?.({ type: 'assistant', model: `${client.provider}/${client.model}`, content: res.content, reasoning: res.reasoning, toolCalls: res.toolCalls, stop: res.finishReason }) // headless output
@@ -1933,6 +1934,9 @@ const SAYS_FAILED = { test: (text) => [...String(text).matchAll(FAILED_WORDS)].s
 
 // "I can't browse the web", "I'm unable to run commands", "I don't have access to…": a model
 // saying it lacks an ability (it has tools for it).
+// An answer that says it can't do the thing (several phrasings and languages): a tool is missing, and it may be one to install
+const SAYS_CANT = /\b(?:i|we)\s*(?:['’]m|am|are)?\s*(?:(?:can(?:['’]?t| ?not)|(?:am|are|is)?\s*(?:unable|not able)\s*to|do(?:n['’]?t| not) have (?:a |an |any |the )?(?:way|tools?|ability|capabilit\w*|means))|have no (?:way|tools?|means|ability))|\bno puedo\b|\bno tengo (?:forma|manera|herramienta)|\bje ne peux pas\b|\bich kann (?:das )?nicht\b|\bnão (?:consigo|posso)\b|\bnon posso\b|не могу|无法|不能|できません|할 수 없|لا أستطيع|नहीं (?:कर )?सकता/i
+export const saysCant = (text) => SAYS_CANT.test(String(text ?? ''))
 const CANT = /\b(?:i\s*(?:['’]m|am)\s*(?:unable|not able)\s*to|i\s*(?:can(?:['’]?t| ?not)|do(?:n['’]?t| not))\s*(?:directly\s*)?(?:have\s*(?:the\s*)?(?:ability|access|capabilit|tools?)|browse(?: the web)?|access (?:the (?:web|internet)|files|your)|visit|interact|click|navigate|run (?:commands|code|scripts|programs)|execute|control))|\bas an ai\b/i // an ability, not what it looked at ("I can't see any errors")
 
 // Is the task really done, or did the model stop early? Open todo items, or (after it did real work)
@@ -2013,6 +2017,12 @@ export async function notDone(s, signal, again, reply = '') {
   if (late) {
     log('task', 'type errors from the checker came late; told before done')
     return late
+  }
+  // says it can't do it, and never looked up how: sent back once (the install rule, agent/install)
+  if (!s.isSub && !s.cantTold && !s.webUsed && s.ui.permission !== 'plan' && saysCant(reply)) {
+    s.cantTold = true
+    log('task', `the answer says it can't, with no web search or fetch this message; asking once`)
+    return prompt('agent/not-done', { cant: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux' })
   }
   // says it made files that aren't there
   const missing = s.missingTold ? [] : missingFiles(s.root, reply) // once a message: an answer that says "I could not create it" names the file again

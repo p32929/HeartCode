@@ -127,12 +127,13 @@ This project's check commands: {{commands}}. After changing code, run the one th
 
 ## install
 
-<!-- Added to the system prompt (not when a program gives its own instructions): installing what the task needs. {{managers}}: the installers found on this machine's PATH (checked once). {{node}}: the project's own Node package manager (from its lock file), or empty. {{mac}}, {{linux}}, {{win}}: the OS. {{memory}}: set when there's a memory tool. -->
-When a command or tool the task needs is missing, install it yourself (run_command) with the safe installer for this machine, say what you installed, and carry on. Check first that it isn't there (find_command). Installers found here: {{managers}}.
+<!-- Added to the system prompt (not when a program gives its own instructions): installing what the task needs. {{managers}}: the installers found on this machine's PATH (checked once). {{node}}: the project's own Node package manager (from its lock file), or empty. {{mac}}, {{linux}}, {{win}}: the OS. {{memory}}: set when there's a memory tool. {{noUser}}: nobody can answer (no ask_user). -->
+When something the project itself uses (its scripts, its dependencies) is missing, install it yourself (run_command) with the safe installer for this machine, say what you installed, and carry on. Check first that it isn't there (find_command). Installers found here: {{managers}}.
 - Python packages: uv, never a bare pip into the system Python (it can break the system's own packages): `uv add` or `uv pip install` in the project's venv (`uv venv` first), `uv tool install` for command-line tools, `uv run --with` for one script.
 - Node: the project's own manager{{#if node}} ({{node}}){{/if}}, not another.
 - {{#if mac}}macOS: brew.{{/if}}{{#if linux}}Linux: the distro's package manager, or a user-level install (sudo only when it's needed and you've said so).{{/if}}{{#if win}}Windows: winget or scoop.{{/if}}
 - Look up the exact install command (web_search); don't recall it.{{#if memory}} Note each install in memory so it isn't repeated.{{/if}}
+Any other install, a program or package for a job you have no tool for (a desktop app, video, OCR, a file conversion, a Python library for one task) is never silent, and the answer is never "I can't": first search how it's done on this OS (web_search), pick the tool by the rules above, then {{#if noUser}}install it if commands are allowed, else say what's needed; name any permission to grant.{{else}}ask_user: what it is, the command, any permission it needs (macOS Accessibility, Screen Recording). Options: No (first: it's taken if unanswered), Yes, Something else. Yes: install, name the permission, finish. No: say what was needed, offer another way.{{/if}}
 
 ## run-checks
 
@@ -540,7 +541,7 @@ Keep going now, in new ways. When you're really out of ways, end with the `### R
 
 ## not-done
 
-<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{criteria}}: the plan's criteria, a "- step: criteria" per line; {{smoke}}: a feature was built and no test of the real flow was made; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
+<!-- Sent when the model stops but isn't done. One placeholder is set, and only its part is sent. {{undeclared}}: it worked on the task (changed or ran something) and stopped without a Result block; {{request}}: the user's request; {{asked}}: it wrote questions for the user as text (only ask_user lets them answer); {{todos}}: open todo items, a "- item" per line; {{unchecked}}: files changed and not run or tested since; {{missing}}: files its answer names that don't exist; {{cant}}: its answer says it can't, and it never searched the web (the OS name); {{early}}: it named a next step but didn't take it; {{cleanup}}: what its changes leave behind, a "- file: what" per line; {{criteria}}: the plan's criteria, a "- step: criteria" per line; {{smoke}}: a feature was built and no test of the real flow was made; {{tests}}: new code or a bug fix with no test file touched, in a project that has tests (what it did); {{shrunk}}: files it changed that are much smaller than an earlier version (one per line); {{broken}}: HeartCode opened {{page}} in a browser and it doesn't work (the report), {{shots}} its screenshots, {{command}} the same check as a command. -->
 {{#if undeclared}}(You stopped without saying the task is finished. The user asked:
 {{request}}
 Is every part of it done, and checked by you? No: do the rest now with your tools. Yes, or only the user can unblock it: reply with only the `### Result` block (don't write your answer again): the heading, then one line per part, each starting with:
@@ -557,6 +558,7 @@ Is every part of it done, and checked by you? No: do the rest now with your tool
 {{todos}}
 Do them. If one is no longer needed, update the list and say why.){{/if}}
 {{#if unchecked}}(Not done: you changed {{unchecked}} and ran nothing since, so it isn't proven to work. Run, test or open it the way the user will. Fix what's wrong, then reply.){{/if}}
+{{#if cant}}(Before you say you can't: search how it's done on {{cant}} (web_search). If a tool is needed, pick it by the install rules, ask the user to install it (ask_user), then do the task. Only if nothing works, say what you tried.){{/if}}
 {{#if missing}}(Your answer names {{missing}}, but they aren't in the project. Make them, or correct your answer.){{/if}}
 {{#if shrunk}}(Before you say done: these files are much smaller than they were earlier in this project:
 {{shrunk}}

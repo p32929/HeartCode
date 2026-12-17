@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.226 (2026-12-17)
+
+- **"I can't" is not an answer**: for a job there's no tool for (a desktop app, video, OCR, a file conversion),
+  the model searches how it's done on this OS, picks the tool by the install rules (uv, brew, winget…) and asks
+  you before installing it (what, the command, any permission like Accessibility). An answer that says it can't,
+  with no web search this message, is sent back once to look first. Headless: installs if commands are allowed,
+  else says what's needed. What it figured out can become a skill.
+
 ## 0.1.225 (2026-12-17)
 
 - **Alt+H on a resumed session**: the thinking of a resumed session (`--continue`, `--resume`, `/resume`) collapses too (the marks are saved with the conversation); sessions saved before 0.1.224 have none.

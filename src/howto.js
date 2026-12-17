@@ -12,7 +12,7 @@ import { log } from './log.js'
 const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + '…' : String(s))
 
 // Did it take real figuring out? Got out of a stuck step (or was handed over), or fixed a failing command twice or more.
-export const tookFiguring = ({ troubles = [], fixes = 0, unstuckLearned = false }) => troubles.length > 0 || unstuckLearned || fixes >= 2
+export const tookFiguring = ({ troubles = [], fixes = 0, unstuckLearned = false, cantTold = false }) => troubles.length > 0 || unstuckLearned || fixes >= 2 || cantTold // cantTold: it said it can't, was sent to look up how, and found a way (the model decides if it's worth a skill)
 
 // The model's reply as a skill: { name, scope, description, body } or null (NONE, or not a skill)
 export function parseSkill(reply) {

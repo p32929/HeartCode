@@ -1067,3 +1067,16 @@ test('the council: the best 2-3 models answer at once (not one after another), o
   assert.equal(extraTools({ ...s, team: () => [] }).filter((t) => t.name === 'council').length, 0, 'no other model: no council')
   assert.match(await askCouncil({ ...s, engineFor: async () => ({ client: { chat: async () => ({ content: 'only me' }) } }), team: () => [] }, 'q'), /^Only me answered/)
 })
+
+test('"I can\'t" in an answer: found in several phrasings and languages; sent back once a message, and not after a web search', async () => {
+  const { saysCant, notDone } = await import('../src/agent.js')
+  for (const t of ["I can't control desktop apps.", 'I am unable to open that file type.', "I don't have a tool for that.", 'Sorry, I cannot do this', 'No puedo hacerlo', 'Je ne peux pas faire ça', 'Ich kann das nicht', '我无法完成', 'できません', 'Не могу этого сделать']) assert.ok(saysCant(t), t)
+  for (const t of ['Done: note.docx is made.', "I can see the error in line 3.", '', undefined]) assert.ok(!saysCant(t), String(t))
+  const s = { root: process.cwd(), isSub: false, ui: { permission: 'all', noUser: true }, acted: false, changed: new Set(), chat: { todos: [], turns: [] }, ran: [], lastCheckAt: -1, lastChangeAt: -1, lastReview: null, messages: [] }
+  const first = await notDone(s, undefined, false, "I can't do that.")
+  assert.match(String(first), /Before you say you can't: search how it's done on/)
+  assert.ok(s.cantTold, 'flag set')
+  assert.doesNotMatch(String(await notDone(s, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'once a message')
+  const t = { ...s, cantTold: false, webUsed: true }
+  assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'it searched the web')
+})
