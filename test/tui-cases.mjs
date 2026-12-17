@@ -175,6 +175,36 @@ test('a burst of keys and wheel turns never freezes it', { skip }, async () => {
   await t.close()
 })
 
+test('mouse reports and paste marks split at any byte never show in the input; typing, Esc, Alt+H and a paste still work', { skip }, async () => {
+  const t = await started()
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms))
+  const burst = []
+  for (let i = 0; i < 30; i++) burst.push(`\x1b[<${i % 2 ? 32 : 65};${30 + i};${41 + i}M`, `\x1b[<0;${i + 1};5m`)
+  const cut = burst.join('') + KEY.paste('PASTED') + burst.join('')
+  // every cut position, in turn: the ESC alone, mid-number, before the terminator
+  for (let at = 1; at < 40; at += 3) {
+    t.send(cut.slice(0, at))
+    await nap(5)
+    t.send(cut.slice(at, at + 17))
+    await nap(5)
+    t.send(cut.slice(at + 17))
+    await nap(5)
+  }
+  await t.type('hi', { quiet: 400 })
+  const shown = t.since()
+  assert.ok(!/\[<|\[20[01]~|\d+;\d+;\d+[Mm]/.test(shown), `junk in the input: ${shown.slice(-300)}`)
+  assert.match(shown, /hi/, 'typing works')
+  assert.match(shown, /PASTED/, 'the paste works')
+  await t.type(KEY.ctrlU)
+  t.send('\x1b[<64;1;1')
+  await nap(120) // a report that never ends is dropped
+  assert.ok(!/\[<64/.test(await t.settle({ quiet: 300 })), 'an unfinished report is dropped')
+  await t.type(KEY.alt('h'), { quiet: 400 })
+  await t.type(KEY.esc, { quiet: 400 })
+  await t.alive()
+  await t.close()
+})
+
 // a session of 300 lines with 3 messages of yours, saved in the project: something to scroll through
 async function longSession(length = 300) {
   const { newChat, saveChat } = await import('../src/sessions.js')

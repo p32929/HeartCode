@@ -291,7 +291,9 @@ function keyStream(input, onMouse, onPaste) {
   let marked = false // inside a paste the terminal marked (bracketed paste)
   let skip = null // the rest of a paste taken from the clipboard (clipPaste): dropped until its end
   const send = (text) => {
-    text = altKeys(legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse)))
+    // a report or paste mark that lost its ESC is put right (never typed into the input)
+    text = text.replace(/(?<!\x1b)\[(20[01]~)/g, '\x1b[$1')
+    text = altKeys(legacyKeys(text.replace(/\x1b?\[<(\d+);(\d+);(\d+)([Mm])/g, mouse)))
     if (skip) {
       clearTimeout(skip)
       const end = text.indexOf('\x1b[201~')
@@ -321,11 +323,12 @@ function keyStream(input, onMouse, onPaste) {
   input.on('data', AsyncLocalStorage.bind((d) => {
     clearTimeout(timer)
     let text = held + dec.write(d)
-    const part = /\x1b\[<?[0-9;:]*$/.exec(text)
+    // a sequence cut anywhere (even just its ESC) waits for the rest; a mouse report that never completes is dropped
+    const part = /\x1b(?:\x1b)?(?:\[[<0-9;:]*)?$/.exec(text)
     held = part ? part[0] : ''
     if (part) {
       text = text.slice(0, part.index)
-      timer = setTimeout(() => send(held, (held = '')), 50)
+      timer = setTimeout(() => ((held = /^\x1b\[</.test(held) ? '' : held), send(held, (held = ''))), 50)
     }
     send(text)
   }))

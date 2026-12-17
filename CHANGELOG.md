@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.230 (2026-12-17)
+
+- **Fix: scrolling no longer types `[<32;30;41M` or `[200~` into the input**: a key sequence cut anywhere between
+  reads (even just its ESC) waits for the rest; a mouse report or paste mark that lost its ESC is put right, and a
+  mouse report that never completes is dropped.
+
 ## 0.1.229 (2026-12-17)
 
 - **A request refused as too long no longer fails the task**: HeartCode compacts the conversation for the limit the
