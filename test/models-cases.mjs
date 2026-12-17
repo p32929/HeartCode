@@ -343,6 +343,49 @@ test('orchestrator: every worker down: the job stops with what each ran into, an
   assert.equal(events(r.out).find((e) => e.type === 'result')?.is_error, false)
 })
 
+test('no excuses: the only worker has a failed test (an hour old news): its job runs on it, and the mark is cleared', async () => {
+  const marks = path.join(process.env.HEART_HOME, 'model-tests.json')
+  fs.writeFileSync(marks, JSON.stringify({ 'fake/fake-b': { ok: false, at: Date.now() - 100_000_000, error: 'timeout' } })) // older than the old 12 hours
+  try {
+    await fresh(shellJob('make q.txt'), { text: 'done' })
+    await fake.script('fake-b', [write('q.txt', 'ok\n'), { text: 'done' }])
+    const cwd = orchestra(project(), ['fake-b'])
+    const r = await heart(['-p', '--orchestrate', ...stream, 'Create the file q.txt containing the word ok, using one shell job.'], { cwd })
+    assert.equal((await fake.requests('fake-b')).length >= 1, true, 'the worker with the failed test was asked')
+    assert.ok(fs.existsSync(path.join(cwd, 'q.txt')), r.err.slice(-300))
+    assert.ok(!JSON.parse(fs.readFileSync(marks, 'utf8'))['fake/fake-b'], 'its real success cleared the failed test')
+  } finally {
+    fs.rmSync(marks, { force: true })
+  }
+})
+
+test('no excuses: the only worker answers 500 every time: the orchestrator does the job itself, and the task finishes', async () => {
+  await fresh(shellJob('make z.txt'), write('z.txt', 'ok\n'), { text: 'done by me' })
+  await fake.down('fake-b', 500)
+  const cwd = orchestra(project(), ['fake-b'])
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create the file z.txt containing the word ok, using one shell job.'], { cwd })
+  const ev = events(r.out)
+  assert.equal(ev.find((e) => e.type === 'result')?.is_error, false, r.err.slice(-400))
+  assert.ok(fs.existsSync(path.join(cwd, 'z.txt')), 'the file was made')
+  assert.ok(ev.some((e) => e.subtype === 'job_end' && e.ok), 'the job ended well')
+  assert.ok(ev.some((e) => e.subtype === 'job_switch' && /fake-main/.test(String(e.to)) && /orchestrator/.test(e.chose)), 'the card says the orchestrator did it')
+})
+
+test('no excuses: council, chores and helpers still use models whose test failed', async () => {
+  const marks = path.join(process.env.HEART_HOME, 'model-tests.json')
+  fs.writeFileSync(marks, JSON.stringify({ 'fake/fake-b': { ok: false, at: Date.now() }, 'fake/fake-c': { ok: false, at: Date.now() } }))
+  try {
+    const { councilModels } = await import('../src/council.js')
+    const { choreModels } = await import('../src/agent.js')
+    const team = [{ provider: 'fake', model: 'fake-b', tools: true }, { provider: 'fake', model: 'fake-c', tools: true }]
+    const s = { client: { provider: 'fake', model: 'fake-main' }, team: () => team }
+    assert.deepEqual(councilModels(s).map((t) => t.model), ['fake-b', 'fake-c', 'fake-main'], 'the council keeps them')
+    assert.deepEqual(choreModels(s).map((t) => t.model), ['fake-b', 'fake-c', 'fake-main'], 'the chores keep them')
+  } finally {
+    fs.rmSync(marks, { force: true })
+  }
+})
+
 test('jobs: the events carry the model and why, the steps, and the end with its numbers', async () => {
   await fresh(shellJob('make e.txt'), { text: 'made it' })
   await fake.script('fake-b', [write('e.txt', 'ok\n'), { text: 'done' }])

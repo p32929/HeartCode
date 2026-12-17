@@ -2,6 +2,18 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.230 (2026-12-17)
+
+- **No excuses: a failed test, a bad record or a rate limit never takes a model out**: they only put it later in
+  the order. The orchestrator's workers, the council, chores and the rotation (also after a failed request) use
+  such a model when it is the only one or the better ones failed too. The 12-hour window of a failed test is gone
+  (the settings page shows the result as information only).
+- **A real success clears a failed test** at once: the model counts as working again.
+- **The orchestrator never stops for lack of workers**: when none can take a job, or all failed it, it does the job
+  itself with its own tools (the card says "done by the orchestrator").
+- Prompt: never stop to ask the user to change settings, restart HeartCode or pick models; only a decision that is
+  really theirs is asked.
+
 ## 0.1.229 (2026-12-17)
 
 - **A request refused as too long no longer fails the task**: HeartCode compacts the conversation for the limit the

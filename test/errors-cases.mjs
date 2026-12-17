@@ -358,20 +358,19 @@ test('every model refuses the key (401): not retried over and over; exit 1', asy
   assert.ok((await fake.requests()).length <= 4)
 })
 
-test('orchestrator: a worker that fails (400) hands the job to the next two at once, then one level up, then the job stops with what each ran into', async () => {
+test('orchestrator: a worker that fails (400) hands the job to the next two at once, then one level up, then the orchestrator does it itself', async () => {
   await fresh()
   for (const m of ['fake-b', 'fake-c', 'nemotron-lite', 'nemotron-big']) await fake.down(m, 400)
   await fake.script('fake-main', [job('look', 'research', 'look around'), { text: 'All the workers failed.' }])
   const r = await heart(['-p', '--orchestrate', ...stream, 'Look around'], { cwd: orchestra(project(), ['fake-b', 'fake-c', 'nemotron-lite', 'nemotron-big']) })
   assert.equal(r.code, 0)
   const res = resultsOf(r.out).join('\n')
-  assert.match(res, /job #1 \(research\) stopped: every model that could take it failed/)
-  for (const m of ['fake-c', 'nemotron-big', 'nemotron-lite', 'fake-b']) assert.match(res, new RegExp(`- ${m}: 400`), `${m} named`)
+  assert.match(res, /Job #1 \(research, hardest\) done by fake fake-main/, 'no worker left: the orchestrator did the job itself')
+  for (const m of ['fake-c', 'nemotron-big', 'nemotron-lite', 'fake-b']) assert.match(res, new RegExp(`${m}: 400`), `${m} named`)
   const order = (await fake.requests()).map((q) => q.model).filter((m) => m !== 'fake-main')
   assert.equal(order[0], 'fake-c', 'one model first')
   assert.ok(new Set(order.slice(1, 3)).size === 2 || order.slice(0, 6).some((m) => m.startsWith('nemotron')), `then two at once: ${order}`)
   assert.equal(order.includes('fake-b'), true, 'then one level up')
-  assert.match(answerOf(r.out), /workers failed/)
 })
 
 test('recovery: a model left out after it failed (unavailable) is skipped by the next job of the run', async () => {

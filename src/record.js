@@ -7,7 +7,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { HOME, readJson, writeJson } from './config.js'
 import { log } from './log.js'
-import { testFresh } from './context.js'
 
 const FILE = path.join(HOME, 'records.json')
 // what each event adds: [good, bad]
@@ -44,6 +43,11 @@ const addQuality = (q, quality) => ({ n: (q?.n ?? 0) * 0.97 + 1, sum: (q?.sum ??
 export function record(t, what, category, kind) {
   if (!records.on || !t?.model || !WEIGHT[what]) return
   const [good, bad] = WEIGHT[what]
+  if (good && failedTest(t)) { // real work succeeded: the model works, whatever its test said
+    const mine = readJson(TESTS, {})
+    delete mine[key(t)]
+    writeJson(TESTS, mine)
+  }
   log('agent', `track record: ${key(t)} ${what}`)
   try {
     const now = readJson(FILE, {})
@@ -116,8 +120,8 @@ export function byStrength(models, kind) {
 }
 export const forgetRecords = () => fs.rmSync(FILE, { force: true })
 
-// Its latest model test (the settings page's Test) failed, less than 12 hours ago: not picked while another can be
-// (model-tests.json, read again only when it changed)
+// Its latest model test (the settings page's Test) failed: later in the order, never out. A real success
+// clears it (record, below). (model-tests.json, read again only when it changed)
 const TESTS = path.join(HOME, 'model-tests.json')
 let tested = { at: null, all: {} }
 export function failedTest(t) {
@@ -125,7 +129,7 @@ export function failedTest(t) {
   const at = st ? `${st.mtimeMs}:${st.size}` : ''
   if (tested.at !== at) tested = { at, all: readJson(TESTS, {}) }
   const r = tested.all[key(t)]
-  return r?.ok === false && testFresh(r)
+  return r?.ok === false
 }
 
 // How often it failed, from 0 to 1 (0.5 with no record either way); null: too little to tell, or off

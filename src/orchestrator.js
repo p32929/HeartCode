@@ -38,11 +38,11 @@ const clip = (t, n) => (String(t ?? '').length > n ? `${String(t).slice(0, n - 1
 // a failure that says nothing about the model's work: it couldn't be reached, was busy or unpaid
 const unavailable = (e) => e?.status === 429 || e?.status === 402 || e?.status === 408 || e?.status >= 500 || e?.name === 'TimeoutError' || (!e?.status && /fetch failed|ECONN|ENOTFOUND|socket|network|didn't start|not answering|stalled/i.test(e?.message ?? ''))
 
-// The models that can take a job: tool calls (and sight, for images), not left out, no fresh failed test,
-// not failing most of their work; per level, best first (free first when nearly as good)
+// The models that can take a job: tool calls (and sight, for images); per level, best first (free first
+// when nearly as good).
+const weakOf = (m) => out.get(key(m)) > Date.now() || failedTest(m) || unreliable(m)
 export function ladder(pool, category, images = false, kind = null) {
-  const now = Date.now()
-  const able = pool.filter((m) => m.tools !== false && (!images || m.images) && !(out.get(key(m)) > now) && !failedTest(m) && !unreliable(m))
+  const able = pool.filter((m) => m.tools !== false && (!images || m.images))
   const by = Object.fromEntries(SIZES.map((l) => [l, []]))
   for (const m of able) by[levelOf(m, category)].push(m)
   for (const l of SIZES) by[l] = byStrength(bestFirst(by[l], category), kind) // by its own results in this kind of job first, then by rank
@@ -52,6 +52,11 @@ export function ladder(pool, category, images = false, kind = null) {
 // The next model(s) for a job: one at its level; after one failed there, the next two at once; after
 // those, one level up. Nothing left above: the rest, best first, one at a time. [] when none is left.
 function next(job, pool) {
+  const strong = pick(job, pool.filter((m) => !weakOf(m)))
+  return strong.length ? strong : pick(job, pool)
+}
+// (one that's left out, failed a test or fails most of its work only comes after all the others: later, never out)
+function pick(job, pool) {
   const lad = ladder(pool, job.category, job.images, job.kind)
   const fresh = (l) => lad[l].filter((m) => !job.tried.has(key(m)))
   while (job.level < SIZES.length) {
@@ -59,8 +64,8 @@ function next(job, pool) {
     if (at.length) return job.stage === 'pair' ? at.slice(0, 2) : at.slice(0, 1)
     ;[job.level, job.stage] = [job.level + 1, 'single'] // an empty level (or all tried): the one above
   }
-  const rest = bestFirst(SIZES.flatMap(fresh), job.category)
-  return rest.slice(0, 1)
+  const rest = SIZES.flatMap(fresh)
+  return bestFirst(rest, job.category).slice(0, 1)
 }
 
 // What a copy changed, brought into the project (each file kept for /rewind first)
@@ -221,10 +226,13 @@ export async function runJob(s, args, signal, id) {
   const pool = s.orchestrator.pool()
   try {
   for (;;) {
-    const ms = next(job, pool)
+    let ms = next(job, pool)
+    // no worker left (none can take it, or all failed it): the orchestrator does the job itself, with its own tools
+    const me = { provider: s.client.provider, model: s.client.model, self: true, why: job.tries.length ? 'every worker failed it: done by the orchestrator' : 'no worker could take it: done by the orchestrator' }
+    if (!ms.length && !job.tried.has(key(me))) ms = [me]
     if (!ms.length) break
     const level = SIZES[Math.min(job.level, 3)]
-    for (const m of ms) m.why = ms.length === 2 ? whyOf(m, job, 'next best two') : job.tries.length ? whyOf(m, job, 'next best') : whyOf(m, job)
+    for (const m of ms) if (!m.self) m.why = ms.length === 2 ? whyOf(m, job, 'next best two') : job.tries.length ? whyOf(m, job, 'next best') : whyOf(m, job)
     if (!opened.done) {
       opened.done = true
       say(s, `${c.job(`▸ Job #${job.n}`)} ${c.faint('·')} ${job.kind} ${c.faint('·')} ${level} ${c.faint('—')} ${c.info(modelName(ms[0].provider, ms[0].model))}  ${c.faint(job.description)}\n  ${c.faint(`why: ${ms[0].why}`)}`)
@@ -260,8 +268,7 @@ export async function runJob(s, args, signal, id) {
     for (const r of results) {
       job.tried.add(key(r.m))
       if (r.unavailable) {
-        out.set(key(r.m), Date.now() + OUT_MS) // no fault of its work: left out a while, the level goes on without it
-        job.tried.delete(key(r.m))
+        out.set(key(r.m), Date.now() + OUT_MS) // no fault of its work: later in the order for a while, never out
         job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: `${r.why} (left out for now)`, free: freeOf(r.m.provider, r.m.model) })
         continue
       }

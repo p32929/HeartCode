@@ -9,9 +9,10 @@ import { failedTest, unreliable } from './record.js'
 const SIZE = 3 // the best-ranked of your other models, up to this many with the one in use
 
 // the council: the best-ranked other models first (the team's order), then the one in use; up to SIZE
+const weak = (t) => Number(failedTest(t) || unreliable(t))
 export function councilModels(s) {
   const me = { provider: s.client.provider, model: s.client.model, self: true }
-  const others = (s.team?.() ?? []).filter((t) => !s.gaveUp?.has(`${t.provider}/${t.model}`) && !failedTest(t) && !unreliable(t)) // not one that failed its test or most of its work
+  const others = (s.team?.() ?? []).filter((t) => !s.gaveUp?.has(`${t.provider}/${t.model}`)).sort((a, b) => weak(a) - weak(b)) // one that failed its test or most of its work comes last, not out
   return [...others.slice(0, SIZE - 1), me]
 }
 
