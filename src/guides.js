@@ -16,15 +16,16 @@ export const GUIDES = {
   mobile: ['mobile apps: Flutter, React Native, Android, iOS', /\b(mobile|android|ios|iphone|flutter|react native|expo|swiftui|kotlin)\b/i],
   desktop: ['desktop apps: Electron, Tauri, native GUIs', /\b(desktop|electron|tauri|gui|window app|menu ?bar app|tray app)\b/i],
   cli: ['command-line tools and terminal programs', /\b(cli|command[- ]line|terminal (tool|app)|shell script)\b/i],
-  automation: ['scripts, bots, scraping, scheduled and unattended jobs', /\b(automat\w*|scrap(e|er|ing)|crawl\w*|bots?|cron|scheduled?|every (day|hour|morning|week|night))\b/i],
-  'long-task': ['big or long work: many parts or files, rewrites, migrations, hours of work', /\b(whole (project|app|codebase)|entire (project|app|codebase)|from scratch|rewrite|overnight|all (the )?(files|pages|modules))\b/i],
+  automation: ['scripts, bots, scraping, scheduled jobs', /\b(automat\w*|scrap(e|er|ing)|crawl\w*|bots?|cron|scheduled?|every (day|hour|morning|week|night))\b/i],
+  'long-task': ['big or long work: many files, rewrites, migrations', /\b(whole (project|app|codebase)|entire (project|app|codebase)|from scratch|rewrite|overnight|all (the )?(files|pages|modules))\b/i],
   game: ['games: browser (canvas) and engines', /\b(game|games|phaser|canvas|unity|godot|pygame|platformer|arcade)\b/i],
-  data: ['data: CSV/JSON/Excel, analysis, charts, notebooks, machine learning', /\b(csv|excel|xlsx|dataset|data ?frame|pandas|charts?|notebook|jupyter|data analysis|machine learning|train(ing)? a model)\b/i],
-  library: ['libraries and packages for others: npm, PyPI, crates, SDKs', /\b((write|make|build|create|publish) (a|an|my|the) (library|package|sdk)|npm publish|pypi|crates\.io)\b/i],
-  extension: ['browser and editor extensions (Chrome, Firefox, VS Code)', /\b((browser|chrome|firefox|edge|vs ?code|editor) (extension|add-?on|plugin))\b/i],
+  data: ['data: CSV/Excel, analysis, charts, notebooks, ML', /\b(csv|excel|xlsx|dataset|data ?frame|pandas|charts?|notebook|jupyter|data analysis|machine learning|train(ing)? a model)\b/i],
+  library: ['libraries and packages for others: npm, PyPI, crates', /\b((write|make|build|create|publish) (a|an|my|the) (library|package|sdk)|npm publish|pypi|crates\.io)\b/i],
+  extension: ['browser and editor extensions', /\b((browser|chrome|firefox|edge|vs ?code|editor) (extension|add-?on|plugin))\b/i],
   devops: ['Docker, CI, deploying, servers config', /\b(docker\w*|deploy\w*|ci\/cd|github actions|kubernetes|k8s|nginx|vps)\b/i],
   database: ['databases: schemas, migrations, queries, ORMs', /\b(database|sql|sqlite|postgres\w*|mysql|mongo\w*|migrations?|prisma|orm)\b/i],
-  upgrade: ['upgrades and refactors: new versions, moving to another library, restructuring', /\b(upgrade|migrate to|refactor\w*|update (to|the) (version|latest)|port (it )?to)\b/i],
+  upgrade: ['upgrades and refactors: new versions, other libraries', /\b(upgrade|migrate to|refactor\w*|update (to|the) (version|latest)|port (it )?to)\b/i],
+  heartcode: ['HeartCode itself: commands, keys, settings (and changing them), headless mode', /\bheart ?code\b/i], // built from what this HeartCode has (setOwnGuide); added by itself when a message names HeartCode
 }
 export const GUIDE_NAMES = Object.keys(GUIDES)
 
@@ -34,7 +35,10 @@ export const guideList = () => GUIDE_NAMES.map((n) => `${n}: ${GUIDES[n][0]}`).j
 // What a guide (or one of agent.md's guide-*) may use: the browser check's command, a memory tool, nobody to ask
 const BIN = fileURLToPath(new URL('../bin/heartcode.js', import.meta.url))
 export const guideVars = (s) => ({ memory: Boolean(s.memory) && !s.isSub, noUser: Boolean(s.ui?.noUser || s.isSub), page: `"${process.execPath}" "${BIN}" page` })
-export const guideText = (s, name) => prompt(`guides/${name}`, guideVars(s))
+// HeartCode's own guide: built by the CLI from what it has now (commands, keys, settings), so it's never out of date
+let own = () => ''
+export const setOwnGuide = (fn) => (own = fn)
+export const guideText = (s, name) => (name === 'heartcode' ? own(s) : prompt(`guides/${name}`, guideVars(s)))
 
 // What kind of project the folder is, from its files: a guide name or null
 function projectKind(root) {

@@ -10,17 +10,19 @@ import { frontMatter, loadSkills, skillDirs } from './skills.js'
 import { declined } from './tools.js'
 import { c, diffLines, renderDiff } from './ui.js'
 
-const KINDS = ['skill', 'mcp', 'setting']
+const KINDS = ['skill', 'mcp', 'setting', 'provider', 'models']
 const safeName = (n) => String(n ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
 
 export class Director {
-  // app: { root, ui, cfg, reload(kind), applySetting(name, value), settings() }
+  // app: { root, ui, cfg, reload(kind), applySetting(name, value), settings(), manageModels(kind, args, s) }
   constructor(app) {
     this.app = app
   }
 
   toolDefs(s) {
-    if (this.app.cfg.director === false) return []
+    // off on the settings page; and never for a program driving HeartCode (-p): it sets HeartCode up
+    // itself, its model doesn't change providers, keys, models or settings
+    if (this.app.cfg.director === false || s.ui?.program) return []
     const str = { type: 'string' }
     const obj = (properties, required = []) => ({ type: 'object', properties, required })
     return [
@@ -51,6 +53,7 @@ export class Director {
       if (args.action === 'save') return app.applySetting(String(args.name ?? ''), String(args.value ?? args.content ?? ''))
       return 'error: settings can be listed or saved'
     }
+    if (kind === 'provider' || kind === 'models') return app.manageModels(kind, args, s) // through the settings page's own code
     if (args.action === 'list') return this.#list(kind)
     if (!name) return `error: give the ${kind}'s name`
     if (kind === 'mcp') return this.#mcp(args.action, name, scope, args.config ?? args.content, s)

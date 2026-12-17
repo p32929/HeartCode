@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 import { log } from './log.js'
+import { asks } from './permissions.js'
 import { HOME } from './config.js'
 import { listen, transcribePcm, voiceProblem, engineOf } from './voice.js'
 
@@ -34,13 +35,15 @@ export const THEMES = {
     muted: ['#9aa0aa', 37], // secondary: labels, descriptions, the spinner
     faint: ['#6b7280', 90], // hints, tool results, line numbers
     ghost: ['#3f4451', 90], // rules and borders
-    brand: ['#ff6b9d', 35], // HeartCode's ♥, the selection marker
+    brand: ['#ff6b9d', 35], // HeartCode's ♥: you (your messages), the selection marker
     accent: ['#7aa2f7', 34], // tool steps, headings
     info: ['#7dcfff', 36], // file paths, model names
-    think: ['#a8a29e', 37], // the model's thinking
-    ok: ['#9ece6a', 32],
-    warn: ['#e0af68', 33],
-    err: ['#f7768e', 31],
+    think: ['#8b8f99', 37], // the model's thinking
+    running: ['#e0af68', 33], // what's at work: the spinner, a step running, a job at work
+    job: ['#bb9af7', 35], // the orchestrator's jobs: ▸ Job #2, a job's number
+    ok: ['#9ece6a', 32], // done
+    warn: ['#e0af68', 33], // hand-overs (↻), warnings
+    err: ['#ff5f6d', 31], // failed, errors (apart from the brand's pink)
     select: ['#2a2f3a', 47], // the highlighted row in menus and pickers (a background)
   },
   light: {
@@ -54,6 +57,8 @@ export const THEMES = {
     accent: ['#0969da', 34],
     info: ['#0b6e8a', 36],
     think: ['#6e7781', 90],
+    running: ['#9a6700', 33],
+    job: ['#8250df', 35],
     ok: ['#1a7f37', 32],
     warn: ['#9a6700', 33],
     err: ['#cf222e', 31],
@@ -70,12 +75,14 @@ export const THEMES = {
     accent: ['#7aa2f7', 34],
     info: ['#7dcfff', 36],
     think: ['#a9b1d6', 37],
+    running: ['#e0af68', 33],
+    job: ['#bb9af7', 35],
     ok: ['#9ece6a', 32],
     warn: ['#e0af68', 33],
-    err: ['#f7768e', 31],
+    err: ['#ff5f6d', 31],
     select: ['#2f3549', 47],
   },
-  mono: Object.fromEntries(['bright', 'text', 'muted', 'faint', 'ghost', 'brand', 'accent', 'info', 'think', 'ok', 'warn', 'err', 'select'].map((k) => [k, [null, { bright: 1, faint: 2, ghost: 2, select: 7 }[k] ?? 39]])), // no colors, just bold and dim
+  mono: Object.fromEntries(['bright', 'text', 'muted', 'faint', 'ghost', 'brand', 'accent', 'info', 'think', 'running', 'job', 'ok', 'warn', 'err', 'select'].map((k) => [k, [null, { bright: 1, faint: 2, ghost: 2, select: 7 }[k] ?? 39]])), // no colors, just bold and dim
 }
 export const c = { bold: sgr(1, 22), italic: sgr(3, 23) }
 export let background = '' // the theme's background, as an escape sequence ('' = the terminal's)
@@ -147,7 +154,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+o': 'show_jobs', 'alt+h': 'toggle_thinking', 'alt+h': 'toggle_thinking', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -160,6 +167,8 @@ export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
 }
 
 // mouse reports (SGR), with moves while a button is down (for selecting text)
+const TH = '\u2064' // in front of the first line of the model's thinking, TB in front of the others (thinkBlock)
+const TB = '\u2063'
 const MOUSE_ON = '\x1b[?1000h\x1b[?1002h\x1b[?1006h'
 const MOUSE_OFF = '\x1b[?1006l\x1b[?1002l\x1b[?1000l'
 
@@ -259,7 +268,15 @@ export function legacyKeys(text) {
   })
 }
 
-// The terminal's input, passed through legacyKeys (holding back a sequence split across reads).
+// Alt (Option) with an arrow, Home, End, PgUp/PgDn, as some terminals send it, in the one form Node's
+// readline reads as Alt: ESC before the key (macOS Terminal with "Use Option as Meta key": ESC ESC[B,
+// ESC ESC[1;2B for Alt+Shift) and xterm's Meta modifier (ESC[1;10B) both lost the Alt, or split the key.
+export const altKeys = (text) =>
+  text
+    .replace(/\x1b\x1b\[(\d+)?(?:;(\d+))?([A-DHF~])/g, (m, base, mod, end) => `\x1b[${base ?? '1'};${((Number(mod ?? 1) - 1) | 2) + 1}${end}`)
+    .replace(/\x1b\[(\d+);(9|1[0-6])([A-DHF~])/g, (m, base, mod, end) => `\x1b[${base};${(((mod - 1) & 7) | 2) + 1}${end}`) // Meta (8) as Alt (2)
+
+// The terminal's input, passed through legacyKeys and altKeys (holding back a sequence split across reads).
 // Mouse reports (SGR, full screen turns them on) are taken out, to onMouse(button, x, y, released).
 function keyStream(input, onMouse, onPaste) {
   const proxy = new PassThrough()
@@ -274,7 +291,9 @@ function keyStream(input, onMouse, onPaste) {
   let marked = false // inside a paste the terminal marked (bracketed paste)
   let skip = null // the rest of a paste taken from the clipboard (clipPaste): dropped until its end
   const send = (text) => {
-    text = legacyKeys(text.replace(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g, mouse))
+    // a report or paste mark that lost its ESC is put right (never typed into the input)
+    text = text.replace(/(?<!\x1b)\[(20[01]~)/g, '\x1b[$1')
+    text = altKeys(legacyKeys(text.replace(/\x1b?\[<(\d+);(\d+);(\d+)([Mm])/g, mouse)))
     if (skip) {
       clearTimeout(skip)
       const end = text.indexOf('\x1b[201~')
@@ -304,11 +323,12 @@ function keyStream(input, onMouse, onPaste) {
   input.on('data', AsyncLocalStorage.bind((d) => {
     clearTimeout(timer)
     let text = held + dec.write(d)
-    const part = /\x1b\[<?[0-9;:]*$/.exec(text)
+    // a sequence cut anywhere (even just its ESC) waits for the rest; a mouse report that never completes is dropped
+    const part = /\x1b(?:\x1b)?(?:\[[<0-9;:]*)?$/.exec(text)
     held = part ? part[0] : ''
     if (part) {
       text = text.slice(0, part.index)
-      timer = setTimeout(() => send(held, (held = '')), 50)
+      timer = setTimeout(() => ((held = /^\x1b\[</.test(held) ? '' : held), send(held, (held = ''))), 50)
     }
     send(text)
   }))
@@ -391,10 +411,11 @@ function fit(line, cols) {
 }
 
 // The picker's rows for a filter: matching items under their group headers. pick.folded (a pick with
-// fold): the groups shown shut, their header only (▸, with how many); typing shows every match.
+// fold): the groups shown shut, their header only (▸, with how many); typing shows every match (but
+// the ones shut while that filter is typed: pick.filterShut).
 function pickView(items, filter, pick = {}) {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
-  const shut = pick.folded && !words.length ? pick.folded : null
+  const shut = pick.folded ? (words.length ? pick.filterShut : pick.folded) : null // a filter: the groups shut while it's typed
   const rows = []
   let group
   for (const it of items) {
@@ -494,7 +515,7 @@ const GROUPS = { read_file: ['Read', 'file', 'files', 'reading'], search: ['Sear
 export const ownAsk = new AsyncLocalStorage()
 
 export const safeText = (t) => String(t).replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, '').replace(/\x1b(?!\[[0-9;]*m)|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f\x9b]/g, '')
-export const STEP_NAMES = { read_file: 'Read', write_file: 'Write', edit_file: 'Edit', run: 'Run', run_command: 'Run', 'run in background': 'Run in background', search: 'Search', list_files: 'List', web_fetch: 'Fetch', web_search: 'Web search', todo: 'Plan', agent: 'Helper', ask_user: 'Ask', changes: 'Changes', find_command: 'Find command', lsp: 'Code check', mcp: 'Tool', memory: 'Memory', skill: 'Skill', guide: 'Guide', background: 'Background', done: 'Done' }
+export const STEP_NAMES = { read_file: 'Read', write_file: 'Write', edit_file: 'Edit', run: 'Run', run_command: 'Run', 'run in background': 'Run in background', search: 'Search', list_files: 'List', web_fetch: 'Fetch', web_search: 'Web search', browser: 'Browser', todo: 'Plan', agent: 'Helper', ask_user: 'Ask', changes: 'Changes', find_command: 'Find command', lsp: 'Code check', mcp: 'Tool', memory: 'Memory', skill: 'Skill', guide: 'Guide', background: 'Background', batch: 'Batch', done: 'Done' }
 
 const short = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000))
@@ -762,6 +783,7 @@ export function markdownRows(lines) {
     if (!plain.trim()) return (bold = false), line
     if (/^[●\s]*```/.test(plain)) return (fence = !fence), line
     if (fence) return line
+    if (!bold && !/[`*#+-]/.test(plain)) return line // nothing below would change it (most lines: resuming a long chat was slow)
     const toks = [...line.matchAll(/(\x1b\[[0-9;]*m)|([^\x1b])/gs)]
     const vis = toks.filter((t) => t[2]).map((t) => t[2])
     let fg = ''
@@ -816,6 +838,13 @@ export function markdownRows(lines) {
   })
 }
 
+// A model as people read it: its provider first ("local/qwen4-35b-a3b"), a long one cut in the middle
+// (the start and the end tell models apart): "local/qwen4-35b-a3b-unc…ed-nvfp4"
+export const modelName = (provider, model, max = 34) => {
+  const s = provider ? `${provider}/${model ?? ''}` : String(model ?? '')
+  return s.length > max ? `${s.slice(0, max - 11)}…${s.slice(-10)}` : s
+}
+
 const MENU_ROWS = 8
 const INPUT_ROWS = 10 // the input box shows at most this many rows; the rules say what's hidden
 const FIELD_ROWS = 3 // what's typed inside a question's dialog (a filter, an answer): the dialog's room is small
@@ -857,6 +886,7 @@ export class UI {
   constructor({ yes = false, input = process.stdin, output = process.stdout } = {}) {
     this.permission = yes ? 'all' : 'ask' // see PERMISSIONS
     this.onPermission = null
+    this.overrides = {} // permission switches the user changed (permissions.js)
     this.onEscape = null // Esc while a task runs // called when the user switches mode (Shift+Tab or "don't ask again")
     this.input = input
     this.out = output
@@ -885,6 +915,7 @@ export class UI {
     this.dialog = null // a box over the screen (the background commands' logs)
     this.waitingFor = null // () → the model a request waits on (the app's), for "waiting for <model>"
     this.helpers = new Map() // helpers at work (agent.js): label → { model, what it's doing now }, shown under the spinner
+    this.jobs = new Map() // the orchestrator's jobs at work (orchestrator.js): number → its record, a live line each above the input
   }
 
   // A dialog: a box in the middle, 70% of the screen each way, the conversation going on around it;
@@ -1070,7 +1101,7 @@ export class UI {
         const top0 = scrolled(intro, Math.max(3, h - tail.length - filter.length - least))
         const room = Math.max(1, h - tail.length - filter.length - top0.length)
         let list
-        if (!choices.length) list = [c.faint(`nothing matches "${rl.line}"`)]
+        if (!m.items.length) list = [c.faint(`nothing matches "${rl.line}"`)] // a group shut while filtering still shows its name
         else if (!cards) list = this.#menuLines(w, Math.max(1, Math.min(room - (m.items.length > room ? 1 : 0), m.items.length))).slice(1)
         else if (blocks.flat().length <= room) list = blocks.flat()
         else {
@@ -1117,9 +1148,9 @@ export class UI {
     let used = 0
     let cut = false
     for (let i = this.log.length - 1; i >= from; i--) {
-      const t = flat(this.log[i]).replace(/^[^\w\s]{1,2} /, '')
+      const t = flat(this.log[i].replace(/^[\u2063\u2064]/, '')).replace(/^[^\w\s]{1,2} /, '')
       if (t.length >= 8 && said.includes(t)) continue // already in the question
-      const rows = wrapHang(this.log[i], w)
+      const rows = wrapHang(this.log[i].replace(/^[\u2063\u2064]/, ''), w)
       if (used + rows.length > n) {
         cut = true
         break
@@ -1140,6 +1171,7 @@ export class UI {
   response(who) {
     const write = (x) => this.write(x)
     let think = null
+    let skipped = false
     let text = null
     let was = null // the conversation before this reply's first line (discard)
     const mark = () => (was ??= this.full ? { n: this.log.length, open: this.log.at(-1), after: this.afterBlock } : null)
@@ -1147,18 +1179,30 @@ export class UI {
       think: (t) => {
         if (!t || text) return
         this.tokenAt = Date.now() // it answers: no longer "waiting for" it
+        if (!think && !String(t).trim()) return // blank thinking (some servers send it): no "✻ thinking" over nothing
+        if (!this.full && this.hideThinking) {
+          // inline, what's printed stays: hidden, thinking isn't printed any more (one line says so, once)
+          if (!think && !skipped) {
+            skipped = true
+            this.replying = true
+            this.label = 'thinking'
+            this.gap()
+            this.print(c.faint(c.italic(`✻ ${who ? `${who} thinking` : 'thinking'} (hidden · ${this.keyFor('toggle_thinking') || 'alt+h'} shows it)`)))
+          }
+          if (!think) return
+        }
         if (!think) {
           mark()
           this.replying = true // its own text shows it's at work: no spinner line after it
           this.liveStep = null
           this.label = 'thinking'
           this.gap()
-          this.print(c.faint(c.italic(`✻ ${who ? `${who} thinking` : 'thinking'}`)))
+          this.thinkBlock(() => this.print(c.faint(c.italic(`✻ ${who ? `${who} thinking` : 'thinking'}`))))
           const style = (x) => c.think(c.italic(x))
           think = new Block(write, { style })
           if (color) think = new Markdown(think, style)
         }
-        think.push(t)
+        this.thinkBlock(() => think.push(t), false)
       },
       text: (t) => {
         if (!t) return
@@ -1168,7 +1212,7 @@ export class UI {
           this.replying = true
           this.liveStep = null
           if (this.label === 'thinking') this.label = 'answering'
-          think?.end()
+          if (think) this.thinkBlock(() => think.end(), false)
           this.gap()
           text = new Block(write, { marker: '● ', markerStyle: (x) => c.bright(c.bold(x)), style: c.text })
           if (color) text = new Markdown(text, c.text) // plain text (piped, NO_COLOR) stays as the model wrote it
@@ -1177,7 +1221,7 @@ export class UI {
       },
       end: () => {
         if (text) text.end()
-        else if (think) think.end()
+        else if (think) this.thinkBlock(() => think.end(), false)
         this.replying = false
         this.afterBlock = Boolean(text || think)
       },
@@ -1406,15 +1450,28 @@ export class UI {
   // screen, lit a moment; past your last one: the bottom again
   jumpMessage(dir) {
     if (!this.full || this.out.hidden || !this.viewAt) return
-    const { top, avail } = this.viewAt
-    this.#rows(this.out.columns || 80)
-    const rows = this.sentRows
-    if (!rows.length) return this.notice('No message of yours here yet', 2000)
-    // from the one gone to last, while it's on screen (near the end it can't be the top row); else
-    // from the top row; at the bottom, up: your last message first (even when it's on screen)
-    const j = this.jumpedTo
-    const at = j != null && j >= top && j < top + avail ? j : null
-    const r = dir < 0 ? (!this.scroll && at == null ? rows.at(-1) : rows.findLast((x) => x < (at ?? top))) : rows.find((x) => x > (at ?? top))
+    let { top } = this.viewAt
+    const { avail } = this.viewAt
+    const cols = this.out.columns || 80
+    let r
+    for (;;) {
+      this.#rows(cols)
+      const rows = this.sentRows
+      if (!rows.length && !this.#holes().length) return this.notice('No message of yours here yet', 2000)
+      // from the one gone to last, while it's on screen (near the end it can't be the top row); else
+      // from the top row; at the bottom, up: your last message first (even when it's on screen)
+      const j = this.jumpedTo
+      const at = j != null && j >= top && j < top + avail ? j : null
+      r = dir < 0 ? (!this.scroll && at == null ? rows.at(-1) : rows.findLast((x) => x < (at ?? top))) : rows.find((x) => x > (at ?? top))
+      // a part of the log not read yet between here and what was found (or past the last one) may hold one of yours: read it, look again
+      const from = dir < 0 && !this.scroll && at == null ? Infinity : (at ?? top)
+      const L = this.lazy
+      const holes = this.#holes().map((n) => ({ n, row: this.memo.start[n * L.size] }))
+      const hole = dir < 0 ? holes.findLast((h) => h.row + L.size <= from) : holes.find((h) => h.row >= from)
+      if (!hole || (r !== undefined && (dir < 0 ? r > hole.row : r < hole.row))) break
+      const d = this.#fill(hole.n)
+      if (hole.row < top) top += d
+    }
     if (r === undefined) {
       if (dir > 0) return (this.jumpedTo = null), this.scrollBy(-Infinity), this.notice('', 0)
       return this.notice(`Your first message · ${this.keyFor('next_message')} the next`, 2500)
@@ -1425,6 +1482,7 @@ export class UI {
     this.landed = r
     clearTimeout(this.landedTimer)
     this.landedTimer = setTimeout(() => ((this.landed = null), this.render()), 700).unref?.()
+    const rows = this.sentRows
     this.notice(`Your message ${rows.indexOf(r) + 1} of ${rows.length} · ${this.keyFor('prev_message')} before · ${this.keyFor('next_message')} after`, 3000)
   }
   // The wheel: a line per event when they come in a stream (a trackpad, a wheel spun fast), three for a
@@ -1442,16 +1500,24 @@ export class UI {
   }
 
   // Back to the normal screen, leaving the conversation in the terminal's scrollback.
+  // The conversation's last lines are left in the terminal (a long session's thousands of lines kept it
+  // scrolling for a while after quitting): the rest is in the session (/resume, heart --resume).
   leaveFullscreen() {
     if (!this.full) return
     this.full = false
-    this.out.write(MOUSE_OFF + '\x1b[?2004l\x1b[<u\x1b[?1049l' + this.log.join('\n').replace(/\n+$/, '') + '\n')
+    const keep = 300
+    const tail = this.log.slice(-(keep + 50)).filter((l) => l !== this.lazy?.ph) // (a long log: not all of it joined, only the end)
+    const lines = tail.join('\n').replace(/[\u2063\u2064]/g, '').replace(/\n+$/, '').split('\n')
+    const more = this.log.length - tail.length
+    const left = lines.length + more > keep ? `${c.faint(`… ${lines.length + more - keep} earlier lines in the session${this.sessionNumber?.() ? ` (heart --resume ${this.sessionNumber()})` : ''}`)}\n` : ''
+    this.out.write(MOUSE_OFF + '\x1b[?2004l\x1b[<u\x1b[?1049l' + left + lines.slice(-keep).join('\n') + '\n')
   }
 
   // After a theme change: what's on screen already, in the new colors (before/after: themeCodes()).
   recolor(before, after) {
     const swap = new Map(Object.keys(before).filter((k) => before[k] && before[k] !== after[k]).map((k) => [before[k], after[k]]))
     if (swap.size) {
+      this.fullLog()
       const re = new RegExp([...swap.keys()].map((x) => x.replace(/[[\]\\^$.|?*+()]/g, '\\$&')).join('|'), 'g')
       this.log = this.log.map((l) => l.replace(re, (m) => swap.get(m)))
       if (this.rl) this.rl.setPrompt(this.rl._prompt.replace(re, (m) => swap.get(m))) // the input's ♥, while it waits
@@ -1461,14 +1527,102 @@ export class UI {
     this.render()
   }
 
-  // Replaces the conversation on screen (resuming or rewinding a session).
-  setLog(lines) {
-    this.log = lines?.length ? markdownRows(lines) : ['']
+  // Replaces the conversation on screen (resuming or rewinding a session). lazy (sessions.js): the lines
+  // of parts not read yet are lazy.ph; they're read (lazy.load(n)) when the screen gets near them, or
+  // all of them with fullLog().
+  setLog(lines, lazy) {
+    this.lazy = lazy?.ph ? lazy : null
+    if (!lines?.length) this.log = ['']
+    else if (!this.lazy) this.log = markdownRows(lines)
+    else {
+      this.log = lines // (this very array: the session knows which parts it came from)
+      for (let a = 0; a < lines.length; ) {
+        let b = a
+        while (b < lines.length && lines[b] !== this.lazy.ph) b++
+        if (b > a) markdownRows(lines.slice(a, b)).forEach((l, k) => (lines[a + k] = l))
+        while (b < lines.length && lines[b] === this.lazy.ph) b++
+        a = b
+      }
+    }
     if (this.log.at(-1) !== '') this.log.push('')
     this.wrapped = []
+    this.memo = null
     this.scroll = 0
     this.tail = '\n\n'
     this.render()
+  }
+
+  // The parts of the log not read yet (their first line is lazy.ph): their numbers.
+  #holes() {
+    const L = this.lazy
+    const out = []
+    if (L) for (let n = 0; n * L.size < this.log.length; n++) if (this.log[n * L.size] === L.ph) out.push(n)
+    return out
+  }
+  // Reads part n into the log (its rows are drawn from the next #rows on).
+  #load(n) {
+    const L = this.lazy
+    const lines = markdownRows(L.load(n))
+    for (let k = 0; k < L.size; k++) this.log[n * L.size + k] = lines[k]
+  }
+  // Reads part n, and keeps what's on screen where it was: it grew above (or below) the rows shown, which isn't
+  // a new line at the bottom. Returns how many rows it added.
+  #fill(n) {
+    const L = this.lazy
+    const cols = this.out.columns || 80
+    const before = this.#rows(cols).length
+    const row0 = this.memo.start[n * L.size]
+    this.#load(n)
+    const d = this.#rows(cols).length - before
+    if (this.rowsWere) this.rowsWere += d
+    for (const e of this.sel ? [this.sel.a, this.sel.b] : []) if (e.row >= row0 + L.size) e.row += d
+    for (const k of ['jumpedTo', 'landed']) if (this[k] >= row0 + L.size) this[k] += d
+    return d
+  }
+  // All of the log, read (what a save of a changed log, a rewind or a fork needs); returns it.
+  fullLog() {
+    const holes = this.#holes()
+    if (holes.length) {
+      const cols = this.out.columns || 80
+      const before = this.#rows(cols).length
+      for (const n of holes) this.#load(n)
+      if (this.rowsWere) this.rowsWere += this.#rows(cols).length - before
+      this.sel = null
+      this.jumpedTo = this.landed = null
+    }
+    this.lazy = null
+    return this.log
+  }
+  // Before the frame: the parts the view will be on are read (never a blank screen where a part is).
+  #ensure(cols) {
+    if (!this.lazy) return
+    for (let guard = 0; guard < 6; guard++) {
+      const holes = this.#holes()
+      if (!holes.length) return void (this.lazy = null)
+      const total = this.#rows(cols).length
+      const avail = this.viewAt?.avail ?? (this.out.rows || 24)
+      const top = Math.max(0, total - avail - (this.scroll || 0)) // (Infinity: the top)
+      const n = holes.find((n) => this.memo.start[n * this.lazy.size] < top + avail && this.memo.start[n * this.lazy.size] + this.lazy.size > top)
+      if (n === undefined) return
+      this.#fill(n)
+    }
+  }
+  // After the frame is laid out: a part under the view that wasn't read (the estimate before it was a few rows off)
+  // is read and the frame drawn again (true); the one just above or below the view is read beside the work.
+  #prefetch(top, avail) {
+    const L = this.lazy
+    if (!L) return false
+    const holes = this.#holes()
+    const at = (n) => this.memo.start[n * L.size]
+    const under = holes.find((n) => at(n) < top + avail && at(n) + L.size > top)
+    if (under !== undefined) return this.#fill(under), true
+    const near = holes.find((n) => at(n) < top + avail + L.size && at(n) + L.size > top - L.size)
+    if (near !== undefined) this.prefetchTimer ??= setTimeout(() => {
+      this.prefetchTimer = null
+      const n = this.#holes().find((n) => this.memo?.start[n * L.size] !== undefined && n === near)
+      if (n !== undefined && this.lazy === L) (this.#fill(n), this.render())
+    }, 0).unref?.()
+    return false
   }
 
   // Wipes the conversation off the screen (full screen) or the terminal.
@@ -1476,31 +1630,110 @@ export class UI {
     this.tail = ''
     if (!this.full) return this.out.isTTY && this.out.write('\x1b[2J\x1b[3J\x1b[H')
     this.log = ['']
+    this.lazy = null
     this.sgr = {}
     this.wrapped = []
     this.scroll = 0
     this.render()
   }
 
+  // Everything written inside fn is the model's thinking: its first line (the header) and the rest are
+  // marked (a character in front of the line, TH and TB), so Alt+H can collapse them (#rows).
+  // head: fn starts the block (writes its header); else it goes on with one
+  thinkBlock(fn, head = true) {
+    const was = this.thinkMark
+    this.thinkMark = head ? TH : TB
+    try {
+      return fn()
+    } finally {
+      this.thinkMark = was
+    }
+  }
+
+  // Alt+H: all the thinking, shown or collapsed to a line each (past and future); remembered
+  toggleThinking(hide = !this.hideThinking) {
+    this.hideThinking = hide
+    this.onThinking?.(!hide)
+    this.render()
+  }
+
   // The conversation as screen rows (wrapped to the width; cached per line).
   // While it works, the step running spins its ● until its result; what it waits on between steps is
   // said once, by the spinner under the conversation.
+  // Kept from one frame to the next (this.memo): only from the first line that changed on is wrapped
+  // again, so a key typed in a conversation of 100,000 lines costs no more than in a short one. A part
+  // of the log not read yet (lazy: placeholder lines) is one blank row per line, until it's read (#fill).
   #rows(cols) {
-    if (this.wrapCols !== cols) [this.wrapped, this.wrapCols] = [[], cols]
-    const spin = this.timer && !this.asking ? c.brand(FRAMES[this.frame % FRAMES.length]) : null
-    let last = this.log.length - 1
-    while (last >= 0 && !this.log[last]) last--
-    const live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
-    const out = []
-    this.sentRows = [] // the rows your messages start on (Alt+, and Alt+.)
-    this.log.forEach((line, i) => {
-      if (i === live) return out.push(...wrapHang(line.replace('●', spin), cols), ...(this.liveOut ?? []).flatMap((l) => wrapHang(l, cols))) // not kept: it changes every frame (and its output so far under it)
+    if (this.wrapCols !== cols) [this.wrapped, this.wrapCols, this.memo] = [[], cols, null]
+    const hide = Boolean(this.full && this.hideThinking)
+    const m = this.memo?.hide === hide ? this.memo : (this.memo = { hide, lines: [], start: [], scan: [], rows: [], sent: [], live: -1 })
+    const spin = this.timer && !this.asking ? c.running(FRAMES[this.frame % FRAMES.length]) : null
+    const log = this.log
+    let last = log.length - 1
+    while (last >= 0 && !log[last]) last--
+    let live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
+    // from where the last frame's rows still hold: the first line that changed, back to where a step of
+    // the loop began (a thinking block is one), and to the live line (its row spins) and the block before it that this line may have joined
+    let from = 0
+    const kept = Math.min(m.lines.length, log.length)
+    while (from < kept && m.lines[from] === log[from]) from++
+    if (live >= 0) from = Math.min(from, live)
+    if (m.live >= 0) from = Math.min(from, m.live)
+    while (from > 0 && (m.start[from] === undefined || (m.scan[this.#stepBefore(m, from)] ?? -1) >= from)) from--
+    const out = m.rows
+    out.length = from < m.lines.length && m.start[from] !== undefined ? m.start[from] : from === 0 ? 0 : out.length
+    m.lines.length = m.start.length = m.scan.length = from
+    while (m.sent.length && m.sent.at(-1) >= out.length) m.sent.pop()
+    m.live = live
+    this.sentRows = m.sent // the rows your messages start on (Alt+, and Alt+.)
+    const ph = this.lazy?.ph
+    for (let i = from; i < log.length; i++) {
+      const line = log[i]
+      const ch = line.charCodeAt(0)
+      m.start[i] = out.length
+      if (ph && line === ph) {
+        // a part not read yet: a blank row per line (LOG_CHUNK of them), nothing wrapped
+        const end = Math.min(log.length, (Math.floor(i / this.lazy.size) + 1) * this.lazy.size)
+        for (; i < end; i++) (m.lines[i] = ph), out.push('')
+        i--
+        continue
+      }
+      m.lines[i] = line
+      const marked = ch === 0x2063 || ch === 0x2064
+      if (hide && ch === 0x2064) {
+        // a thinking block: its marked lines and the blank ones between, one line in their place
+        let j = i + 1
+        let n = 0
+        let end = i
+        while (j < log.length && (log[j].charCodeAt(0) === 0x2063 || !plainOf(log[j]).trim())) {
+          if (log[j].charCodeAt(0) === 0x2063) (n++, (end = j))
+          j++
+        }
+        const head = plainOf(line).slice(1).replace(/^\s*/, '')
+        const said = n ? `${n} line${n > 1 ? 's' : ''} hidden` : 'hidden'
+        if (i <= live && live <= end) live = -1
+        out.push(...wrapHang(c.faint(c.italic(`${head.replace(/ thinking.*$/, ' thinking')} (${said} · ${this.keyFor('toggle_thinking') || 'alt+h'})`)), cols))
+        for (let k = i + 1; k <= end; k++) m.lines[k] = log[k]
+        m.scan[i] = j // where it stopped looking: a line written there later may belong to it
+        i = end
+        continue
+      }
+      if (hide && ch === 0x2063) continue // (a block's body whose header is gone)
+      if (i === live) {
+        out.push(...wrapHang(line.replace('●', spin), cols), ...(this.liveOut ?? []).flatMap((l) => wrapHang(l, cols))) // not kept: it changes every frame (and its output so far under it)
+        continue
+      }
       const w = this.wrapped[i]
-      if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(line, cols), sent: /^♥ \S/.test(plainOf(line)) } // at spaces, wrapped rows under the text
-      if (this.wrapped[i].sent) this.sentRows.push(out.length)
-      out.push(...this.wrapped[i].rows)
-    })
+      if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(marked ? line.slice(1) : line, cols), sent: /^♥ \S/.test(plainOf(line)) } // at spaces, wrapped rows under the text
+      if (this.wrapped[i].sent) m.sent.push(out.length)
+      for (const r of this.wrapped[i].rows) out.push(r)
+    }
     return out
+  }
+  // the step of the loop before line i (a thinking block's first line when i is inside or just after one)
+  #stepBefore(m, i) {
+    while (--i >= 0 && m.start[i] === undefined);
+    return i
   }
 
   // Layout, top to bottom: header · conversation · spinner/menu · rule · input · rule · status bar.
@@ -1543,7 +1776,23 @@ export class UI {
       const what = plainOf(status).split(' › ')[0]
       const tail = [...extra, timer].filter(Boolean).join(' · ')
       const room = Math.max(10, cols - 3 - width(tail) - (tail ? 3 : 0))
-      bottom.push(fit(`${c.brand(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: one empty row (below)
+      bottom.push(fit(`${c.running(FRAMES[this.frame % FRAMES.length])} ${c.muted(width(what) > room ? `${fit(what, room - 1)}…` : what)}${tail ? c.faint(` · ${tail}`) : ''}`, cols)) // apart from the conversation above it: one empty row (below)
+    }
+    // the orchestrator's jobs at work: a line each (its number, kind and size, model, what it's doing, how
+    // long, how many steps, tokens, cost), the newest few when there are many
+    if (this.jobs.size && !this.asking) {
+      const all = [...this.jobs.values()]
+      const shown = all.slice(-5)
+      bottom.push(fit(`  ${c.warn(c.bold('Jobs at work'))}`, cols))
+      if (all.length > shown.length) bottom.push(c.faint(`    … ${all.length - shown.length} more (${this.keyFor('show_jobs') || '/jobs'})`))
+      for (const j of shown) {
+        const tag = `${j.kind}·${['small', 'medium', 'big', 'hardest'][Math.min(j.level, 3)]}`
+        const nums = this.jobNumbers?.(j) ?? ''
+        const room = Math.max(10, cols - 8 - width(tag) - width(j.model ?? '') - width(nums) - 8)
+        const now = j.now ? (width(j.now) > room ? `${fit(j.now, room - 1)}…` : j.now) : 'starting'
+        bottom.push(fit(`  ${c.job(`#${j.n}`)} ${tag}  ${c.info(modelName(j.provider, j.model))}  ${c.running(FRAMES[this.frame % FRAMES.length])} ${now}  ${c.faint(nums)}`, cols)) // its spinner turns with the main one
+      }
+      bottom.push(fit(`  ${c.faint(`${all.length} job${all.length === 1 ? '' : 's'} · ${this.keyFor('show_jobs') || '/jobs'} all of them`)}`, cols))
     }
     // scrolled up: how far, and the keys for getting around (what doesn't fit goes: the words, then the last key)
     const held = () => {
@@ -1604,21 +1853,23 @@ export class UI {
     const inputTop = rows - below.length - inputRows + 1 // first row of the input
     // between the conversation and what's under it: the conversation's own empty rows at its end, two at
     // most; one while it works (above the spinner)
+    this.#ensure(cols)
     const all = this.#rows(cols)
     let blank = 0
     while (blank < all.length && !plainOf(all[all.length - 1 - blank]).trim()) blank++
-    all.length -= blank
+    const total = all.length - blank // (the rows themselves stay: they're kept for the next frame)
     const gap = this.timer && !this.asking ? 1 : Math.min(blank, 2)
     bottom.unshift(...Array(gap).fill('')) // (the rows counted in bottom before this move down by gap)
     const avail = Math.max(0, inputTop - 1 - bottom.length - head.length)
     // scrolled up: what you're reading stays put while new lines come in below (back at the bottom: it follows again)
-    if (this.scroll && this.rowsWere && this.rowsCols === cols && all.length > this.rowsWere) this.scroll += all.length - this.rowsWere
-    ;[this.rowsWere, this.rowsCols] = [all.length, cols]
-    if (this.landTop != null) (this.scroll = Math.max(0, all.length - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
-    this.scroll = Math.min(this.scroll, Math.max(0, all.length - avail))
+    if (this.scroll && this.rowsWere && this.rowsCols === cols && total > this.rowsWere) this.scroll += total - this.rowsWere
+    ;[this.rowsWere, this.rowsCols] = [total, cols]
+    if (this.landTop != null) (this.scroll = Math.max(0, total - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
+    this.scroll = Math.min(this.scroll, Math.max(0, total - avail))
     if (belowAt >= 0) bottom[belowAt + gap] = this.scroll ? held() : '' // all of it fits after all: no "lines below"
-    const top = Math.max(0, all.length - avail - this.scroll)
-    const view = all.slice(top, top + avail)
+    const top = Math.max(0, total - avail - this.scroll)
+    const view = all.slice(top, Math.min(total, top + avail))
+    if (this.#prefetch(top, avail)) return this.render() // a part was read under the view: drawn again
     this.viewAt = { top, first: head.length, avail, count: view.length } // where the conversation is, for the mouse
     this.queueAt = new Map(queueRows.map(([k, what]) => [head.length + avail + gap + k + 1, what])) // the queue's rows on screen, for a click
     if (this.landed != null && view[this.landed - top] !== undefined) view[this.landed - top] = highlight(view[this.landed - top], 0, Infinity) // the message Alt+, or Alt+. went to
@@ -1655,7 +1906,7 @@ export class UI {
       put(r + 1, i < 0 ? head[r] : i < avail ? (view[i] ?? '') : bottom[i - avail])
     }
     // the input and what's under it, every time: readline clears from the cursor down on its own (Enter)
-    const marked = (line) => [...(this.pastes ?? []), ...(this.pasteShow ? [this.pasteShow] : [])].reduce((l, k) => l.split(k).join(c.select(k)), line) // a paste's label stands out
+    const marked = (line) => [...(this.pastes?.keys() ?? []), ...(this.pasteShow ? [this.pasteShow] : [])].reduce((l, k) => l.split(k).join(c.select(k)), line) // a paste's label stands out
     box.forEach((line, i) => put(inputTop + i, marked(line), true))
     below.forEach((line, i) => put(inputTop + inputRows + i, line, true))
     ;[this.frame0, this.frameOverlay, this.frameSize] = [frame, overlay, `${rows}x${cols}`]
@@ -1738,7 +1989,7 @@ export class UI {
       }
       if (key.name === 'backspace' && !key.meta && !this.pasting && !this.menu.pick && this.pastes?.size) {
         const before = rl.line.slice(0, rl.cursor)
-        const label = [...this.pastes].find((l) => before.endsWith(l))
+        const label = [...this.pastes.keys()].find((l) => before.endsWith(l))
         if (label) {
           rl.line = before.slice(0, -label.length) + rl.line.slice(rl.cursor)
           rl.cursor -= label.length
@@ -1776,7 +2027,9 @@ export class UI {
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
       // In a multi-select: Alt+A ticks all, Alt+N unticks all (before Alt+A sends and Alt+N switches tabs)
       if (this.menu.pick?.multi && key.meta && (key.name === 'a' || key.name === 'n')) {
-        for (const x of this.menu.pick.items) if (!x.only) x.checked = key.name === 'a'
+        // with a filter typed: the ones it shows ("uncensored", Alt+A: all of those)
+        const shown = this.rl.line ? new Set(this.menu.items.filter((r) => r.item).map((r) => r.item)) : null
+        for (const x of this.menu.pick.items) if (!x.only && (!shown || shown.has(x))) x.checked = key.name === 'a'
         return this.refreshMenu()
       }
       // Option+← sends what Alt+B does in many terminals (Esc b): with text in the box, it's the word jump
@@ -1841,11 +2094,14 @@ export class UI {
       }
       if (m.pick) {
         // groups that fold (pick's fold): Enter or Space on a header opens or shuts it, → opens, ← shuts
-        // (← on an item: its group); not while a filter is typed (everything matching is open then)
-        const g = m.pick.folded && !rl.line && (it?.header ? it.group : key.name === 'left' && it?.item?.group)
-        if (g && (it.header ? ['return', 'space', 'left', 'right'] : ['left']).includes(key.name)) {
-          const shut = key.name === 'left' || (key.name !== 'right' && !m.pick.folded.has(g))
-          shut ? m.pick.folded.add(g) : m.pick.folded.delete(g)
+        // (← on an item: its group). With a filter typed (all that matches open at first): Enter or
+        // Space on a header (←→ move in the filter), kept until the filter changes
+        const typed = Boolean(rl.line)
+        const set = typed ? (m.pick.filterShut ??= new Set()) : m.pick.folded
+        const g = m.pick.folded && (it?.header ? it.group : !typed && key.name === 'left' && it?.item?.group)
+        if (g && (it.header ? (typed ? ['return', 'space'] : ['return', 'space', 'left', 'right']) : ['left']).includes(key.name)) {
+          const shut = key.name === 'left' || (key.name !== 'right' && !set.has(g))
+          shut ? set.add(g) : set.delete(g)
           if (!it.header) m.items = [{ header: true, group: g }] // land on its header (refreshMenu keeps a group's header chosen)
           m.sel = it.header ? m.sel : 0
           return this.refreshMenu()
@@ -1871,11 +2127,11 @@ export class UI {
         }
         if (key.name === 'up' || key.name === 'down') return this.#move(key.name === 'up' ? -1 : 1)
         if (key.name === 'tab') return
-        if (m.pick.multi && key.name === 'space' && it && !it.item.only) {
-          it.item.checked = !it.item.checked // Space ticks; Enter takes the ticked ones; Alt+A/N all/none (handled earlier, before tab shortcuts)
+        if (m.pick.multi && key.name === 'space' && it && !it.item?.only) {
+          if (it.item) it.item.checked = !it.item.checked // Space ticks (on a group's name with a filter typed: nothing); Enter takes the ticked ones; Alt+A/N all/none (handled earlier, before tab shortcuts)
           return this.refreshMenu()
         }
-        if (key.name === 'escape' || (key.name === 'return' && it)) {
+        if (key.name === 'escape' || (key.name === 'return' && it?.item)) { // Enter on a group's name (a filter typed): nothing
           const ticked = m.pick.items.filter((x) => x.checked)
           m.pick.chosen = key.name !== 'return' ? null : m.pick.multi ? (ticked.length && !it.item.only ? ticked : [it.item]) : it.item // only: an entry that stands alone (Enter on it takes just it)
           if (m.pick.chosen && m.pick.multi) m.pick.chosen.cursor = it.item // the line Enter was pressed on (the caller may ask: just it, or the ticked ones)
@@ -1922,6 +2178,17 @@ export class UI {
       write(s, key)
       if (m.on) this.refreshMenu()
       else this.render()
+    }
+    // a bug in a key's handling: logged and said, and the keys keep coming (a throw here ends readline's
+    // reading of keys for good: the screen froze)
+    const keyed = rl._ttyWrite
+    rl._ttyWrite = (s, key) => {
+      try {
+        return keyed(s, key)
+      } catch (e) {
+        log('crash', e.stack)
+        this.warn(`HeartCode hit an error of its own and carried on: ${e.message} (the whole of it is in the errors log)`)
+      }
     }
   }
 
@@ -2051,12 +2318,20 @@ export class UI {
     return this.menu.on ? this.refreshMenu() : this.render()
   }
 
-  // A paste of more than 5 lines (or 2000 characters) is saved to a file (~/.heart/outputs/pastes, which
-  // the model reads without asking) and the box shows "[Pasted 985 lines: <file>]": the message carries
-  // that, the model reads the file. Backspace right after one takes it whole. Not saved: the text, as is.
+  // A paste of more than 5 lines (or 2000 characters) shows as "[Pasted 985 lines]" in the box and goes in
+  // whole when sent: the model has it at once. One too big for a message (over 200,000 characters) is
+  // saved to a file instead (~/.heart/outputs/pastes, which the model reads without asking) and the label
+  // names it. Backspace right after a label takes it whole.
   #pasteLabel(text) {
     const n = text.split('\n').length
     if (n <= 5 && text.length <= 2000) return text
+    const what = n > 1 ? `${n} lines` : `${text.length} characters`
+    if (text.length <= 200_000) {
+      let label = `[Pasted ${what}]`
+      for (let k = 2; this.pastes?.has(label); k++) label = `[Pasted ${what} #${k}]`
+      ;(this.pastes ??= new Map()).set(label, text)
+      return label
+    }
     let file
     try {
       const dir = path.join(HOME, 'outputs', 'pastes')
@@ -2072,9 +2347,15 @@ export class UI {
     }
     const home = os.homedir()
     const shown = file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file // ~/… : the model's read_file takes it
-    const label = `[Pasted ${n > 1 ? `${n} lines` : `${text.length} characters`}: ${shown}]`
-    ;(this.pastes ??= new Set()).add(label)
+    const label = `[Pasted ${what}: ${shown}]`
+    ;(this.pastes ??= new Map()).set(label, null)
     return label
+  }
+
+  // A message with its paste labels swapped for the pasted text (the box and the conversation keep the labels)
+  unpaste(line) {
+    for (const [label, text] of this.pastes ?? []) if (text && line?.includes(label)) line = line.split(label).join(text)
+    return line
   }
 
   // Commands and @files suggested while the model works (type-ahead), the same menu as at the prompt.
@@ -2106,6 +2387,11 @@ export class UI {
         return this.onPanel?.()
       case 'show_plan':
         return this.showPlan()
+      case 'toggle_thinking':
+        this.toggleThinking()
+        return this.notice(this.hideThinking ? `Thinking hidden · ${this.keyFor('toggle_thinking') || 'alt+h'} shows it` : 'Thinking shown', 2500)
+      case 'show_jobs':
+        return this.onJobs?.() ?? this.notice('No jobs: the orchestrator gives them out', 2500)
       case 'stop':
         return this.asking ? undefined : this.onEscape?.()
       case 'cycle_permissions':
@@ -2322,6 +2608,7 @@ export class UI {
     if (!m.on || !this.rl) return
     const line = this.rl.line
     if (m.pick) {
+      if (line !== m.pick.typed) m.pick.filterShut?.clear() // a new filter: all it matches open
       const was = m.items[m.sel]?.item
       const wasGroup = m.items[m.sel]?.header && m.items[m.sel].group
       m.items = pickView(m.pick.items, line, m.pick)
@@ -2643,7 +2930,7 @@ export class UI {
   async confirm(question, kind = 'edit') {
     if (kind === 'read' && this.permission === 'plan') return true
     const mode = this.permission === 'plan' ? (this.beforePlan ?? 'ask') : this.permission
-    if (mode === 'all' || (mode === 'commands' && kind === 'edit')) return true // runs everything: never asks, setup files too; otherwise setup is always asked (tools.js SETUP_FILES)
+    if (!asks(mode, this.overrides, kind)) return true // the level's switches, and the user's changes to them (permissions.js); setup files: asked unless it runs everything (tools.js SETUP_FILES)
     if (this.full) {
       this.askAbout = true // the dialog shows what it's about (the diff, the command) above the choices
       try {
@@ -2685,6 +2972,10 @@ export class UI {
     const parts = s.replace(/\r/g, '').split('\n')
     parts.forEach((part, k) => {
       if (k) this.log.push(sgrPrefix(this.sgr))
+      if (this.thinkMark && part.trim() && !plainOf(this.log.at(-1)).trim()) {
+        this.log[this.log.length - 1] = this.thinkMark + this.log.at(-1)
+        this.thinkMark = TB
+      }
       this.log[this.log.length - 1] += part
       this.sgr = sgrState(this.sgr, part)
     })
@@ -2704,7 +2995,7 @@ export class UI {
   }
   unmark(m, title) {
     if (this.log !== m.log || this.log.length <= m.at || !this.log[m.at].startsWith(m.base)) return this.render()
-    const text = [this.log[m.at].slice(m.base.length), ...this.log.slice(m.at + 1)].join('\n').replace(/^(\s*\n)+|\s+$/g, '')
+    const text = [this.log[m.at].slice(m.base.length), ...this.log.slice(m.at + 1)].join('\n').replace(/[\u2063\u2064]/g, '').replace(/^(\s*\n)+|\s+$/g, '')
     this.log.length = m.at + 1
     this.log[m.at] = m.base
     Object.assign(this, { tail: m.tail, sgr: m.sgr })
@@ -2823,13 +3114,17 @@ export class UI {
     const who = st.who ? c.faint(` · ${st.who}`) : ''
     const items = st.items
     const running = items.find((i) => !i.done)
-    const icon = (x) => (running ? c.accent('●') : !x.ok ? c.err('✗') : x.refused ? c.warn('⊘') : x.none ? c.faint('✓') : c.ok('✓'))
+    const icon = (x) => (running ? c.running('●') : !x.ok ? c.err('✗') : x.refused ? c.warn('⊘') : x.none ? c.faint('✓') : c.ok('✓'))
     const words = (x) => (x.texts.length ? x.texts.join(' · ') : '')
     if (items.length === 1) {
       const x = items[0]
       const said = words(x)
       const paint = !x.ok ? c.err : x.refused ? c.warn : c.faint
-      return [`${pad}${icon(x)} ${(x.ok ? c.accent : c.err)(c.bold(name))}${x.detail ? ` ${c.info(x.detail)}` : ''}${st.count > 1 ? c.faint(` ×${st.count}`) : ''}${said && !running ? paint(` · ${said}`) : ''}${who}`]
+      // one row: a long detail (a command) is cut so the rest (its result, the model's name) stays on it
+      const rest = width(`${pad}  ${name} `) + width(plainOf(who)) + (said && !running ? width(` · ${said}`) : 0) + (st.count > 1 ? 4 : 0)
+      const room = Math.max(20, (this.out.columns || 100) - 2 - rest)
+      const detail = x.detail && width(x.detail) > room ? `${fit(x.detail.replace(/\s+/g, ' '), room - 1)}…` : x.detail
+      return [`${pad}${icon(x)} ${(running || x.ok ? c.accent : c.err)(c.bold(name))}${detail ? ` ${c.info(detail)}` : ''}${st.count > 1 ? c.faint(` ×${st.count}`) : ''}${said && !running ? paint(` · ${said}`) : ''}${who}`]
     }
     // a group: how many, what they got in all; then what each was at, on one row
     const [verb, one, many, doing] = GROUPS[st.name]
@@ -2874,7 +3169,7 @@ export class UI {
     const tick = () => {
       this.frame++
       if (this.full) this.render()
-      else this.out.write(`\r\x1b[K${c.magenta(FRAMES[i++ % FRAMES.length])} ${c.dim(this.#label())}`)
+      else this.out.write(`\r\x1b[K${c.running(FRAMES[i++ % FRAMES.length])} ${c.dim(this.#label())}`)
     }
     this.timer = setInterval(tick, 80)
     tick()

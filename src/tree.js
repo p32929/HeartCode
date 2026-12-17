@@ -10,6 +10,7 @@
 // ponytail: each branch is stored whole (shared messages repeated); fine for chats of a few MB.
 import fs from 'node:fs'
 import path from 'node:path'
+import { sliceLog, unreadBranches } from './sessions.js'
 
 const STATE = ['messages', 'history', 'turns', 'epoch', 'snapshots', 'sentNotes', 'todos', 'log']
 export const turnKey = (t) => t.id ?? `${t.at}\0${t.task}`
@@ -25,14 +26,16 @@ const common = (a, b) => {
 const read = (root, rel) => {
   try {
     return fs.readFileSync(path.resolve(root, rel), 'utf8')
-  } catch {
-    return null
+  } catch (e) {
+    return e.code === 'ENOENT' ? null : undefined // null: not there; undefined: not known (a folder, too big to read)
   }
 }
 const changed = (turns) => [...new Set(turns.flatMap((t) => Object.keys(t.files ?? {})))]
 
 // The files a branch changed, as they are on disk now (the branch you're on owns the disk).
-const tipNow = (chat) => Object.fromEntries(changed(chat.turns).map((rel) => [rel, read(chat.root, rel)]))
+// A binary file (an APK, an image) isn't kept: as text it can't be put back, and it made sessions of
+// hundreds of MB; nor one that can't be read: not known, so it's left alone, not deleted.
+const tipNow = (chat) => Object.fromEntries(changed(chat.turns).map((rel) => [rel, read(chat.root, rel)]).filter(([, t]) => t !== undefined && !t?.includes('\0')))
 
 // A file as it was on a branch after its first `keep` messages: as it was before the next message
 // that changed it, else as the branch left it. undefined: not known.
@@ -51,7 +54,7 @@ function cut(state, keep) {
     snapshots = snapshots.slice(0, t.epoch ?? 0)
     epoch = t.epoch ?? 0
   }
-  return { ...state, messages: t.msgIndex ? (messages?.slice(0, t.msgIndex) ?? null) : null, history: history.slice(0, t.histIndex), turns: state.turns.slice(0, keep), log: (state.log ?? []).slice(0, t.logIndex), sentNotes: [], epoch, snapshots, todos: [] }
+  return { ...state, messages: t.msgIndex ? (messages?.slice(0, t.msgIndex) ?? null) : null, history: history.slice(0, t.histIndex), turns: state.turns.slice(0, keep), log: sliceLog(state.log ?? [], t.logIndex), sentNotes: [], epoch, snapshots, todos: [] }
 }
 
 // Every branch as { turns, branch (null: the one you're on) }.
@@ -101,11 +104,16 @@ export function treeItems(chat, ago = (x) => x) {
 export function stash(chat) {
   if (!chat.turns.length) return
   const keys = keysOf(chat.turns)
-  const kept = chat.branches ?? []
-  if (kept.some((b) => isPrefix(keys, keysOf(b.state.turns)))) return
+  const unread = unreadBranches(chat) // not read in (/tree reads them): this one is added beside them, not compared with them
+  const kept = unread ?? chat.branches ?? []
+  if (!unread && kept.some((b) => isPrefix(keys, keysOf(b.state.turns)))) return
+  const branch = { id: Math.random().toString(36).slice(2, 8), left: new Date().toISOString(), state: branchState(chat), tip: tipNow(chat) }
+  if (unread) return void unread.push(branch)
   chat.branches = kept.filter((b) => !isPrefix(keysOf(b.state.turns), keys)) // ones it grew from
-  chat.branches.push({ id: Math.random().toString(36).slice(2, 8), left: new Date().toISOString(), state: structuredClone(stateOf(chat)), tip: tipNow(chat) })
+  chat.branches.push(branch)
 }
+// The state to keep: copied, but the log and the old conversations (big, and never changed once made) are shared, not read or cloned
+const branchState = (chat) => ({ ...structuredClone(Object.fromEntries(STATE.filter((k) => k !== 'log' && k !== 'snapshots').map((k) => [k, chat[k]]))), log: chat.log, snapshots: chat.snapshots?.slice() })
 
 // The files going to (branch, keep) changes, with what each becomes: [[rel, text | null]], and
 // the ones whose content isn't known (a branch saved without them).
@@ -130,15 +138,16 @@ export const leaving = (chat, branch, keep) => chat.turns.length - common(keysOf
 // Goes to the point after the first `keep` messages of `branch` (null: the one you're on). The
 // branch you leave is kept. code: the files follow. Returns { left: the messages only the branch
 // you left had (for a summary) with its state, files: the files written }.
-export function move(chat, branch, keep, { code = true } = {}) {
+export function move(chat, branch, keep, { code = true, left: wantLeft = false } = {}) {
   const target = branch ? branch.state : stateOf(chat)
   const theirs = keysOf(target.turns.slice(0, keep))
   const c = common(keysOf(chat.turns), theirs)
-  const left = { state: structuredClone(stateOf(chat)), from: c, turns: chat.turns.slice(c) }
+  const left = wantLeft ? { state: structuredClone(stateOf(chat)), from: c, turns: chat.turns.slice(c) } : null // (for a summary: /tree)
   const { plan } = code ? codePlan(chat, branch, keep) : { plan: [] }
   stash(chat) // before anything is written: it keeps the files as they are now
   if (branch && keep === target.turns.length) chat.branches = chat.branches.filter((b) => b !== branch) // you're on it now
-  Object.assign(chat, structuredClone(cut(target, keep)))
+  const now = cut(target, keep)
+  Object.assign(chat, structuredClone({ ...now, log: 0, snapshots: 0 }), { log: now.log === target.log ? now.log.slice() : now.log, snapshots: now.snapshots?.slice() })
   for (const [rel, text] of plan) {
     const abs = path.resolve(chat.root, rel)
     if (text === null) fs.rmSync(abs, { force: true })

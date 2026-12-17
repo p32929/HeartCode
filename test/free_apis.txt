@@ -1,0 +1,11 @@
+# The free providers the tests used to call for real (no key needed). Only a saved list now: nothing reads
+# this file. The tests talk to the scripted fake server (test/fake.mjs). Format: name | base URL | models
+apiaifree | https://api.apiaifree.com/v1 | free-ai
+apillmfree | https://api.apillmfree.com/v1 | free-ai
+freekeyaiapi | https://api.freekeyaiapi.com/v1 | free-ai
+flm | https://flm.stonech.at/v1 | auto
+vireonix | https://vireonix.ai/v1 | auto
+blockrun | https://blockrun.ai/api/v1 | nvidia/nemotron-3.5-lightning, nvidia/nemotron-3-super-120b
+grexlabs | https://www.grexlabs.in/api/v1 | nvidia/nemotron-3-ultra-550b:free, inclusionai/ling-3.2-flash:free
+murakumo | https://api.murakumo.cloud/v1 | murakumo/free
+ovh | https://oai.endpoints.kepler.ai.cloud.ovh.net/v1 | Qwen3.6-27B

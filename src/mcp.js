@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url'
 import { HOME, readJson, readConfig, writeJson, VERSION } from './config.js'
 import { log } from './log.js'
 import { spawnCmd, killTree } from './spawn.js'
+import { rely } from './guard.js'
 import { savedToken, signIn, hasToken } from './oauth.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 
@@ -155,7 +156,7 @@ class Server {
     const { command, args = [], env = {} } = this.cfg
     log('mcp', `starting ${this.name}: ${command} ${args.join(' ')}`)
     const cwd = this.cfg.scratchCwd ? scratchDir(this.root, this.name) : (this.root ?? undefined) // in the project, so a relative path in its config works; a browser gets a scratch dir instead
-    const child = (this.child = spawnCmd(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' }))
+    const child = (this.child = rely(spawnCmd(command, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' })))
     let buf = ''
     child.stdout.setEncoding('utf8') // a character split between two chunks stays whole
     child.stdout.on('data', (d) => {

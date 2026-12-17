@@ -573,6 +573,9 @@
   .sw input:checked + i::after { transform: translateX(16px); }
   .sw input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+  .switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 16px; margin-top: 12px; }
+  .switches .sw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .switches select { width: auto; }
   /* choices as cards (permissions, colors) */
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .choices.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -602,10 +605,20 @@
   .mt-actions .seg label { padding: 0 11px; font-size: 12.5px; }
   .mt-sets { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 18px 4px; } /* with the filters below: one toolbar, 8px between its two lines */
   .mt-mode-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .colors { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; align-items: center; }
+  .colors label.color { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+  .colors input[type=color] { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+  .colors label.own span { font-weight: 600; }
+  .colors label.own span::after { content: ' •'; color: var(--accent); }
+  .mt-pick { display: inline-flex; align-items: center; gap: 4px; height: 34px; }
+  .mt-pick b { font-weight: 600; white-space: nowrap; }
+  .mt-pick button { padding: 0 6px; min-height: 0; height: 22px; }
   .mt-set { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .mt-setl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
   .mt-setl .icon { width: 14px; height: 14px; color: var(--faint); }
   .mt-sets.few .mt-setl .lt { display: inline !important; } /* only the time limits: room for their names */
+  @media (max-width: 2299px) { .mt-sets.folder .mt-setl .lt { display: none; } }
+  @media (max-width: 1400px) { .mt-sets.folder .mt-setc select { padding-left: 8px; padding-right: 24px; background-position: right 6px center; } .mt-sets.folder .mt-setl { gap: 3px; } } /* with the folder's mode and picks too: the icons only (each says what it is on hover), so it stays one line */
   .mt-div { width: 1px; height: 22px; background: var(--line-strong); margin: 0 4px; } /* between the fail-over settings and the helpers' */
   .mt-mode-sets .h-order select { height: 34px; }
   .mt-mode-sets .seg { height: 34px; }
@@ -1011,11 +1024,13 @@
           <h2>Permissions</h2>
           <p class="sub">What HeartCode may do without asking first. <span class="mono">Shift+Tab</span> in HeartCode switches between these too.</p>
           <div class="choices three" id="g-perm"></div>
+          <div class="switches" id="g-switches" role="group" aria-label="Ask before each kind of action"></div>
         </div>
         <div class="card">
           <h2>Terminal colors</h2>
-          <p class="sub">Custom colors on top of one: theme.json in <a href="#files">Advanced → Files</a>.</p>
+          <p class="sub">A theme, then any color of it your own (HeartCode takes it at once).</p>
           <div class="choices four" id="g-theme"></div>
+          <div class="colors" id="g-colors"></div>
         </div>
         <div class="card">
           <h2>Behavior</h2>
@@ -1134,7 +1149,7 @@
           <h2>Export</h2>
           <p class="muted">What goes in the file:</p>
           <div id="x-parts"></div>
-          <label class="opt"><div class="t"><b>Include API keys</b><span>Off: providers come without their keys, and MCP servers without their env and headers (they often hold tokens too). On: the file works at once on the other computer, but anyone with it has your keys.</span></div><span class="sw"><input type="checkbox" id="x-keys"><i></i></span></label>
+          <label class="opt"><div class="t"><b>Include API keys</b><span>Off: no keys in the file (providers, and the env and headers of MCP servers). On: they go in as they are. <b style="color:var(--err)">The file holds your secrets: keep it private.</b></span></div><span class="sw"><input type="checkbox" id="x-keys"><i></i></span></label>
           <div class="actions"><button class="primary" id="x-go" type="button">Export to a file</button></div>
         </div>
         <div class="card">
@@ -1143,6 +1158,7 @@
           <input type="file" id="i-file" accept=".json,application/json" hidden>
           <div class="row" style="align-items:center;gap:10px"><button id="i-pick" type="button">Choose a file…</button><span class="muted mono" id="i-name"></span></div>
           <div id="i-parts"></div>
+          <label class="opt" id="i-keys-row" hidden><div class="t"><b>Import API keys <span id="i-keys-n"></span></b><span>Off: the file's keys are left out, and the keys you have stay.</span></div><span class="sw"><input type="checkbox" id="i-keys" checked><i></i></span></label>
           <div class="hint" id="i-note"></div>
           <div class="actions"><button class="primary" id="i-go" type="button" disabled>Import</button></div>
         </div>
@@ -1689,22 +1705,31 @@ const MOVE_PARTS = [
   ['mcp', 'MCP servers', 'the servers you added'],
   ['skills', 'Skills', 'your own skills and their files'],
   ['prompts', 'Prompt changes', 'your changes to HeartCode\'s prompts (System prompt)'],
+  ['tests', 'Test results', 'each model\'s last test (Works?), as old as it is: the newer one stays on import'],
+  ['profiles', 'Model profiles', 'what each model can do as tested or set (tools, images, window, quirks), for sorting and showing them the same'],
+  ['records', 'Track record', 'how each model did in real work: it orders the models that take over'],
+  ['lists', 'Fetched model lists', 'each provider\'s list with prices and sizes, so nothing has to be loaded again (large)'],
 ]
 const movePick = { x: new Set(['providers', 'models']), i: new Set() }
 let importing = null // { name, data }
+// the secrets in a settings file: providers' keys, MCP servers' env and header values
+const keysIn = (d) => { const n = (o) => Object.values(o && typeof o === 'object' ? o : {}).filter((v) => typeof v === 'string' && v.trim() && !v.includes('…')).length; return Object.values(d.providers ?? {}).filter((p) => typeof p?.apiKey === 'string' && p.apiKey.trim() && !p.apiKey.includes('…')).length + Object.values(d.mcp ?? {}).reduce((t, s) => t + n(s?.env) + n(s?.headers), 0) }
 const partRows = (side, counts) => MOVE_PARTS.map(([k, label, desc]) => h('label', { className: 'opt' },
-  h('div', { className: 't' }, h('b', { textContent: `${label}${counts[k] != null ? ` (${counts[k]})` : ''}` }), h('span', { textContent: desc })),
+  h('div', { className: 't' }, h('b', { textContent: `${label}${counts[k] != null && !(side === 'x' && ['profiles', 'records'].includes(k)) ? ` (${counts[k]})` : ''}` }), h('span', { textContent: desc })),
   h('span', { className: 'sw' }, h('input', { type: 'checkbox', checked: movePick[side].has(k), disabled: !counts[k], onchange: (e) => (e.target.checked ? movePick[side].add(k) : movePick[side].delete(k), drawMove()) }), h('i'))))
 function drawMove() {
   if (!S) return
-  const mine = { providers: S.providers.length, models: S.order.length, mcp: S.mcp.filter((x) => x.from === 'yours').length, skills: S.skills.filter((x) => x.mine).length, prompts: S.prompts.filter((x) => x.changed).length }
+  const mine = { providers: S.providers.length, models: S.order.length, mcp: S.mcp.filter((x) => x.from === 'yours').length, skills: S.skills.filter((x) => x.mine).length, prompts: S.prompts.filter((x) => x.changed).length, tests: Object.keys(TRIES).filter((k) => TRIES[k]?.at).length, profiles: S.order.length ? 1 : 0, records: S.order.length ? 1 : 0, lists: Object.values(MODELS).filter((m) => m.list?.length).length }
   for (const k of movePick.x) if (!mine[k]) movePick.x.delete(k)
   put($('x-parts'), partRows('x', mine))
   $('x-go').disabled = !movePick.x.size
   const d = importing?.data
-  const theirs = d ? { providers: Object.keys(d.providers ?? {}).length, models: d.models?.list?.length, mcp: Object.keys(d.mcp ?? {}).length, skills: Object.keys(d.skills ?? {}).length, prompts: Object.values(d.prompts ?? {}).reduce((n, x) => n + Object.keys(x).length, 0) } : {}
+  const theirs = d ? { providers: Object.keys(d.providers ?? {}).length, models: d.models?.list?.length, mcp: Object.keys(d.mcp ?? {}).length, skills: Object.keys(d.skills ?? {}).length, prompts: Object.values(d.prompts ?? {}).reduce((n, x) => n + Object.keys(x).length, 0), tests: Object.keys(d.tests ?? {}).length, profiles: Object.keys(d.profiles ?? {}).length, records: Object.keys(d.records ?? {}).length, lists: Object.keys(d.lists ?? {}).length } : {}
   put($('i-parts'), d ? partRows('i', theirs) : [])
   $('i-go').disabled = !movePick.i.size
+  const nk = d ? keysIn(d) : 0
+  $('i-keys-row').hidden = !nk
+  $('i-keys-n').textContent = nk ? `(${nk} in the file)` : ''
   const clis = Object.entries(d?.providers ?? {}).filter(([, p]) => /^cli:\/\//i.test(p.baseUrl ?? '')).map(([n, p]) => ({ n, id: /^cli:\/\/([^/]+)/i.exec(p.baseUrl)[1] }))
   const missing = CLIS ? clis.filter((x) => !CLIS.find((k) => k.id === x.id)?.installed).map((x) => x.n) : []
   $('i-note').textContent = !d ? '' : [d.keys ? 'This file has API keys in it.' : 'No API keys in this file: add them under Providers (Edit) after importing.', missing.length && movePick.i.has('providers') ? `Not installed here, so they come in switched off: ${missing.join(', ')}. Switching one on asks to install it.` : ''].filter(Boolean).join(' ')
@@ -1712,11 +1737,12 @@ function drawMove() {
 $('x-go').onclick = async () => {
   const r = await api('/api/export', { parts: [...movePick.x], keys: $('x-keys').checked }).catch((e) => (toast(e.message, true), null))
   if (!r) return
-  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' })), download: `heartcode-settings-${new Date().toISOString().slice(0, 10)}.json` })
+  const text = JSON.stringify(r, null, r.profiles || r.lists ? 0 : 2) // a file with profiles or lists is big: not indented
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: `heartcode-settings-${new Date().toISOString().slice(0, 10)}.json` })
   document.body.append(a)
   a.click()
   a.remove()
-  toast(`exported ${[...movePick.x].length} part${movePick.x.size === 1 ? '' : 's'}${$('x-keys').checked ? ', with your API keys: keep the file private' : ''}`)
+  toast(`exported ${[...movePick.x].length} part${movePick.x.size === 1 ? '' : 's'} (${(text.length / 1e6).toFixed(1)} MB)${$('x-keys').checked ? ', with your API keys: keep the file private' : ''}`)
 }
 $('i-pick').onclick = () => $('i-file').click()
 $('i-file').onchange = async (e) => {
@@ -1733,6 +1759,7 @@ $('i-file').onchange = async (e) => {
     return toast(`${f.name} isn't a HeartCode settings file`, true)
   }
   importing = { name: f.name, data }
+  $('i-keys').checked = true // on when the file has keys
   movePick.i = new Set(MOVE_PARTS.map(([k]) => k).filter((k) => data[k] && Object.keys(data[k]).length))
   $('i-name').textContent = `${f.name}${data.from ? ` · from HeartCode ${data.from}` : ''}`
   if (!CLIS) loadClis() // which of its CLIs are installed here
@@ -1740,13 +1767,15 @@ $('i-file').onchange = async (e) => {
 }
 $('i-go').onclick = async () => {
   if (!importing) return
-  const r = await act('/api/import', { data: importing.data, parts: [...movePick.i] })
+  const r = await act('/api/import', { data: importing.data, parts: [...movePick.i], keys: $('i-keys').checked })
   if (!r) return
   const t = r.report
-  const said = [t.providers != null && `${t.providers} provider${t.providers === 1 ? '' : 's'}`, t.models != null && `${t.models} model${t.models === 1 ? '' : 's'} added to the list`, t.mcp != null && `${t.mcp} MCP server${t.mcp === 1 ? '' : 's'}`, t.skills != null && `${t.skills} skill${t.skills === 1 ? '' : 's'}`, t.prompts != null && `${t.prompts} prompt change${t.prompts === 1 ? '' : 's'}`].filter(Boolean)
-  toast(`imported: ${said.join(', ')}${t.cliOff.length ? ` · ${t.cliOff.length} CLI${t.cliOff.length === 1 ? '' : 's'} not installed here, left off` : ''}${t.skipped ? ` · ${t.skipped} model${t.skipped === 1 ? '' : 's'} skipped (no provider)` : ''}`, false, 8000)
+  const said = [t.providers != null && `${t.providers} provider${t.providers === 1 ? '' : 's'}`, t.models != null && `${t.models} model${t.models === 1 ? '' : 's'} added to the list`, t.mcp != null && `${t.mcp} MCP server${t.mcp === 1 ? '' : 's'}`, t.skills != null && `${t.skills} skill${t.skills === 1 ? '' : 's'}`, t.prompts != null && `${t.prompts} prompt change${t.prompts === 1 ? '' : 's'}`, t.tests != null && `${t.tests} test result${t.tests === 1 ? '' : 's'}`, t.profiles != null && `${t.profiles} profile${t.profiles === 1 ? '' : 's'}`, t.records != null && `${t.records} track record${t.records === 1 ? '' : 's'}`, t.lists != null && `${t.lists} model list${t.lists === 1 ? '' : 's'}`].filter(Boolean)
+  toast(`imported: ${said.join(', ')}${t.keys ? ` · ${t.keys} API key${t.keys === 1 ? '' : 's'}` : ''}${t.cliOff.length ? ` · ${t.cliOff.length} CLI${t.cliOff.length === 1 ? '' : 's'} not installed here, left off` : ''}${t.skipped ? ` · ${t.skipped} model${t.skipped === 1 ? '' : 's'} skipped (no provider)` : ''}`, false, 8000)
   importing = null
   $('i-name').textContent = ''
+  if (t.tests) api('/api/tests', {}).then(({ results }) => (Object.assign(TRIES, results), redraw())) // the results that came in
+  if (t.lists) for (const p of S.providers) loadModels(p.name, true, false, true) // the lists that came in
   drawMove()
 }
 
@@ -2113,15 +2142,14 @@ const outcome = (r) => (!r || r.going ? null : r.ok ? 'works' : r.kind === 'said
 // The Works? cell: the last result (cut short, all of it on hover) and Test.
 function triedCell(t) {
   const r = TRIES[keyOf(t)]
-  const old = Boolean(r?.at && S?.testFresh && Date.now() - r.at >= S.testFresh) // older than a failed test counts for: shown dim, as old
-  const secs = (r?.ms != null ? ` · ${(r.ms / 1000).toFixed(1)}s` : '') + (r?.at ? ` · tested ${new Date(r.at).toLocaleString()}${old ? ' (old: no longer counts)' : ''}` : '')
+  const secs = (r?.ms != null ? ` · ${(r.ms / 1000).toFixed(1)}s` : '') + (r?.at ? ` · tested ${new Date(r.at).toLocaleString()}` : '')
   const [cls, text, about] = !r ? ['', 'not tested', 'send it a short message to see that it really answers (the key, access to it, its name)']
     : r.going ? ['going', 'testing…', 'sending it a short message']
     : r.ok && r.imagesOk === false && r.toolsOk !== false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ images`, `it answers ("${r.reply}"), but it doesn't see images though it is marked as seeing them, so a picture is described to it by another model: ${r.imagesWhy}${secs}`]
     : r.ok && r.toolsOk === false ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s · ✗ tools${r.imagesOk === false ? ' · ✗ images' : ''}`, `it answers ("${r.reply}"), but it couldn't do a small job with a tool, so it's a poor choice for work: ${r.toolsWhy}${r.imagesOk === false ? ` (images: ${r.imagesWhy})` : ''}${secs}`]
     : r.ok ? ['ok', `✓ ${(r.ms / 1000).toFixed(1)}s`, `works: it answered "${r.reply}"${r.toolsOk ? ', and did a small job with a tool' : ''}${secs}`]
     : ['bad', `✗ ${{ 'answered with an error': 'error reply', "didn't answer": 'off-topic' }[outcome(r)] ?? outcome(r)}`, `doesn't work: ${r.error}${secs}`] // short in the cell, the reason on hover
-  return h('div', { className: 'try ' + cls + (old ? ' old' : ''), style: old ? 'opacity:.55' : '' }, h('span', { className: 'msg', textContent: old && !r.ok ? `${text} (old)` : text, title: about }))
+  return h('div', { className: 'try ' + cls }, h('span', { className: 'msg', textContent: text, title: about }))
 }
 function showTried(t) {
   const li = document.querySelector(`#mt li[data-key="${CSS.escape(keyOf(t))}"]`)
@@ -3079,7 +3107,7 @@ function drawMine(s) {
   put($('mt-actions'),
     ((why) => h('span', { title: why ?? '' }, h('button', { className: 'small', textContent: 'Order providers', disabled: Boolean(why), title: why ? '' : 'drag the providers into order; the Provider column sorts by it', onclick: openRanking })))( // disabled: why, on a span (a disabled button shows no tooltip in every browser)
       !order.some((t) => t.provider !== order[0]?.provider) ? 'All the models are from one provider: nothing to order' : null),
-    h('button', { className: 'small', textContent: 'Update model info', disabled: !order.length, title: `what each model can do (context, tools, thinking, images, price) from models.dev, and its places in LMArena's public rankings (coding, web apps, vision${S.rankings ? `; rankings from ${new Date(S.rankings.fetched).toLocaleDateString()}` : ''})`, onclick: () => lookUp() }),
+    h('button', { className: 'small', textContent: 'Update model info', disabled: !order.length, title: `what each model can do (context, tools, thinking, images, price) from models.dev, and its places in LMArena's public rankings (coding, web apps, vision${S.rankings ? `; rankings from ${new Date(S.rankings.fetched).toLocaleDateString()}` : ''})${sourceTip()}`, onclick: () => lookUp() }),
     h('button', { className: 'small', textContent: filtered ? `Test ${n(shown.length)}` : 'Test all', disabled: testingAll || !shown.length, title: `send ${filtered ? 'the models shown' : 'each model'} a short message to see which really answer, and how fast`, onclick: () => tryAll(filtered ? shown : order) }),
     // always there: the list as it's shown (sorted, filtered), saved whenever
     h('button', { className: 'small primary' + (drift ? ' attn' : ''), textContent: filtered ? `Use only these ${n(view.length)}` : drift ? 'Save this order' : 'Save list', disabled: !view.length, title: (drift ? `The order shown isn't the one HeartCode uses: its #1 is ${order[0].model}, here at row ${view.indexOf(order[0]) + 1} (sorted ${dirText(SORT[0].key, SORT[0].dir)}). ` : '') + (filtered ? `HeartCode uses only these ${n(view.length)}, in the order shown (the others stay under Providers)` : 'save the list as shown: HeartCode uses them in this order (#1 first)'), onclick: saveList }))
@@ -3108,8 +3136,32 @@ function drawMine(s) {
   } })
   const secsCell = (icon, label, name, about, unit, said) => cell(icon, label, about, num(name, label, said), h('span', { className: 'unit', textContent: unit }))
   const single = order.length < 2 // one model: only the time limits (nothing to switch to, no helpers)
-  const settings = h('div', { className: `mt-sets${single ? ' few' : ''}`, inert: busy },
+  // the folder HeartCode was opened in: orchestrator or manual, and who does what there (/mode,
+  // /select_model, /workers); its tabs take a change at once
+  const F = S.folder
+  const short = (l) => l.map((t) => `${t.model} (${t.provider})`).join('\n')
+  const picks = (key, none, what) => {
+    const l = F?.[key] ?? []
+    return h('span', { className: 'mt-pick', title: l.length ? `${what}:\n${short(l)}\n\nTick models in the table and press the button above it to change; × for ${none} again.` : `${none}. Tick models in the table and press the button above it to pick some.` },
+      h('b', { textContent: l.length ? `${l.length} picked` : none }),
+      l.length ? h('button', { type: 'button', className: 'small ghost', textContent: '×', 'aria-label': `${none} again`, onclick: () => act('/api/folder', { set: key, list: [] }, `${what}: ${none}`) }) : null)
+  }
+  const orch = F?.mode !== 'manual'
+  const folderCells = !F || !order.length ? [] : [
+    cell('toggle', 'Mode', `In ${F.root}.\n\nOrchestrator: one model plans and checks; each job goes to the best of the workers for it, and on to the next when one fails.\nManual: your models answer themselves, in turn.`,
+      h('select', { onchange: (e) => act('/api/folder', { mode: e.target.value }, `mode: ${e.target.value}`) },
+        [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
+    ...(orch
+      ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
+         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nOrchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (tick models in the table and press Workers above it).",
+           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: all of your models') },
+             [['all', 'all'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
+      : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
+    h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
+  ]
+  const settings = h('div', { className: `mt-sets${single ? ' few' : ''}${folderCells.length ? ' folder' : ''}`, inert: busy },
     h('div', { className: 'mt-mode-sets' },
+      ...folderCells,
       !single && cell('swap', 'If one fails', 'What happens when a model errors, doesn\'t answer in time, or is rate-limited.\n\nSwitch model: another of your models takes over at once (the best-ranked one not tried yet).\nRetry it first: when the model is only busy or briefly down (a rate limit, an outage), the same one is tried again, up to the number of tries set here; any other error switches at once.',
         h('select', { onchange: (e) => saveOrder(S.order, 'saved', { on: e.target.value }) },
           [['failure', 'switch model'], ['retries', 'retry it first']].map(([v, t]) => h('option', { value: v, textContent: t, selected: ro.on === v }))),
@@ -3125,8 +3177,8 @@ function drawMine(s) {
       !single && cell('send', 'New message', 'Which model a new message goes to first.\n\n#1: always the top of the list.\nLast working: the one that answered last (useful while #1 keeps failing).',
         h('select', { onchange: (e) => saveOrder(S.order, 'saved', { next: e.target.value }) },
           [['first', '#1'], ['stay', 'last working']].map(([v, t]) => h('option', { value: v, textContent: t, selected: ro.next === v })))),
-      !single && h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
-      !single && chooser))
+      !single && !(F && orch) && h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
+      !single && !(F && orch) && chooser)) // helpers are manual mode's: orchestrating, the workers do the jobs
 
   // --- beside the filters: what's shown · what you do with it (the sorts show in the column heads) ---
   const line = h('div', { className: 'mt-line' },
@@ -3152,6 +3204,11 @@ function drawMine(s) {
           h('b', { textContent: `${n(PICKED.size)} selected` }),
           h('button', { className: 'small', textContent: 'Test', disabled: testingAll, title: 'send each a short message to see that it really answers', onclick: () => tryAll(pickedList) }),
           h('button', { className: 'small', textContent: 'Set up…', title: 'helper, jobs, tool calls, thinking, images, streaming and context window: set on all selected at once', onclick: () => openBulk(pickedList) }),
+          // who does what in the folder HeartCode was opened in
+          ...(S.folder ? (S.folder.mode === 'manual'
+            ? [h('button', { className: 'small', textContent: 'Use these', title: `manual mode in ${S.folder.root}: these answer, in turn`, onclick: () => act('/api/folder', { set: 'session', list: pickedList }, `${pickedList.length} model${pickedList.length === 1 ? '' : 's'} answer in this folder`) })]
+            : [h('button', { className: 'small', textContent: 'Orchestrator', title: `in ${S.folder.root}: these plan and check (in this order; the next takes over when one fails)`, onclick: () => act('/api/folder', { set: 'orchestrators', list: pickedList }, `orchestrator: ${pickedList.map((t) => t.model).join(', ')}`) }),
+               h('button', { className: 'small', textContent: 'Workers', title: `in ${S.folder.root}: only these take the orchestrator's jobs`, onclick: () => act('/api/folder', { set: 'workers', list: pickedList }, `${pickedList.length} worker${pickedList.length === 1 ? '' : 's'} in this folder`) })]) : []),
           h('button', { className: 'small', textContent: 'Move to top', title: 'put them at the top of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(true) }),
           h('button', { className: 'small', textContent: 'Move to bottom', title: 'put them at the bottom of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(false) }),
           h('button', { className: 'small danger', textContent: 'Remove', onclick: removePicked }),
@@ -3228,6 +3285,14 @@ const sidewaysSeen = new ResizeObserver((seen) => seen.forEach((e) => sideways(e
 const yes = (v) => h('span', { className: (v ? 'yes' : 'no') + ' mid', textContent: v ? '✓' : '–' })
 // its score and place in LMArena's ranking of that skill (#1 is the best of all models there); the top tenth stands out
 const RANK_OF = { coding: 'coding', web: 'web apps (WebDev)', vision: 'vision' }
+// a model's score (0 to 100) and level per category, from all the ranking sources (a tooltip)
+const CAT_NAMES = { coding: 'coding', webui: 'web & UI', agentic: 'agentic', research: 'research', writing: 'writing' }
+// what it has proven at, per kind of job (the orchestrator routes by it first): kind how well% (results)
+const strengthsTip = (t) => ((e) => (e.length ? `\nStrengths from its results: ${e.map(([k, [n, pct]]) => `${k} ${pct}% (${n})`).join(' · ')}` : ''))(Object.entries(t.record?.kinds ?? {}).sort((a, b) => b[1][1] - a[1][1]))
+const strongAt = (t) => Object.entries(t.record?.kinds ?? {}).filter(([, [n, pct]]) => n >= 3 && pct >= 80).sort((a, b) => b[1][1] - a[1][1]).slice(0, 2).map(([k]) => k)
+const scoreTip = (t) => (t.scores ? `\nScores: ${Object.entries(t.scores.cats).map(([c, [pts, lv]]) => `${CAT_NAMES[c]} ${pts} (${lv})`).join(' · ')}\nRanked by: ${Object.keys(t.scores.src).join(', ') || 'no source, guessed from its name'}${t.scores.free ? ' · free' : ''}` : '')
+// how each ranking source went, one line each (a tooltip)
+const sourceTip = () => (S.rankings?.sources ? '\n\n' + S.rankings.sources.map((x) => `${x.title}: ${x.ok ? `${x.entries} models, ${x.at ? new Date(x.at).toLocaleDateString() : '?'}` : 'none'}${x.err ? ` (${x.err})` : ''}`).join('\n') : '')
 const rankCell = (t, k) => {
   const r = t.ranks?.[k]
   if (!r) return h('span', { className: 'num rk', textContent: '–', title: S.rankings ? `${COLS[k].label}: not in LMArena's ${RANK_OF[k]} ranking` : 'no scores yet: Update model info, at the top' })
@@ -3370,7 +3435,8 @@ function tableRow(t, at, pick, row = at) {
     h('span', { className: 'grip', textContent: '⋮⋮', 'aria-hidden': 'true' }),
     h('input', { type: 'checkbox', checked: picked, disabled: busy, 'aria-label': `select ${t.model}`, title: 'select (Shift: and every row up to the last one selected)', onclick: (e) => (e.preventDefault(), pick(e)) }),
     h('span', { className: at === 0 ? 'n first' : 'n', textContent: `#${at + 1}`, title: row !== at ? `#${at + 1} in the list HeartCode uses; row ${row + 1} as sorted here (Save this order to make it #${row + 1})` : `#${at + 1} in the list HeartCode uses` }), // its real place, whatever the sort
-    h('span', { className: 'm' }, h('span', { className: 'name', textContent: t.model, title: t.model + (t.record ? `\nTrack record (recent work): ${t.record.done} done, ${t.record.failed} failed` : '') }), tag,
+    h('span', { className: 'm' }, h('span', { className: 'name', textContent: t.model, title: t.model + (t.record ? `\nTrack record (recent work): ${t.record.done} done, ${t.record.failed} failed${strengthsTip(t)}` : '') + scoreTip(t) }), tag,
+      strongAt(t).length ? h('span', { className: 'tag', textContent: `★ ${strongAt(t)[0]}`, title: `Strong at ${strongAt(t).join(' and ')}: ${strengthsTip(t).trim()}\nThe orchestrator gives it these kinds of job first, then goes by the rankings.` }) : null,
       t.record?.poor ? h('span', { className: 'tag warn', textContent: '⚠', 'aria-label': 'failing', title: `Failing: it failed most of its recent work (${t.record.failed} failed, ${t.record.done} done: handed over, reviews that said no, broken replies). HeartCode picks it last and doesn't start a message with it while another can. Turn off "Learn from each model's track record" in Settings to use your order only.` }) : null),
     h('span', { className: 'p', title: t.provider }, provIcon(t.provider), isOff(t.provider) ? `${t.provider} · off` : t.provider),
     helperCell(t, at),
@@ -3396,15 +3462,33 @@ function drawUsing(s) {
 // --- General ---
 const PERM_INFO = { all: ['Everything', 'Edits files and runs commands without asking'], commands: ['Edits only', 'Edits files; asks before running commands'], ask: ['Ask first', 'Asks before every edit and command'] }
 const THEME_INFO = { dark: ["The terminal's background", ['#1f2328', '#d4d4d8', '#ff6b9d', '#7aa2f7']], light: ['White background', ['#fafbfc', '#24292f', '#d6336c', '#0969da']], midnight: ['Deep blue background', ['#1a1b26', '#c0caf5', '#ff7ab2', '#7aa2f7']], mono: ['No colors: bold and dim', ['#000000', '#bbbbbb', '#ffffff', '#777777']] }
-const TOGGLE_INFO = { autoCompact: 'Compact long conversations', director: 'Let the model set things up', format: 'Format files after edits', lsp: 'Language server checks', updateCheck: 'Check for updates', trackRecord: "Learn from each model's track record", mouse: 'HeartCode takes the mouse' }
+const TOGGLE_INFO = { autoCompact: 'Compact long conversations', director: 'Let the model set things up', format: 'Format files after edits', lsp: 'Language server checks', updateCheck: 'Check for updates', trackRecord: "Learn from each model's track record", showThinking: 'Show the model\'s thinking', mouse: 'HeartCode takes the mouse' }
 function choices(id, list, cur, name) {
   put($(id), list.map(([v, title, desc, colors]) => h('label', { className: 'choice' + (v === cur ? ' on' : '') },
     h('input', { type: 'radio', name: id, checked: v === cur, onchange: () => act('/api/setting', { name, value: v }, `${title}: saved`) }),
     colors ? h('div', { className: 'swatch' }, colors.map((c) => h('i', { style: `background:${c}` }))) : null,
     h('b', { textContent: title }), h('span', { textContent: desc }))))
 }
+const SWITCH_VALUES = { outside: [['no', 'never'], ['ask', 'ask'], ['allow', 'allow']] }
+function drawSwitches(s) {
+  const level = s.choices.levels[s.settings.permissions] ?? s.choices.levels.ask
+  const mine = s.settings.permissionSwitches ?? {}
+  put($('g-switches'), s.choices.switches.map(([k, title]) => h('label', { className: 'sw-row' },
+    h('span', { textContent: title }),
+    h('select', { 'aria-label': title, onchange: (e) => act('/api/setting', { name: 'permissionSwitches', value: { ...mine, [k]: e.target.value } }, `${title}: ${e.target.value}`) },
+      (SWITCH_VALUES[k] ?? [['allow', 'allow'], ['ask', 'ask']]).map(([v, t]) => h('option', { value: v, selected: (mine[k] ?? level[k]) === v, textContent: t }))))),
+    Object.keys(mine).length ? h('button', { type: 'button', className: 'small ghost', textContent: "The level's own", onclick: () => act('/api/setting', { name: 'permissionSwitches', value: {} }, "permissions: the level's own") }) : null)
+}
 function drawGeneral(s) {
   choices('g-perm', ['all', 'commands', 'ask'].map((p) => [p, ...PERM_INFO[p]]), s.settings.permissions, 'permissions')
+  drawSwitches(s)
+  // each kind of thing's color: the theme's, or yours (a dot marks yours; ↺ back to the theme's)
+  const COLOR_NAMES = { running: ['Running', 'the spinner, a step at work, a job at work'], ok: ['Done', '✓ a step, a job done'], err: ['Failed', '✗ a step, an error, a job stopped'], brand: ['You', '♥, your messages, the selection marker'], accent: ['Steps', 'Read, Edit, Run…'], info: ['Model names', 'and file paths'], job: ['Jobs', '▸ Job #2, a job\'s number'], warn: ['Hand-overs', '↻ takes over, warnings'], think: ['Thinking', 'the model\'s thinking'], faint: ['Hints', 'times, numbers, the watch'] }
+  put($('g-colors'), ...(s.colors ?? []).map(({ role, theme, own }) => h('label', { className: 'color' + (own ? ' own' : ''), title: `${COLOR_NAMES[role]?.[0]}: ${COLOR_NAMES[role]?.[1]}${own ? `\nyours (the theme's: ${theme})` : ''}` },
+    h('input', { type: 'color', value: own ?? theme ?? '#888888', onchange: (e) => act('/api/color', { role, value: e.target.value }, `${COLOR_NAMES[role]?.[0]}: ${e.target.value}`) }),
+    h('span', { textContent: COLOR_NAMES[role]?.[0] ?? role }),
+    own ? h('button', { type: 'button', className: 'small ghost', textContent: '↺', 'aria-label': "the theme's again", title: `the theme's again (${theme})`, onclick: (e) => (e.preventDefault(), act('/api/color', { role, value: null }, `${COLOR_NAMES[role]?.[0]}: the theme's`)) }) : null)),
+    (s.colors ?? []).some((x) => x.own) ? h('button', { type: 'button', className: 'small ghost', textContent: 'All the theme\'s', onclick: () => act('/api/color', { reset: true }, 'colors: the theme\'s') }) : null)
   choices('g-theme', s.choices.theme.map((t) => [t, t[0].toUpperCase() + t.slice(1), ...(THEME_INFO[t] ?? ['', null])]), s.settings.theme, 'theme')
   put($('g-effort'), s.choices.effort.map((e) => h('option', { value: e, textContent: { default: 'Low (the default): a little thinking, shown as it comes', low: 'Low: quick, less thinking', medium: 'Medium', high: 'High: thinks the longest' }[e] ?? e })))
   $('g-effort').value = s.settings.effort

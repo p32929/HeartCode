@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
-import { HOME, saveConfig, readJson, writeJson, byName, takeIn, whatOf, VERSION, speedOf, SPEED_LIMITS, HELPER_JOBS, helpersOf, testWaitOf, fitTimes } from './config.js'
+import { HOME, saveConfig, readJson, writeJson, outOfGit, byName, takeIn, whatOf, VERSION, speedOf, SPEED_LIMITS, HELPER_JOBS, helpersOf, testWaitOf, fitTimes } from './config.js'
 import { newer } from './update.js'
 import { DEFAULT_SERVERS, mcpAuth, serverName } from './mcp.js'
 import { sections, BUILTIN_PROMPTS, prompt, reloadPrompts } from './prompts.js'
@@ -17,13 +17,13 @@ import { clisInfo, installCli, cliOf, cliUrl, CLIS } from './clis.js'
 import { onPath } from './spawn.js'
 import { clip, TOOL_DEFS } from './tools.js'
 import { loadProfile, strategy, profilePath, profileFrom } from './probe.js'
-import { testFresh, TEST_FRESH_MS } from './context.js'
 import zlib from 'node:zlib'
 import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
+import { SWITCHES, LEVELS, checkSwitches } from './permissions.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
-import { loadRankings, rankings, rankIn } from './rankings.js'
-import { renameRecords } from './record.js'
+import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport } from './rankings.js'
+import { renameRecords, mergeRecords, allRecords } from './record.js'
 // a model's places in LMArena's public rankings, shown on Your models: { coding, web, vision } as { rank, of, score }
 const RANKED_ON = { coding: 'text:coding', web: 'webdev:webdev', vision: 'vision:overall' }
 const ranksOf = (model, data) => (data ? Object.fromEntries(Object.entries(RANKED_ON).map(([k, list]) => [k, rankIn(model, list, data)])) : null)
@@ -38,7 +38,7 @@ import { fetch } from './http.js' // not the built-in one: see http.js
 
 const PAGE = new URL('./settings.html', import.meta.url)
 const EFFORTS = ['default', 'low', 'medium', 'high']
-const TOGGLES = { autoCompact: 'compact the conversation when it fills 85% of the model\'s context window', director: 'let the model add skills, MCP servers and change settings when asked', format: "run the project's formatter on every file HeartCode writes", lsp: "show the model a language server's errors after each edit", updateCheck: 'check at every start whether a newer HeartCode is out (shown in the status bar; /update installs it)', trackRecord: "remember how each model does in real work (tasks finished; handed over, reviews that said no, broken replies): one that keeps doing well comes first where HeartCode picks by ranking (the next model after a failure, a handover, helpers by score), and one that fails most of its work moves down and doesn't start a message while another can. Off: the rankings and your order only", mouse: "the wheel scrolls only the conversation (the tabs, the input and the status bar stay put) and dragging copies; Option+drag (Shift+drag elsewhere) is the terminal's own selection. Off: the terminal's own mouse, and its wheel scrolls the whole screen" }
+const TOGGLES = { autoCompact: 'compact the conversation when it fills 85% of the model\'s context window', director: 'let the model add skills, MCP servers and change settings when asked', format: "run the project's formatter on every file HeartCode writes", lsp: "show the model a language server's errors after each edit", updateCheck: 'check at every start whether a newer HeartCode is out (shown in the status bar; /update installs it)', trackRecord: "remember how each model does in real work (tasks finished; handed over, reviews that said no, broken replies): one that keeps doing well comes first where HeartCode picks by ranking (the next model after a failure, a handover, helpers by score), and one that fails most of its work moves down and doesn't start a message while another can. Off: the rankings and your order only", showThinking: "the model's thinking in the conversation (Alt+H hides or shows all of it; hidden, a block is one line)", mouse: "the wheel scrolls only the conversation (the tabs, the input and the status bar stay put) and dragging copies; Option+drag (Shift+drag elsewhere) is the terminal's own selection. Off: the terminal's own mouse, and its wheel scrolls the whole screen" }
 // The Logging page's: both off unless switched on; how much of each request ("full" or "summary")
 // The status-bar items the visual editor offers (id must match App.status in bin/heartcode.js).
 // `sample` is shown in the page's live preview.
@@ -50,10 +50,12 @@ const STATUS_ITEMS = [
   { id: 'images', label: 'Images', sample: 'images' },
   { id: 'ctx', label: 'Context used', sample: 'ctx 12k/128k 9%' },
   { id: 'tps', label: 'Tokens / sec', sample: '48 tok/s' },
+  { id: 'cache', label: 'Cache hit', sample: 'cache 82%' },
   { id: 'cost', label: 'Cost', sample: '$0.14' },
   { id: 'autocompact', label: 'Auto-compact off', sample: 'auto-compact off' },
   { id: 'worktree', label: 'Git worktree', sample: '⎇ feature' },
   { id: 'background', label: 'Background commands', sample: '⚙ 2 running' },
+  { id: 'jobs', label: 'Jobs (workers at work)', sample: '2 jobs glm-5.3, qwen3.8' },
   { id: 'update', label: 'Update available', sample: '⬆ 0.1.38 /update' },
   { id: 'permissions', label: 'Permissions', sample: '⏵⏵ all allowed' },
 ]
@@ -66,6 +68,7 @@ const FILES = [
   ['keybindings.json', 'Custom keys: an action, or a /command to send', true, '{\n  "alt+g": "cycle_permissions",\n  "alt+r": "/rewind"\n}'],
   ['theme.json', 'Custom colors, on top of the chosen theme', true, '{\n  "brand": "#ff6b9d",\n  "background": "#101014"\n}'],
   ['format.json', 'The formatter to run on each kind of file HeartCode writes', true, '{\n  ".go": "gofmt -w {file}",\n  ".py": "ruff format {file}"\n}'],
+  ['design-theme.css', 'Your design theme for UI work (CSS, like a tweakcn theme): sent with a message about a UI, so what is built uses it. A project can have its own in .heartcode/', false, ':root {\n  --background: oklch(1 0 0);\n  --primary: oklch(0.55 0.2 260);\n  --radius: 0.75rem;\n}'],
   ['HEARTCODE.md', 'Instructions for every project (like AGENTS.md, for all of them)', false, '- Answer briefly.\n- Use pnpm, not npm.'],
 ]
 // The prompts the page edits: every section of these files (prompts/*.md); the system prompts first.
@@ -173,7 +176,7 @@ function forgetList(...names) {
   writeJson(LISTS, all)
 }
 
-export function startSettings({ cfg, apply = () => {}, port = 0, root = process.cwd(), onLoginMcp = null } = {}) {
+export function startSettings({ cfg, apply = () => {}, port = 0, root = process.cwd(), onLoginMcp = null, onFolder = () => {} } = {}) {
   let importCache = [] // the last /api/imports listing, so /api/imports/run can execute by id
   const token = crypto.randomBytes(16).toString('hex') // short enough for the link to stay on one row of an 80-column dialog, to select it
   const changed = (what) => {
@@ -260,6 +263,44 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     } catch {}
     if (!said || /^\s*</.test(said)) said = e.message.replace(/^\d+ from \S+: /, '')
     return clip(`${e.status ? `${e.status}: ` : ''}${said}`, 300)
+  }
+
+  // The terminal's colors, one kind of thing each: the theme's, or yours from ~/.heart/theme.json (the
+  // settings page's color pickers write it; HeartCode recolors at once)
+  const THEME_FILE = path.join(HOME, 'theme.json')
+  const ROLES = ['running', 'ok', 'err', 'brand', 'accent', 'info', 'job', 'warn', 'think', 'faint']
+  const colorsOf = () => {
+    const own = readJson(THEME_FILE, {})
+    const base = THEMES[cfg.theme] ?? THEMES.dark
+    return ROLES.map((k) => ({ role: k, theme: base[k]?.[0] ?? null, own: /^#[0-9a-f]{6}$/i.test(own[k] ?? '') ? own[k] : null }))
+  }
+
+  // The folder HeartCode was opened in (its .heartcode/models.json): orchestrator or manual, the orchestrator's
+  // model(s), the workers, manual mode's models. None picked: auto (the best), all, the whole list.
+  const FOLDER = path.join(root, '.heartcode', 'models.json')
+  const LISTS = ['orchestrators', 'workers', 'session']
+  const folderOf = () => {
+    const f = readJson(FOLDER, {})
+    return { root, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(LISTS.map((k) => [k, k === 'workers' && f[k] === 'orchestrators' ? 'orchestrators' : (Array.isArray(f[k]) ? f[k] : []).map(({ provider, model }) => ({ provider, model }))])) } // workers "orchestrators": the orchestrator's model(s)
+  }
+  const setFolder = ({ mode, set, list }) => {
+    const f = folderOf()
+    if (mode !== undefined) {
+      if (!['orchestrator', 'manual'].includes(mode)) throw new Error('mode: orchestrator or manual')
+      f.mode = mode
+    }
+    if (set !== undefined) {
+      if (!LISTS.includes(set)) throw new Error(`no list "${set}"`)
+      const same = set === 'workers' && list === 'orchestrators' // only the orchestrator's model(s) do the jobs
+      const mine = new Set(orderOf().map((t) => `${t.provider}/${t.model}`))
+      const clean = (Array.isArray(list) && !same ? list : []).map((t) => ({ provider: String(t?.provider ?? ''), model: String(t?.model ?? '') }))
+      for (const t of clean) if (!mine.has(`${t.provider}/${t.model}`)) throw new Error(`${t.provider} · ${t.model} isn't in your list`)
+      f[set] = same ? 'orchestrators' : clean
+    }
+    const keep = { ...Object.fromEntries(LISTS.filter((k) => f[k] === 'orchestrators' || f[k].length).map((k) => [k, f[k]])), ...(f.mode === 'manual' && { mode: 'manual' }) }
+    if (Object.keys(keep).length) writeJson(FOLDER, keep), outOfGit(path.dirname(FOLDER), 'models.json')
+    else fs.rmSync(FOLDER, { force: true })
+    onFolder(root) // the HeartCode open in it takes it now (from the next message while it works)
   }
 
   // Model tests: one short message to a model, to see that it really answers (key, access, name, the
@@ -519,7 +560,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   const pickHelpers = (have = {}) => {
     const ranked = loadRankings()
     const order = [{ provider: cfg.provider, model: cfg.model }, ...rotationOf(cfg).then]
-    const pool = order.map((t) => ({ ...t, can: testedOf(t), test: tests[keyOf(t)] })).filter((t) => cfg.providers[t.provider] && !cfg.providers[t.provider].off && !(t.test && !t.test.ok && testFresh(t.test))) // an old failure no longer counts; without tool calls too: a helper then works in guided mode
+    const pool = order.map((t) => ({ ...t, can: testedOf(t), test: tests[keyOf(t)] })).filter((t) => cfg.providers[t.provider] && !cfg.providers[t.provider].off) // a failed test doesn't leave it out; without tool calls too: a helper then works in guided mode
     const ran = (t) => t.test?.ok && t.test.ms != null
     const top = (t, list) => ((x) => Boolean(x && x.rank / x.of <= 0.5))(rankIn(t.model, list, ranked))
     const times = pool.filter(ran).map((t) => t.test.ms).sort((x, y) => x - y)
@@ -550,7 +591,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // its track record (record.js), rounded: { done, failed, poor } (poor: it doesn't start a message)
   const recordView = (t) => {
     const r = recordOf(t)
-    return r && { done: Math.round(r.good), failed: Math.round(r.bad), poor: unreliable(t) }
+    return r && { done: Math.round(r.good), failed: Math.round(r.bad), poor: unreliable(t), kinds: Object.fromEntries(Object.entries(r.kinds ?? {}).filter(([, q]) => q.n >= 1).map(([k, q]) => [k, [Math.round(q.n), Math.round(((q.sum / q.n + 0.5) / 1.5) * 100)]])) } // kinds: each kind of job → [results, how well, in %]
   }
   // your models in order (#1, then the list): what most routes need, without building the whole state
   const orderOf = () => [...(cfg.providers[cfg.provider] && cfg.model ? [{ provider: cfg.provider, model: cfg.model }] : []), ...rotationOf(cfg).then]
@@ -562,15 +603,16 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     model: cfg.model ?? null,
     version: VERSION,
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
-    testFresh: TEST_FRESH_MS, // how long a failed test counts (the page marks older ones as old)
+    colors: colorsOf(), // each kind of thing's color: the theme's, or yours (theme.json)
+    folder: folderOf(), // the folder HeartCode was opened in: its mode and picks (/mode, /select_model, /workers)
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
-    order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), record: records.on ? recordView(t) : null })),
-    rankings: ranked && { fetched: ranked.fetched, source: ranked.source },
+    order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),
+    rankings: ranked && { fetched: ranked.fetched, source: ranked.source, sources: sourceReport() }, // sources: how each ranking source went
     rotation: (({ then, ...opts }) => opts)(rotationOf(cfg)),
     helpers: helpersOf(cfg.helpers), // { 'provider/model': [jobs] }
     helpersAuto: cfg.helpersAuto === true, // picked for you (pickHelpers), again whenever what's known changes: the models #1 may start as helpers, and what you picked each for
     jobs: HELPER_JOBS,
-    settings: { permissions: cfg.permissions ?? 'all', effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), ...speedOf(cfg) },
+    settings: { permissions: cfg.permissions ?? 'all', permissionSwitches: cfg.permissionSwitches ?? {}, effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), ...speedOf(cfg) },
     logs: { runs: tilde(path.join(LOGS, 'runs')), requests: tilde(REQUESTS) },
     voice: cfg.voice ? JSON.stringify(cfg.voice, null, 2) : '',
     statusBar: cfg.statusBar === undefined ? null : cfg.statusBar, // false (off), a list of lines, or null (default)
@@ -580,7 +622,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     alerts: { sound: Boolean(cfg.alerts?.sound), popup: Boolean(cfg.alerts?.popup), events: Object.fromEntries(ALERT_EVENTS.map((k) => [k, cfg.alerts?.events?.[k] !== false])) },
     search: { ...(({ searxng, order, off }) => ({ searxng, order, off }))(searchSettings()), names: ENGINE_NAMES }, // web search: your SearXNG, the engines' order and switches
     capabilities: capabilities(cfg), // features that need outside tools, and whether they're here
-    choices: { permissions: PERMISSIONS, effort: EFFORTS, theme: Object.keys(THEMES), toggles: TOGGLES, statusItems: STATUS_ITEMS, logKinds: Object.fromEntries(Object.entries(LOG_KINDS).map(([k, { label, about }]) => [k, { label, about, ...LOG_SAMPLES[k] }])), logSamples: LOG_SAMPLES },
+    choices: { switches: SWITCHES, levels: LEVELS, permissions: PERMISSIONS, effort: EFFORTS, theme: Object.keys(THEMES), toggles: TOGGLES, statusItems: STATUS_ITEMS, logKinds: Object.fromEntries(Object.entries(LOG_KINDS).map(([k, { label, about }]) => [k, { label, about, ...LOG_SAMPLES[k] }])), logSamples: LOG_SAMPLES },
     files: FILES.map(([name, about, json, example]) => ({ name, about, json, example, text: fs.existsSync(path.join(HOME, name)) ? fs.readFileSync(path.join(HOME, name), 'utf8') : '' })),
     skills: [...loadSkills(null).values()].map((s) => ({ name: s.name, description: s.description, use: s.use, mine: s.file.startsWith(skillsDir() + path.sep), text: fs.readFileSync(s.file, 'utf8'), path: tilde(path.basename(s.file) === 'SKILL.md' ? path.dirname(s.file) : s.file), files: skillFiles(s) })), // a folder skill: its other files (guides, assets)
     mcp: mcpServers(),
@@ -591,9 +633,9 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
 
   const routes = {
     'GET /api/state': () => state(),
-    // LMArena's public rankings, fetched now (with models.dev: Update model info on Your models)
+    // The public rankings (LMArena and the other sources), fetched now (with models.dev: Update model info on Your models)
     'POST /api/rankings': async () => {
-      if (!(await rankings({ now: true }))) throw new Error("couldn't get the rankings (huggingface.co)")
+      if (!(await refreshRankings({ force: true }))) throw new Error("couldn't get the rankings (huggingface.co)")
       autoPick()
       return state()
     },
@@ -645,12 +687,14 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     },
     // Settings to take to another machine (Advanced → Import & export): the parts asked for, keys only
     // when asked; and a file like it taken in, merged (nothing of yours is removed)
-    'POST /api/export': ({ parts = [], keys = false } = {}) => exportSettings(cfg, parts, keys),
-    'POST /api/import': ({ data, parts = [] } = {}) => {
-      const report = importSettings(cfg, data, parts)
+    'POST /api/export': ({ parts = [], keys = false } = {}) => exportSettings(cfg, parts, keys, tests),
+    'POST /api/import': async ({ data, parts = [], keys = false } = {}) => {
+      const report = importSettings(cfg, data, parts, keys === true)
+      if (parts.includes('tests') && data.tests) (report.tests = mergeTests(tests, data.tests, cfg)), report.tests && saveTests()
       save('model')
       reloadPrompts()
       forgetTests()
+      await test(orderOf()) // the models that came in get their profile from models.dev, as at start
       autoPick()
       return { ...state(), report }
     },
@@ -955,25 +999,26 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       testNews(`${provider}/${t.model}`, t)
       return { ...state(), measured: r }
     },
-    'POST /api/setting': ({ name, value }) => {
-      if (name === 'permissions' && !PERMISSIONS.some(([p]) => p === value)) throw new Error('permissions: all, commands, ask or plan')
-      if (name === 'permissions' && value === 'plan') throw new Error("HeartCode doesn't start in plan mode (Shift+Tab gets there)")
-      if (name === 'effort' && !EFFORTS.includes(value)) throw new Error(`effort: ${EFFORTS.join(', ')}`)
-      if (name === 'theme' && !THEMES[value]) throw new Error(`theme: ${Object.keys(THEMES).join(', ')}`)
-      if (name === 'context' && value !== null && !(Number(value) > 0)) throw new Error('context: a number of tokens, or empty for what the model says')
-      if (name in TOGGLES && typeof value !== 'boolean') throw new Error(`${name}: on or off`)
-      if (name === 'logDays' && !(Number.isInteger(value) && value >= 1 && value <= 3650)) throw new Error('logDays: a whole number of days, 1 to 3650')
-      if (name === 'logDetail' && !DETAILS.includes(value)) throw new Error(`logDetail: ${DETAILS.join(' or ')}`)
-      if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
-      if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
-      if (!['permissions', 'effort', 'theme', 'context', 'logDetail', 'logDays', 'testTimeout', ...Object.keys(SPEED_LIMITS), ...Object.keys(TOGGLES)].includes(name)) throw new Error(`no setting "${name}"`)
-      cfg[name] = name === 'effort' && value === 'default' ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
-      const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit, said on the page
-      save(`setting:${name}`)
-      if (notes.length) return { ...state(), notes }
-      if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
-      if (name === 'logDays') pruneLogs(value) // older ones go now
+    'POST /api/folder': (body = {}) => (setFolder(body), state()),
+    // one color of yours ({ role, value: "#rrggbb" }), or the theme's again (value null); all of them again: { reset: true }
+    'POST /api/color': ({ role, value, reset } = {}) => {
+      const own = readJson(THEME_FILE, {})
+      if (reset) for (const k of ROLES) delete own[k]
+      else {
+        if (!ROLES.includes(role)) throw new Error(`no color "${role}"`)
+        if (value === null || value === undefined) delete own[role]
+        else if (/^#[0-9a-f]{6}$/i.test(String(value))) own[role] = String(value).toLowerCase()
+        else throw new Error('a color like #e0af68')
+      }
+      if (Object.keys(own).length) writeJson(THEME_FILE, own)
+      else fs.rmSync(THEME_FILE, { force: true })
+      changed('theme') // HeartCode recolors what's on screen at once
       return state()
+    },
+    'POST /api/setting': ({ name, value }) => {
+      const notes = setSetting(cfg, name, value)
+      save(`setting:${name}`)
+      return notes.length ? { ...state(), notes } : state()
     },
     // Each kind of log on or off ({ kind, on }), or all of them off ({ all: false }): written as
     // config.json's "logs" (the older "log" and "logRequests" go), taken in at once by a running HeartCode
@@ -1264,7 +1309,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
 
   // Settings changed by anyone else (another HeartCode or page on this folder, a hand): taken in, and
   // every open page shown them at once (an event: the whole state, when it's different)
-  const SETTINGS_FILES = ['config.json', 'settings-page.json', 'mcp.json', 'hooks.json', 'keybindings.json', 'theme.json', 'format.json', 'HEARTCODE.md', 'prompts', 'skills', 'records.json', 'rankings.json', 'models', 'model-tests.json'] // and what other runs learn (track records, rankings, models' profiles, tests)
+  const SETTINGS_FILES = ['config.json', 'settings-page.json', 'mcp.json', 'hooks.json', 'keybindings.json', 'theme.json', 'format.json', 'design-theme.css', 'HEARTCODE.md', 'prompts', 'skills', 'records.json', 'rankings.json', 'models', 'model-tests.json'] // and what other runs learn (track records, rankings, models' profiles, tests)
   let shown = ''
   const pushState = () => {
     for (const what of new Set(takeIn(cfg).map(whatOf))) changed(what)
@@ -1343,7 +1388,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       test(orderOf()) // any without a profile yet
       warm()
       })
-      resolve({ url, local, server, close: () => (saving && (clearTimeout(saving), writeTests()), watcher?.close(), server.closeAllConnections?.(), server.close()) }) // a test result not written yet: written now
+      resolve({ url, local, server, api: async (route, body = {}) => routes[route](body), close: () => (saving && (clearTimeout(saving), writeTests()), watcher?.close(), server.closeAllConnections?.(), server.close()) }) // a test result not written yet: written now
     })
   })
 }
@@ -1367,7 +1412,35 @@ function warm() {
 // keys are in it) }. Parts: providers (CLIs too), models (the list in order, when one fails, the
 // helpers, models' abilities set by hand), mcp (servers), skills (your own, their files), prompts
 // (your changes to HeartCode's prompts). Without keys: no provider key, no MCP server's env or headers.
-export const EXPORT_PARTS = ['providers', 'models', 'mcp', 'skills', 'prompts']
+export const EXPORT_PARTS = ['providers', 'models', 'mcp', 'skills', 'prompts', 'tests', 'profiles', 'records', 'lists']
+// What a model's profile holds that was learned or set here (not what models.dev says, which each device looks up itself)
+const BASE_KEYS = new Set(['version', 'model', 'baseUrl', 'known', 'at', 'usage', 'contextGuessed'])
+const learnedOf = (p) => {
+  const o = Object.fromEntries(Object.entries(p).filter(([k, v]) => !BASE_KEYS.has(k) && !(k === 'source' && (v === 'assumed' || v === 'models.dev')) && !(k === 'context' && p.contextGuessed)))
+  return Object.keys(o).length ? o : null
+}
+// A profile learned elsewhere merged into this one: what's here stays unless the other is newer (by its time)
+const newerAt = (a, b) => (b?.at ?? 0) > (a?.at ?? 0)
+export function mergeLearned(here, theirs) {
+  const out = { ...theirs, ...here }
+  const num = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : (a ?? b))
+  if (theirs.source === 'you' && here.source !== 'you') out.source = 'you' // set by hand there: set here too
+  if (here.contextGuessed && theirs.context) (out.context = theirs.context), delete out.contextGuessed // measured there, a guess here
+  if (theirs.set) out.set = { ...theirs.set, ...here.set }
+  if (theirs.quirks) out.quirks = Object.fromEntries([...new Set([...Object.keys(theirs.quirks), ...Object.keys(here.quirks ?? {})])].map((q) => [q, num(here.quirks?.[q], theirs.quirks[q])])) // a quirk's time: the later
+  if (theirs.imageTest && here.imageTest) out.imageTest = newerAt(here.imageTest, theirs.imageTest) ? theirs.imageTest : here.imageTest
+  if (theirs.inputLimitAt > (here.inputLimitAt ?? 0)) Object.assign(out, { inputLimit: theirs.inputLimit, inputLimitAt: theirs.inputLimitAt })
+  return out
+}
+// A test result per model ("provider/model"), a file's merged into the results: the newer (by its time) stays
+export function mergeTests(tests, theirs, cfg) {
+  let n = 0
+  for (const [k, r] of Object.entries(theirs ?? {})) {
+    if (!r || typeof r !== 'object' || !cfg.providers[k.slice(0, k.indexOf('/'))]) continue
+    if (!tests[k] || (r.at ?? 0) > (tests[k].at ?? 0)) (tests[k] = r), n++
+  }
+  return n
+}
 const listOf = (cfg) => [...(cfg.providers[cfg.provider] && cfg.model ? [{ provider: cfg.provider, model: cfg.model }] : []), ...rotationOf(cfg).then]
 const profileClient = (cfg, t) => cfg.providers[t.provider] && new Client({ baseUrl: cfg.providers[t.provider].baseUrl, model: t.model })
 // a folder's text files, by their path in it (a skill's); nothing big or binary
@@ -1382,7 +1455,7 @@ function filesOf(dir, base = dir, out = {}) {
   }
   return out
 }
-export function exportSettings(cfg, parts, keys) {
+export function exportSettings(cfg, parts, keys, tests = {}) {
   const want = new Set(parts.filter((p) => EXPORT_PARTS.includes(p)))
   if (!want.size) throw new Error('pick at least one part to export')
   const out = { heartcode: 'settings', version: 1, from: VERSION, at: new Date().toISOString(), keys: Boolean(keys) }
@@ -1396,7 +1469,23 @@ export function exportSettings(cfg, parts, keys) {
       const p = c && loadProfile(c)
       if (p?.source === 'you' && p.set && Object.keys(p.set).length) profiles[`${t.provider}/${t.model}`] = p.set // set by hand (not a CLI's own)
     }
-    out.models = { list, rotation, ...(cfg.helpers && { helpers: cfg.helpers }), ...(cfg.helpersAuto && { helpersAuto: true }), ...(Object.keys(profiles).length && { profiles }) }
+    out.models = { list, rotation, ...(Number(cfg.testTimeout) > 0 && { testTimeout: Number(cfg.testTimeout) }), ...(cfg.helpers && { helpers: cfg.helpers }), ...(cfg.helpersAuto && { helpersAuto: true }), ...(Object.keys(profiles).length && { profiles }) }
+  }
+  const mine = new Set(Object.keys(cfg.providers).filter((n) => n !== cfg.adhoc))
+  if (want.has('tests')) out.tests = Object.fromEntries(Object.entries(tests).filter(([k]) => mine.has(k.slice(0, k.indexOf('/')))))
+  if (want.has('records')) out.records = Object.fromEntries(Object.entries(allRecords()).filter(([k]) => mine.has(k.slice(0, k.indexOf('/')))))
+  if (want.has('lists')) out.lists = Object.fromEntries(Object.entries(readLists()).filter(([n, l]) => mine.has(n) && l.models?.length).map(([n, l]) => [n, { v: l.v, at: l.at, models: l.models, details: l.details }]))
+  if (want.has('profiles')) {
+    out.profiles = {} // "provider/model" → what was learned or set (tested abilities, quirks, a measured window…)
+    for (const name of mine) {
+      const p = cfg.providers[name]
+      const ids = new Set([...(p.models ?? []), ...(readLists()[name]?.models ?? []), ...listOf(cfg).filter((t) => t.provider === name).map((t) => t.model)])
+      for (const id of ids) {
+        const pr = profileClient(cfg, { provider: name, model: id }) && loadProfile(profileClient(cfg, { provider: name, model: id }))
+        const l = pr && learnedOf(pr)
+        if (l) out.profiles[`${name}/${id}`] = l
+      }
+    }
   }
   if (want.has('mcp')) {
     const servers = readJson(path.join(HOME, 'mcp.json'), {})?.mcpServers ?? {}
@@ -1419,11 +1508,19 @@ export function exportSettings(cfg, parts, keys) {
 // Merged in: what the file has is added, or updates the one of the same name; nothing of yours goes.
 // A coding CLI not installed here comes in switched off (switching it on asks to install it first).
 // { providers, models, skipped, cliOff: [names], mcp, skills, prompts }: what was taken in.
-export function importSettings(cfg, data, parts) {
+// A key from a file that can be taken in: a real value, not empty and not one of the page's masked ones (sk-a…b1c2)
+const realKey = (v) => typeof v === 'string' && v.trim() && !v.includes('…') && !/^\*+$/.test(v.trim())
+// The secrets in a settings file: providers' API keys, MCP servers' env and header values
+export function keysIn(data) {
+  const n = (o) => Object.values(o && typeof o === 'object' ? o : {}).filter(realKey).length
+  return Object.values(data?.providers ?? {}).filter((p) => realKey(p?.apiKey)).length + Object.values(data?.mcp ?? {}).reduce((t, sv) => t + n(sv?.env) + n(sv?.headers), 0)
+}
+// keys: take in the file's keys too (never an empty or masked one over what's here); else they are left out and yours stay
+export function importSettings(cfg, data, parts, keys = false) { // (tests: merged by the caller, which holds them)
   if (data?.heartcode !== 'settings') throw new Error("that isn't a HeartCode settings file")
   const want = new Set(parts.filter((p) => EXPORT_PARTS.includes(p) && data[p]))
   if (!want.size) throw new Error('pick at least one part that the file has')
-  const report = { cliOff: [] }
+  const report = { cliOff: [], keys: 0 }
   if (want.has('providers')) {
     report.providers = 0
     for (const [raw, p] of Object.entries(data.providers ?? {})) {
@@ -1432,7 +1529,8 @@ export function importSettings(cfg, data, parts) {
       const id = cliOf(p.baseUrl)
       if (/^cli:/i.test(p.baseUrl) && !id) continue // a CLI this HeartCode doesn't know
       const had = cfg.providers[name] ?? {}
-      const next = { ...had, baseUrl: p.baseUrl.replace(/\/+$/, ''), ...(p.apiKey && { apiKey: String(p.apiKey) }) }
+      if (keys && realKey(p.apiKey)) report.keys++
+      const next = { ...had, baseUrl: p.baseUrl.replace(/\/+$/, ''), ...(keys && realKey(p.apiKey) && { apiKey: p.apiKey.trim() }) }
       const models = [...new Set([...(had.models ?? []), ...(Array.isArray(p.models) ? p.models.map(String) : [])])]
       if (models.length) next.models = models
       if (p.list === false) next.list = false
@@ -1455,6 +1553,7 @@ export function importSettings(cfg, data, parts) {
       Object.assign(cfg, { provider: all[0].provider, model: all[0].model, rotation: { on: opts.on, retries: opts.retries, next: opts.next, then: all.slice(1) } })
     }
     report.models = add.length
+    if (Number.isFinite(m.testTimeout) && m.testTimeout > 0 && m.testTimeout <= 600) cfg.testTimeout = m.testTimeout // the tests' wait, as on the other device
     if (m.helpers && typeof m.helpers === 'object') cfg.helpers = helpersOf({ ...m.helpers, ...cfg.helpers })
     if (m.helpersAuto && !cfg.helpers) cfg.helpersAuto = true
     for (const [k, set] of Object.entries(m.profiles ?? {})) {
@@ -1465,12 +1564,45 @@ export function importSettings(cfg, data, parts) {
       if (p.source !== 'you' && p.source !== 'cli') writeJson(profilePath(c), { ...p, set, source: 'you' }), (report.set = (report.set ?? 0) + 1) // yours set by hand stay; a CLI's are its own
     }
   }
+  if (want.has('records')) report.records = mergeRecords(Object.fromEntries(Object.entries(data.records ?? {}).filter(([k]) => cfg.providers[k.slice(0, k.indexOf('/'))])))
+  if (want.has('lists')) {
+    report.lists = 0
+    const all = { ...readLists() }
+    for (const [name, l] of Object.entries(data.lists ?? {})) {
+      if (!cfg.providers[name] || !Array.isArray(l?.models) || !l.models.length || all[name]?.models?.length) continue // here already: kept
+      all[name] = { v: l.v, baseUrl: cfg.providers[name].baseUrl, at: l.at, models: l.models.map(String), details: l.details ?? {} }
+      report.lists++
+    }
+    if (report.lists) writeJson(LISTS, all)
+  }
+  if (want.has('profiles')) {
+    report.profiles = 0
+    for (const [k, learned] of Object.entries(data.profiles ?? {})) {
+      const t = { provider: k.slice(0, k.indexOf('/')), model: k.slice(k.indexOf('/') + 1) }
+      const c = profileClient(cfg, t)
+      if (!c || !learned || typeof learned !== 'object' || /^cli:/i.test(cfg.providers[t.provider].baseUrl)) continue
+      const here = loadProfile(c)
+      const base = here ?? profileFrom(c, limitsOf(t.provider, c.baseUrl, t.model))
+      writeJson(profilePath(c), mergeLearned(base, learned))
+      report.profiles++
+    }
+  }
   if (want.has('mcp')) {
     const file = path.join(HOME, 'mcp.json')
     const now = readJson(file, {}) ?? {}
     const servers = { ...now.mcpServers }
     report.mcp = 0
-    for (const [n, sv] of Object.entries(data.mcp ?? {})) if (sv && typeof sv === 'object' && (sv.command || sv.url)) (servers[n] = { ...servers[n], ...sv }), report.mcp++
+    for (const [n, sv] of Object.entries(data.mcp ?? {})) {
+      if (!(sv && typeof sv === 'object' && (sv.command || sv.url))) continue
+      const { env, headers, ...rest } = sv
+      const secret = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => realKey(v)))
+      const e = keys ? secret(env) : {}
+      const hd = keys ? secret(headers) : {}
+      const had = servers[n] ?? {}
+      report.keys += Object.keys(e).length + Object.keys(hd).length
+      servers[n] = { ...had, ...rest, ...((Object.keys(e).length || had.env) && { env: { ...had.env, ...e } }), ...((Object.keys(hd).length || had.headers) && { headers: { ...had.headers, ...hd } }) }
+      report.mcp++
+    }
     writeJson(file, { ...now, mcpServers: servers })
   }
   if (want.has('skills')) {
@@ -1504,6 +1636,45 @@ export function importSettings(cfg, data, parts) {
     }
   }
   return report
+}
+
+// The settings one value sets (the settings page's General, and the model's manage tool when asked):
+// name → [what it takes, what it does]. The others (providers, models, MCP, hooks, keys, the status
+// bar, logs, Telegram, notifications) have pages of their own.
+export const SETTING_INFO = {
+  permissions: ['all, commands, ask or plan (plan only for this session: Shift+Tab)', 'what runs without asking'],
+  permissionSwitches: ['an object like {"web": "ask", "shell": "allow"}: edit, readonly, shell, web, mcp, outside (allow or ask; outside: no too), {} for the level\'s own', 'what is asked about on top of the permission level, for every project'],
+  effort: [EFFORTS.join(', '), 'how hard a thinking model thinks (default: low)'],
+  theme: [Object.keys(THEMES).join(', '), 'the colors'],
+  context: ['a number of tokens, or empty for what the model says', "the context window, whatever the model's profile says"],
+  replyStart: [`seconds, ${SPEED_LIMITS.replyStart.join(' to ')}`, "Give up: a model that hasn't started its reply by then failed (the next one takes over)"],
+  replyIdle: [`seconds, ${SPEED_LIMITS.replyIdle.join(' to ')}`, 'Stalled: a reply that stops sending for this long failed'],
+  testTimeout: ['seconds, 1 to 600', "Tests wait: how long a model's test on the settings page waits for its answer"],
+  logDetail: [DETAILS.join(' or '), "how much of each request the requests log keeps"],
+  logDays: ['days, 1 to 3650', 'how long logs are kept'],
+  ...Object.fromEntries(Object.entries(TOGGLES).map(([k, d]) => [k, ['on or off', d]])),
+}
+
+// One setting checked and set in cfg (not saved). Throws what's wrong. Returns notes: other settings
+// moved to fit (Give up, Stalled).
+export function setSetting(cfg, name, value) {
+  if (name === 'permissions' && !PERMISSIONS.some(([p]) => p === value)) throw new Error('permissions: all, commands, ask or plan')
+  if (name === 'permissions' && value === 'plan') throw new Error("HeartCode doesn't start in plan mode (Shift+Tab gets there)")
+  if (name === 'permissionSwitches') value = checkSwitches(value)
+  if (name === 'effort' && !EFFORTS.includes(value)) throw new Error(`effort: ${EFFORTS.join(', ')}`)
+  if (name === 'theme' && !THEMES[value]) throw new Error(`theme: ${Object.keys(THEMES).join(', ')}`)
+  if (name === 'context' && value !== null && !(Number(value) > 0)) throw new Error('context: a number of tokens, or empty for what the model says')
+  if (name in TOGGLES && typeof value !== 'boolean') throw new Error(`${name}: on or off`)
+  if (name === 'logDays' && !(Number.isInteger(value) && value >= 1 && value <= 3650)) throw new Error('logDays: a whole number of days, 1 to 3650')
+  if (name === 'logDetail' && !DETAILS.includes(value)) throw new Error(`logDetail: ${DETAILS.join(' or ')}`)
+  if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
+  if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
+  if (!(name in SETTING_INFO)) throw new Error(`no setting "${name}"`)
+  cfg[name] = (name === 'effort' && value === 'default') || (name === 'permissionSwitches' && !Object.keys(value).length) ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
+  const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit
+  if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
+  if (name === 'logDays') pruneLogs(value) // older ones go now
+  return notes
 }
 
 // A small PNG of one colour (64x64, RGB), built here: signature, IHDR, IDAT (zlib), IEND, each with its CRC32.
@@ -1547,7 +1718,7 @@ const addresses = () => Object.values(os.networkInterfaces()).flat().filter((n) 
 // pricing.input/output with a unit (per million when it says so; no unit: per token when it's that
 // small); input_price/output_price (per token); pricepermilliontokens (in cents: api.airforce's 88
 // is its own 880000 micro-dollars); Cloudflare's properties ("per M input tokens"); only a free
-// tier (is_free, or a tier named free when nothing else is said: a list's "free tier" with a price
+// tier (is_free, free: true, billing_mode "free", or a tier named free when nothing else is said: a list's "free tier" with a price
 // is a plan that may use it, not a model that costs nothing).
 const cfPrice = (m, unit) => (Array.isArray(m.properties) ? m.properties.find((p) => p?.property_id === 'price')?.value?.find?.((v) => unit.test(v?.unit ?? ''))?.price : undefined)
 export function listedPrice(m) {
@@ -1565,7 +1736,7 @@ export function listedPrice(m) {
     const per = (x) => (x === undefined ? undefined : Number((x * k(x)).toPrecision(6)))
     return { input: per(i), output: per(o) }
   }
-  if (m.is_free === true || m.tier === 'free' || m.access_tier === 'free') return { input: 0, output: 0 }
+  if (m.is_free === true || m.free === true || m.billing_mode === 'free' || m.tier === 'free' || m.access_tier === 'free') return { input: 0, output: 0 }
 }
 
 function removeSkill(name) {

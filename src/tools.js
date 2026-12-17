@@ -8,16 +8,17 @@ import { prompt } from './prompts.js'
 import { GUIDE_NAMES, guideList, guideText } from './guides.js'
 import path from 'node:path'
 import os from 'node:os'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
+import { typeNote, newFunctions, similarHelper } from './checks.js'
 import { applyEdit, closest, trimBlank } from './edit.js'
-import { readJson, HOME, outOfGit } from './config.js'
+import { readJson, HOME, outOfGit, hideSecrets } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
 import { pageCheck } from './check.js'
 import { killTree } from './spawn.js'
-import { scoreOf } from './rankings.js'
+import { scoreOf, levelOf } from './rankings.js'
 import { byRecord } from './record.js'
 import { family } from './client.js'
-import { guarded } from './guard.js'
+import { guarded, wouldStop, running } from './guard.js'
 import { trusted, trust } from './trust.js'
 import { webFetch, webSearch, fetchPage, pageView, hostsIn } from './web.js'
 import { savePage, saveSearch, findResearch } from './research.js'
@@ -27,6 +28,14 @@ import { formatFile } from './format.js'
 import { diagnose, lspTool, findCommand } from './lsp.js'
 import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, removeJob, keepLeftovers, jobLine } from './background.js'
 import { readChatFile } from './sessions.js'
+import { askCouncil } from './council.js'
+import { outline, symbolRange, langOf } from './outline.js'
+import { effective, mayRunOwn } from './permissions.js'
+import { callProblems, exampleCall, repairCall } from './repair.js'
+import { fumble } from './record.js'
+import { syntaxError } from './syntax.js'
+import { browserTool } from './browser.js'
+import { findChrome } from './check.js'
 
 const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
 
@@ -67,12 +76,31 @@ export function noteNamedPaths(text) {
 const readableOutside = (abs) => [...namedOutside].some((d) => abs === d || abs.startsWith(d + path.sep))
 
 // read: a path the user named outside the project is fine too (for reading only)
+// Paths outside the project the user let a write go to (the "write outside the project" switch)
+const writableOutside = new Set()
+// A write to a path outside the project, when the switch allows it (asked first when it says ask): the path
+// is let through resolveIn. Returns '' (fine, or not outside), or what to tell the model.
+export async function outsideWrite(s, p) {
+  const sw = effective(s.ui.permission, s.ui.overrides).outside
+  let abs
+  try {
+    abs = resolveIn(s.root, p)
+  } catch (e) {
+    if (sw === 'no') return ''
+    abs = path.resolve(s.root, expandHome(String(p ?? '').trim()))
+    if (abs === s.root || abs.startsWith(s.root + path.sep) || writableOutside.has(abs)) return ''
+    if (s.ui.permission === 'plan') return ''
+    if (sw === 'ask' && (await s.ui.confirm(`Write outside the project: ${abs}?`, 'outside')) !== true) return `The user didn't allow writing ${abs} (outside the project).`
+    writableOutside.add(abs)
+  }
+  return ''
+}
 export function resolveIn(root, p, read = false) {
   const clean = expandHome(String(p ?? '').trim().replace(/^["'`]+|["'`]+$/g, ''))
   if (!clean) throw new Error('no path given')
   const bare = root.replace(/^[\\/]+/, '') // the project's own path, its leading "/" left out by a sloppy copy
   let abs = clean === bare || clean.startsWith(bare + '/') ? path.join(root, clean.slice(bare.length)) : path.resolve(root, clean)
-  if (isSavedOutput(abs)) return abs // a saved tool output
+  if (isSavedOutput(abs) || writableOutside.has(abs)) return abs // a saved tool output; a path the user let a write go to
   if (read && readableOutside(abs) && !(abs === root || abs.startsWith(root + path.sep))) return abs
   // "num.js:" or "num.js," from a sloppy model: the file without the stray mark, if that one exists
   const trimmed = path.resolve(root, clean.replace(/[:;,.]+$/, ''))
@@ -157,6 +185,39 @@ export function listFiles(root, limit = 2000) {
   return files.sort()
 }
 
+// listFiles's list without blocking (the screen froze for seconds in a folder of 20,000 files):
+// the same files in the same order, read with promises
+export async function listFilesAsync(root, limit = 2000) {
+  const git = await new Promise((done) => execFile('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 }, (e, out) => done(e ? null : out)))
+  const files = []
+  if (git !== null) {
+    const names = git.split('\0').filter((f) => f && !OWN_DATA.test(f)).sort() // not HeartCode's own records
+    for (let i = 0; i < names.length && files.length < limit; i += 256) {
+      const batch = names.slice(i, i + 256)
+      const there = await Promise.all(batch.map((f) => fs.promises.access(path.join(root, f)).then(() => true, () => false)))
+      for (let j = 0; j < batch.length && files.length < limit; j++) if (there[j]) files.push(batch[j])
+    }
+    return files
+  }
+  const walk = async (dir) => {
+    let entries
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (files.length >= limit) return
+      if (IGNORE.has(e.name)) continue
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) await walk(p)
+      else if (e.isFile() && !OWN_DATA.test(path.relative(root, p).split(path.sep).join('/'))) files.push(path.relative(root, p)) // not HeartCode's own records
+    }
+  }
+  await walk(root)
+  return files.sort()
+}
+
 // One folder's entries (the project root: ''), all of them: folders end in "/", what .gitignore
 // leaves out says "(ignored)". Names only. At most `limit`.
 export function folderView(root, rel = '', limit = 200) {
@@ -187,7 +248,9 @@ export function folderView(root, rel = '', limit = 200) {
 const isBinary = (buf) => buf.subarray(0, 8000).includes(0)
 export const numberLines = (lines, from = 1) => lines.map((l, i) => `${from + i}| ${l}`).join('\n')
 
-export function readFileTool(root, p, start, end, maxLines = 400) {
+// symbol: just that function, class or method (its lines, by name); outline: what the file declares, a line
+// each with its number. A big file cut at maxLines: its outline comes with it, to go on by name or line.
+export function readFileTool(root, p, start, end, maxLines = 400, { symbol, outline: wantOutline, cached } = {}) {
   const abs = resolveIn(root, p, true)
   const rel = path.relative(root, abs)
   if (!fs.existsSync(abs)) {
@@ -195,15 +258,36 @@ export function readFileTool(root, p, start, end, maxLines = 400) {
     const near = listFiles(root).filter((f) => path.basename(f) === base)
     return `error: ${rel} does not exist${near.length ? `. Did you mean: ${near.slice(0, 5).join(', ')}` : ''}`
   }
-  if (fs.statSync(abs).isDirectory()) return fs.readdirSync(abs).join('\n') || '(empty directory)'
-  const buf = fs.readFileSync(abs)
-  if (isBinary(buf)) return `${rel} is a binary file (${buf.length} bytes)`
-  const lines = buf.toString('utf8').split('\n')
+  const st = fs.statSync(abs)
+  if (st.isDirectory()) return fs.readdirSync(abs).join('\n') || '(empty directory)'
+  const ahead = cached?.get(rel) // read ahead while the model was thinking (readahead.js), still as it was
+  let text
+  if (ahead?.sig === `${st.mtimeMs}:${st.size}` && typeof ahead.text === 'string') text = ahead.text
+  else {
+    const buf = fs.readFileSync(abs)
+    if (isBinary(buf)) return `${rel} is a binary file (${buf.length} bytes)`
+    text = buf.toString('utf8')
+  }
+  const lines = text.split('\n')
+  if (wantOutline || symbol) {
+    if (!langOf(abs)) return `error: no outline for this kind of file (${path.extname(abs) || 'no extension'}): read it by start_line and end_line`
+    const all = outline(text, abs)
+    if (wantOutline) return all.length ? `${rel}: ${lines.length} lines\n${all.map((x) => `${x.line}| ${x.text}`).join('\n')}` : `${rel}: ${lines.length} lines, nothing declared found: read it by start_line and end_line`
+    const name = String(symbol).trim().split(/[.#:]+/).pop()
+    const range = symbolRange(text, abs, name)
+    if (!range) {
+      const near = all.filter((x) => x.name.toLowerCase().includes(name.toLowerCase())).slice(0, 8)
+      return `error: no "${name}" declared in ${rel}${near.length ? `. Close: ${near.map((x) => `${x.name} (line ${x.line})`).join(', ')}` : all.length ? `. It declares: ${all.slice(0, 20).map((x) => x.name).join(', ')}` : ''}`
+    }
+    return numberLines(lines.slice(range[0] - 1, range[1]), range[0]) + `\n(${rel}: ${name} is lines ${range[0]}-${range[1]} of ${lines.length})`
+  }
   const s = Math.max(1, Number(start) || 1)
   let e = Math.min(lines.length, Number(end) || lines.length, s + maxLines - 1)
   // long lines: stop at a line before the result would be cut (12k characters), and say where
   for (let i = s - 1, n = 0; i < e; i++) if ((n += lines[i].length + 8) > 11_000) e = Math.max(s, i)
-  const more = e < lines.length ? `\n… (${lines.length} lines total; read with start_line=${e + 1} for more)` : ''
+  // cut: where to go on, and (for a big file read from its start) what's in it, to go on by name
+  const map = e < lines.length && !start && !end ? outline(text, abs) : []
+  const more = e < lines.length ? `\n… (${lines.length} lines total; read with start_line=${e + 1} for more${map.length ? ', or one thing with symbol' : ''})${map.length ? `\nOutline (line| what):\n${map.filter((x) => x.line > e).slice(0, 80).map((x) => `${x.line}| ${x.text}`).join('\n')}` : ''}` : ''
   return numberLines(lines.slice(s - 1, e), s) + more
 }
 
@@ -355,6 +439,24 @@ export function runCommand(root, cmd, { signal, timeout = 120_000, stdin, env, s
     child.on('exit', (code, sig) => setTimeout(() => finish(code ?? sig), 150)) // last output, then done
     child.on('close', (code, sig) => finish(code ?? sig))
   })
+}
+
+// The commands that check a project's work, from what's on disk: test, build, lint and type-check
+// scripts, Makefile targets, and the usual one for Cargo, Go and Python projects.
+export function checkCommands(root) {
+  const out = []
+  const has = (f) => fs.existsSync(path.join(root, f))
+  const pkg = readJson(path.join(root, 'package.json'), null)
+  const run = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') ? 'bun run' : 'npm'
+  for (const k of ['test', 'build', 'lint', 'typecheck', 'tsc']) if (pkg?.scripts?.[k]) out.push(k === 'test' && run === 'npm' ? 'npm test' : `${run} ${run === 'npm' ? 'run ' : ''}${k}`.replace('bun run run', 'bun run'))
+  try {
+    const mk = fs.readFileSync(path.join(root, 'Makefile'), 'utf8')
+    for (const t of ['test', 'check', 'build']) if (new RegExp(`^${t}\\s*:`, 'm').test(mk)) out.push(`make ${t}`)
+  } catch {}
+  if (has('Cargo.toml')) out.push('cargo test')
+  if (has('go.mod')) out.push('go test ./...')
+  if (has('pyproject.toml') || has('pytest.ini') || has('setup.cfg')) out.push('pytest')
+  return out
 }
 
 export function suggestCommands(root) {
@@ -522,15 +624,40 @@ async function afterWrite(s, rel, old, res) {
       notes.push(`${f.by} formatted ${rel} after the change (the excerpt below is the formatted text).`)
     }
   }
-  if (!s.noLsp) {
+  let lspSaid = false // a language server answered for this file: it already says the type errors
+  if (!s.noLsp && s.workflow) {
     s.ui.spinner(`checking ${rel}`)
     const problems = await diagnose(s, rel, res.text)
     s.ui.stopSpin()
     if (problems) {
+      lspSaid = true
       const n = /reports (\d+) error/.exec(problems)?.[1]
       s.ui.result(n ? `${n} error${n === '1' ? '' : 's'} from the language server` : 'no errors now')
       notes.push(problems)
     }
+  }
+  // still parses? (a quick check with what's on the machine; the language server's errors, when it gave
+  // some, already say it)
+  if (!notes.some((n) => /language server|reports \d+ error/.test(n)) && !res.deleted) {
+    const broken = await syntaxError(rel, res.text)
+    if (broken) {
+      s.ui.result(`it doesn't parse now`, { ok: false })
+      notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
+    } else if (!lspSaid && !s.noTypes && s.workflow && mayRunOwn(s.ui)) {
+      // the project's type checker (checks.js), for the files edited: waited for 1.5 s, later it comes with a later result
+      const types = await typeNote(s, rel).catch(() => null)
+      if (types) {
+        s.ui.result(`type errors in ${rel}`, { ok: false })
+        notes.push(types)
+      }
+    }
+  }
+  // functions this edit adds (this message's list is for the tests check), and one like it that exists elsewhere
+  const fresh = newFunctions(rel, old ?? '', res.text)
+  if (fresh.length && !s.isSub) {
+    for (const n of fresh) (s.newFns ??= new Set()).add(`${rel}: ${n}`)
+    const similar = similarHelper(s.root, rel, fresh)
+    if (similar) notes.push(similar)
   }
   if (notes.length) res.note = notes.join('\n')
 }
@@ -568,14 +695,22 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     s.ui.result('not run: searches outside the project', { refused: true })
     return prompt('agent/outside-project', { root: s.root, wide: true })
   }
-  const ok = s.ui.permission === 'plan' ? true : await s.ui.confirm(`Run ${c.bold(cmd)}?`, 'command') // plan mode: only read-only ones get here
+  const stops = wouldStop(cmd, s.root) // it would stop HeartCode or what it relies on (guard.js)
+  if (stops) {
+    log('command', `refused (would stop HeartCode): ${cmd}`)
+    s.ui.result('not run: would stop HeartCode', { refused: true })
+    return stops
+  }
+  const ok = s.ui.permission === 'plan' ? true : await s.ui.confirm(`Run ${c.bold(cmd)}?`, readOnlyCommand(cmd) ? 'readcmd' : 'command') // plan mode: only read-only ones get here
   if (ok !== true) {
     s.ui.result('declined', { refused: true })
     return declined(s, ok, 'The user declined to run this command.')
   }
   const secs = Number(wait) > 0 ? Number(wait) : background ? 3 : 30
-  const before = snapshot(s)
+  const before = await snapshot(s)
   const job = startJob(s.root, cmd)
+  running.add(job) // a signal to HeartCode while it's waited on came from it, most likely (guard.js)
+  job.over.then(() => running.delete(job))
   s.ui.spinner('running a command') // the command itself is the step above, in the conversation
   // what it prints so far: its last lines under the step, as they come (as its result shows them after)
   const indent = s.isSub ? '      ' : '    '
@@ -587,6 +722,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     s.ui.liveOutput?.(now.map((l) => `${indent}${c.faint(clip(l.trimEnd(), 120))}`))
   }, 500)
   await waitFor(job, secs * 1000, signal)
+  running.delete(job)
   clearInterval(live)
   s.ui.liveOutput?.(null)
   s.ui.stopSpin()
@@ -614,7 +750,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const tail = tailLines(job, 40).filter((x) => x.trim())
   const at = job.code !== 0 ? tail.findLastIndex((l) => /\b(error|exception|failed|fail|assert\w*|cannot|not found|denied)\b/i.test(l)) : -1
   for (const l of at === -1 ? tail.slice(-3) : tail.slice(at, at + 3)) s.ui.print(`${s.isSub ? '      ' : '    '}${(job.code === 0 ? c.faint : c.err)(clip(l.trimEnd(), 120))}`)
-  const changed = changesSince(s, before)
+  const changed = await changesSince(s, before)
   return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
 }
 
@@ -647,32 +783,40 @@ const SNAP_MAX = 256_000
 // complete: every file of the project is in it (a list cut at its limit isn't, and a file missing
 // from it may well have been there: never taken for a new one, which /rewind would delete).
 const SNAP_FILES = 20_000
-function snapshot(s) {
+async function snapshot(s) {
   const cache = (s.fileCache ??= new Map())
   const now = new Map()
-  const files = listFiles(s.root, SNAP_FILES + 1)
+  const files = await listFilesAsync(s.root, SNAP_FILES + 1)
   now.complete = files.length <= SNAP_FILES
-  for (const rel of files.slice(0, SNAP_FILES)) {
-    let st
-    try {
-      st = fs.statSync(path.join(s.root, rel))
-    } catch {
-      continue
-    }
-    const sig = `${st.mtimeMs}:${st.size}`
-    now.set(rel, sig)
-    if (st.size > SNAP_MAX || cache.get(rel)?.sig === sig) continue
-    try {
-      const text = fs.readFileSync(path.join(s.root, rel), 'utf8')
-      cache.set(rel, { sig, text: text.includes('\0') ? null : text }) // null: binary
-    } catch {}
+  const list = files.slice(0, SNAP_FILES)
+  for (let i = 0; i < list.length; i += 256) {
+    // read with promises, a batch at a time (20,000 stats one by one froze the screen for seconds)
+    const got = await Promise.all(
+      list.slice(i, i + 256).map(async (rel) => {
+        let st
+        try {
+          st = await fs.promises.stat(path.join(s.root, rel))
+        } catch {
+          return null
+        }
+        const sig = `${st.mtimeMs}:${st.size}`
+        if (st.size > SNAP_MAX || cache.get(rel)?.sig === sig) return [rel, sig]
+        try {
+          const text = await fs.promises.readFile(path.join(s.root, rel), 'utf8')
+          return [rel, sig, { sig, text: text.includes('\0') ? null : text }] // null: binary
+        } catch {
+          return [rel, sig]
+        }
+      }),
+    )
+    for (const g of got) if (g) now.set(g[0], g[1]), g[2] && cache.set(g[0], g[2]) // in the list's order
   }
   return now
 }
 
-function changesSince(s, before) {
+async function changesSince(s, before) {
   const was = new Map([...before.keys()].map((rel) => [rel, s.fileCache.get(rel)?.text])) // before the command: text, null (binary), undefined (too big)
-  const after = snapshot(s) // refreshes the cache with the new contents
+  const after = await snapshot(s) // refreshes the cache with the new contents
   const notes = []
   for (const rel of new Set([...before.keys(), ...after.keys()])) {
     if (before.get(rel) === after.get(rel)) continue
@@ -709,7 +853,7 @@ const int = { type: 'integer' }
 const obj = (properties, required = []) => ({ type: 'object', properties, required })
 // (descriptions read each time: a project's own prompts and the settings page's edits apply at once)
 export const TOOL_DEFS = [
-  { name: 'read_file', get description() { return prompt('agent/tool-read_file') }, parameters: obj({ path: str, start_line: int, end_line: int }, ['path']) },
+  { name: 'read_file', get description() { return prompt('agent/tool-read_file') }, parameters: obj({ path: str, start_line: int, end_line: int, symbol: str, outline: { type: 'boolean' } }, ['path']) },
   { name: 'search', get description() { return prompt('agent/tool-search') }, parameters: obj({ query: str, path: str }, ['query']) },
   { name: 'changes', get description() { return prompt('agent/tool-changes') }, parameters: obj({ path: str, all: { type: 'boolean' }, versions: { type: 'boolean' }, version: int }) },
   { name: 'list_files', get description() { return prompt('agent/tool-list_files') }, parameters: obj({ path: str, filter: str }) },
@@ -720,7 +864,7 @@ export const TOOL_DEFS = [
   { name: 'write_file', get description() { return prompt('agent/tool-write_file') }, parameters: obj({ path: str, content: str, append: { type: 'boolean' } }, ['path', 'content']) },
   { name: 'run_command', get description() { return prompt('agent/tool-run_command') }, parameters: obj({ command: str, wait: int, background: { type: 'boolean' } }, ['command']) },
   { name: 'background', get description() { return prompt('agent/tool-background') }, parameters: obj({ action: { type: 'string', enum: ['output', 'list', 'stop'] }, id: int, wait: int }, ['action']) },
-  { name: 'todo', get description() { return prompt('agent/tool-todo') }, parameters: obj({ todos: { type: 'array', items: obj({ content: str, status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'stuck'] }, why: str, parallel: { type: 'boolean' }, compare: { type: 'boolean' }, model: str, files: { type: 'array', items: str } }, ['content', 'status']) } }, ['todos']) },
+  { name: 'todo', get description() { return prompt('agent/tool-todo') }, parameters: obj({ todos: { type: 'array', items: obj({ content: str, status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'stuck'] }, why: str, criteria: str, parallel: { type: 'boolean' }, compare: { type: 'boolean' }, model: str, files: { type: 'array', items: str } }, ['content', 'status']) } }, ['todos']) },
   { name: 'web_search', get description() { return prompt('agent/tool-web_search') }, parameters: obj({ query: str, fresh: { type: 'boolean' } }, ['query']) },
   { name: 'web_fetch', get description() { return prompt('agent/tool-web_fetch') }, parameters: obj({ url: str, look_for: str, start: int }, ['url']) },
   { name: 'ask_user', get description() { return prompt('agent/tool-ask_user') }, parameters: obj({ question: str, header: str, options: { type: 'array', items: str }, multiple: { type: 'boolean' }, emphasis: { type: 'boolean' } }, ['question', 'options']) }, // one question a call (small models manage that); several calls in one reply are one dialog (agent.js)
@@ -728,7 +872,7 @@ export const TOOL_DEFS = [
 
 // Plan mode (permission "plan"): looking around is fine, changing things isn't. Edits are refused,
 // and a command runs only when it only reads (else it's refused, not asked about).
-export const PLAN_HIDDEN = new Set(['edit_file', 'write_file', 'apply_patch'])
+export const PLAN_HIDDEN = new Set(['edit_file', 'write_file', 'apply_patch', 'browser'])
 const READ_ONLY = /^(cd|ls|cat|head|tail|wc|grep|egrep|rg|find|fd|tree|pwd|file|stat|du|df|which|type|echo|date|diff|cmp|sort|uniq|cut|jq|nl|basename|dirname|realpath|readlink|uname|whoami|(node|npm|python3?|go|cargo) --version|npm (ls|list|view|outdated)|git (status|log|diff|show|ls-files|blame|grep|describe|shortlog|rev-parse|config --get)|git (branch|tag|remote)( -[avlr]+| --list| -v)*$)\b/
 // A command that went into a folder outside the project (a small model copying the project's long
 // path wrong, then lost in what it finds there): told where the project is.
@@ -770,6 +914,65 @@ export const mcpName = (server, tool) => `mcp__${server}__${tool}`.replace(/[^\w
 
 // The MCP servers (one tool for all of their tools), the memory and the skill loader; each only when
 // there's something to offer.
+// The tools that only read: the ones a batch may hold
+export const READ_TOOLS = new Set(['read_file', 'list_files', 'search', 'changes', 'find_command', 'web_search', 'web_fetch'])
+
+// The calls of a batch, each through the same path as any call (hooks, hidden keys, mended arguments), at the same time
+async function batchTool(s, args, signal, id) {
+  let calls = args.calls
+  if (typeof calls === 'string') {
+    try {
+      calls = JSON.parse(calls)
+    } catch {}
+  }
+  if (!Array.isArray(calls) || !calls.length) return `error: batch needs "calls": a list of {"tool": …, "args": {…}}. A correct call: batch {"calls":[{"tool":"read_file","args":{"path":"src/index.js"}}]}`
+  const defs = [...TOOL_DEFS, ...extraTools(s)].map((f) => ({ name: f.name, parameters: f.parameters }))
+  const outs = await Promise.all(calls.map(async (call) => {
+    const r = repairCall(String(call?.tool ?? call?.name ?? ''), JSON.stringify(call?.args ?? call?.arguments ?? {}), defs)
+    if (!READ_TOOLS.has(r.name) || !allowed(s, r.name)) return `error: a batch holds only these tools: ${[...READ_TOOLS].filter((n) => allowed(s, n)).join(', ')}; "${r.name}" isn't one (call it on its own)`
+    if (r.error) return r.error
+    return await runTool(r.name, r.args, s, signal, id)
+  }))
+  return outs.map((o, i) => `## ${i + 1}. ${callLabel(calls[i])}\n${o}`).join('\n\n')
+}
+const callLabel = (c) => `${c?.tool ?? c?.name} ${clip(JSON.stringify(c?.args ?? c?.arguments ?? {}), 100)}`
+
+// What a step can need that the model answering lacks, and which of your models can do it (from models.dev:
+// x is a model's abilities, me the one answering). The step goes to the best-ranked of those (the team's order).
+export const ABILITIES = {
+  vision: { can: 'look at images', has: (x) => x.images },
+  audio: { can: 'listen to audio (speech, sounds)', has: (x) => x.audio },
+  'image-making': { can: 'make images', has: (x) => x.makesImages },
+  reasoning: { can: 'think hard before answering', has: (x) => x.thinking },
+  'long-context': { can: 'take much more text than you can', has: (x, me) => x.context >= me.context * 1.5 },
+}
+// The abilities this model lacks and one of the team has: the handoff tool's choices
+export const handoffAbilities = (me, team) => Object.keys(ABILITIES).filter((a) => !ABILITIES[a].has(me, me) && team.some((t) => ABILITIES[a].has(t, me)))
+
+// A small model (its level in the rankings, agentic work: rankings.js levelOf) gets the core tools and a
+// more_tools tool that turns the others on by name: each tool's text costs tokens a small model's window can't spare
+const CORE = new Set(['read_file', 'search', 'list_files', 'edit_file', 'write_file', 'run_command', 'todo', 'ask_user', 'more_tools'])
+export function smallModel(s) {
+  const c = s.client
+  if (!c?.model || !s.workflow) return false
+  const key = `${c.provider}/${c.model}`
+  if (s.smallKey !== key) (s.smallKey = key), (s.small = levelOf({ provider: c.provider, model: c.model }, 'agentic') === 'small') // asked once per model
+  return s.small
+}
+export function toolsFor(s) {
+  const all = [...TOOL_DEFS, ...extraTools(s)]
+  if (!smallModel(s)) return all
+  const on = (s.moreOn ??= new Set())
+  const off = all.filter((f) => !CORE.has(f.name) && !on.has(f.name))
+  if (!off.length) return all.filter((f) => CORE.has(f.name) || on.has(f.name))
+  const key = off.map((f) => f.name).join()
+  if (s.moreKey !== key) {
+    s.moreKey = key
+    s.moreDef = { name: 'more_tools', description: prompt('agent/tool-more_tools', { tools: off.map((f) => `- ${f.name}: ${String(f.description).split(/(?<=[.:])\s/)[0].slice(0, 90)}`).join('\n') }), parameters: obj({ names: { type: 'array', items: { type: 'string', enum: off.map((f) => f.name) } } }, ['names']) }
+  }
+  return [...all.filter((f) => CORE.has(f.name) || on.has(f.name)), s.moreDef]
+}
+
 export function extraTools(s) {
   const out = []
   const servers = s.mcp?.names ?? []
@@ -782,6 +985,20 @@ export function extraTools(s) {
     }
     out.push({ name: 'mcp', description: prompt('agent/tool-mcp', { servers: servers.map(list).join('\n') }), parameters: obj({ server: str, tool: str, arguments: { type: 'object' } }, ['server', 'tool']) })
   }
+  // a step this model can't do (see an image, hear audio, make an image, think hard, read a huge text) that another of
+  // yours can: only then is the tool there
+  if (!s.isSub && s.team && s.myAbilities) {
+    const can = handoffAbilities(s.myAbilities(), s.team())
+    if (can.length) out.push({ name: 'handoff', get description() { return prompt('agent/tool-handoff', { abilities: can.map((a) => `- ${a}: ${ABILITIES[a].can}`).join('\n') }) }, parameters: obj({ ability: { type: 'string', enum: can }, prompt: str, files: { type: 'array', items: str }, save_as: str }, ['ability', 'prompt']) })
+  }
+  // the council: the question to the best few models at once (council.js), when this model marks itself unsure
+  if (!s.isSub && s.workflow && s.engineFor && s.team?.().length) out.push({ name: 'council', get description() { return prompt('agent/tool-council') }, parameters: obj({ question: str }, ['question']) })
+  // a short brief of what's about to be built, for the user to approve or change first (a person's session only)
+  if (!s.isSub && s.workflow && !s.ui?.noUser) out.push({ name: 'brief', get description() { return prompt('agent/tool-brief') }, parameters: obj({ brief: str }, ['brief']) })
+  // a real browser, no packages (browser.js); the tool is always there, and says so when there's no Chrome
+  out.push({ name: 'browser', get description() { return prompt('agent/tool-browser') }, parameters: obj({ action: { type: 'string', enum: ['open', 'click', 'type', 'read', 'screenshot', 'console', 'wait', 'close'] }, url: str, text: str, selector: str, submit: { type: 'boolean' }, seconds: { type: 'number' } }, ['action']) })
+  // several lookups in one call, for a model whose provider takes one tool call per reply (the noParallel quirk)
+  if (s.client?.quirks?.noParallel) out.push({ name: 'batch', get description() { return prompt('agent/tool-batch', { tools: [...READ_TOOLS].join(', ') }) }, parameters: obj({ calls: { type: 'array', items: obj({ tool: str, args: { type: 'object' } }, ['tool']) } }, ['calls']) })
   if (s.memory) {
     out.push({
       name: 'memory',
@@ -790,7 +1007,7 @@ export function extraTools(s) {
     })
   }
   // guides for kinds of work (guides.js): always there, so the model can look one up whenever it needs it
-  if (!s.ownSystem) out.push({ name: 'guide', description: prompt('agent/tool-guide', { guides: guideList() }), parameters: obj({ name: { type: 'string', enum: GUIDE_NAMES } }, ['name']) })
+  if (s.workflow) out.push({ name: 'guide', description: prompt('agent/tool-guide', { guides: guideList() }), parameters: obj({ name: { type: 'string', enum: GUIDE_NAMES } }, ['name']) })
   const forModel = [...(s.skills?.values() ?? [])].filter((k) => k.use !== 'me') // "use: me" skills cost nothing here; "always" ones are in the system prompt, and listed so their files can be read
   if (forModel.length) {
     const skills = forModel.map((k) => `${k.name}: ${k.description}`).join('\n')
@@ -801,9 +1018,13 @@ export function extraTools(s) {
     const model = { type: 'string', description: team.some((t) => t.jobs) ? 'Which helper does the job ("provider model" from "Your helpers"). Left out: the first helper. "list": all of them, nothing started.' : 'Which of your models does the job ("provider model" from "Your other models"). Left out: yours, or with images you can\'t see, the first of yours that can. "list": all of them, nothing started.' }
     const images = { type: 'array', items: str, description: 'Image paths or URLs for the helper to look at. Needs a model that sees images.' }
     const job = { type: 'string', enum: ['ui', 'code', 'hard', 'quick'], description: 'What kind of job: ui (anything people look at), code (logic, bugs, tests, reviews), hard (planning, long or tricky work), quick (searching, reading, small edits). With "model" left out, HeartCode gives it to a helper good at it.' }
-    out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
+    if (s.orchestrator) {
+      // the orchestrator's jobs: the kind of work and its size; HeartCode picks the model (orchestrator.js)
+      const kinds = ['code', 'bugfix', 'ui', 'review', 'research', 'shell', 'data', 'writing', 'other']
+      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['small', 'medium', 'big', 'hardest'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
+    } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
-  return [...out, ...(s.director && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
+  return [...out, ...(s.director && s.workflow && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
 }
 
 // todo: the model's checklist for this message, shown to the user each time it changes.
@@ -811,6 +1032,17 @@ export function extraTools(s) {
 const MARK = { pending: '☐', in_progress: '◐', completed: '☑', stuck: '⚠' }
 // In the conversation: three of its steps when it's new (or its steps changed; the rest on a key), else
 // only the steps whose status changed, on one line; it stays in sight under the spinner (full screen).
+// A request for something other than the conversation (a summary, a review, a step handed on…), named for the requests log and
+// for a program reading headless output (a side_request event: its purpose, and so its role). The client's purpose is put back after.
+export async function asPurpose(client, purpose, fn) {
+  const was = client.purpose
+  client.purpose = purpose
+  try {
+    return await fn()
+  } finally {
+    client.purpose = was
+  }
+}
 // the plan for a program reading HeartCode (headless stream-json): its steps, and who's doing a part
 export const sendTodos = (s) => !s.isSub && s.ui.event?.({ subtype: 'todos', todos: (s.chat.todos ?? []).map(({ content, status, why, by, byProvider }) => ({ content, status, ...(why && { why }), ...(by && { by: byProvider ? `${byProvider}/${by}` : by }) })) })
 function showTodos(s, before, todos) {
@@ -845,7 +1077,7 @@ async function todoTool(s, args, signal, id) {
   }
   if (!Array.isArray(list)) return 'error: todos must be a list of {content, status}'
   const todos = list
-    .map((t) => (typeof t === 'string' ? { content: t, status: 'pending' } : { content: String(t?.content ?? t?.task ?? t?.title ?? ''), status: String(t?.status ?? 'pending'), ...(t?.why && { why: String(t.why).trim() }), ...(t?.model && { model: String(t.model) }), ...((t?.parallel === true || t?.parallel === 'true') && { parallel: true }), ...((t?.compare === true || t?.compare === 'true') && { compare: true, parallel: true }), ...([t?.files ?? []].flat().filter(Boolean).length && { files: [t.files].flat().map(String) }) }))
+    .map((t) => (typeof t === 'string' ? { content: t, status: 'pending' } : { content: String(t?.content ?? t?.task ?? t?.title ?? ''), status: String(t?.status ?? 'pending'), ...(t?.why && { why: String(t.why).trim() }), ...(t?.criteria && { criteria: String(t.criteria).trim() }), ...(t?.model && { model: String(t.model) }), ...((t?.parallel === true || t?.parallel === 'true') && { parallel: true }), ...((t?.compare === true || t?.compare === 'true') && { compare: true, parallel: true }), ...([t?.files ?? []].flat().filter(Boolean).length && { files: [t.files].flat().map(String) }) }))
     .filter((t) => t.content.trim())
     .map((t) => ({ ...t, status: /stuck|block|fail|struggl/i.test(t.status) ? 'stuck' : /done|complete/i.test(t.status) ? 'completed' : /progress|doing|active/i.test(t.status) ? 'in_progress' : 'pending' }))
     .map(({ why, ...t }) => (t.status === 'stuck' ? { ...t, why: why || 'no reason given' } : t)) // a reason only on a stuck step
@@ -893,7 +1125,7 @@ export async function stuckSaid(s, step, why, signal, id, answer = false) {
   const n = (s.stuckReports = (s.stuckReports ?? 0) + 1)
   const say = (more = {}) => (more.last && (s.toldLast = true), prompt('agent/stuck', { why, last: false, advice: '', adviser: '', ...more, plain: !answer && !more.advice && !more.last, answer: answer && !more.advice && !more.last }))
   log('stuck', `${s.client?.model} says it's stuck (${n}): ${t.content} — ${t.why}`)
-  s.ui.event?.({ subtype: 'stuck', step: t.content, why: t.why, count: n, model: `${s.client?.provider}/${s.client?.model}` })
+  s.ui.event?.({ subtype: 'stuck', step: t.content, why: t.why, count: n, ...(s.role && { role: s.role }), model: `${s.client?.provider}/${s.client?.model}` })
   if (!s.isSub) (s.troubles ??= []).push({ model: s.client?.model, step: t.content, why: t.why })
   // models it could go to: yours, not this one, not one given up on this message
   const r = s.client?.rotation
@@ -1043,7 +1275,7 @@ async function comparePart(s, t, brief, signal, id) {
         try {
           const { client } = j ? await s.engineFor(j) : { client: s.client }
           s.ui.spinner(`${client.model} is comparing the two`)
-          const said = (await client.chat({ messages: [{ role: 'user', content: ask }] }, { signal })).content.trim()
+          const said = (await asPurpose(client, 'compare', () => client.chat({ messages: [{ role: 'user', content: ask }] }, { signal }))).content.trim()
           s.ui.stopSpin()
           const m = /^\W*(A|B)\b[\s.:—-]*(.*)/is.exec(said)
           if (!m) continue
@@ -1083,7 +1315,7 @@ async function comparePart(s, t, brief, signal, id) {
 
 // The project in a folder of its own, for a helper to work in apart (node_modules linked, not copied;
 // .git and HeartCode's own folder left out). ponytail: copies every other file; a huge project is slow to copy.
-function copyProject(root) {
+export function copyProject(root) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heartcode-part-'))
   fs.cpSync(root, dir, { recursive: true, filter: (src) => src === root || !['node_modules', '.git', '.heartcode'].includes(path.basename(src)) })
   if (fs.existsSync(path.join(root, 'node_modules'))) fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction') // a junction: Windows needs no admin rights for it
@@ -1102,7 +1334,7 @@ const listOf = (v) => {
     return v.split('\n')
   }
 }
-async function askUser(s, args) {
+export async function askUser(s, args) {
   const qs = listOf(args.questions ?? [args]).map((q) => ({
     question: String(q?.question ?? '').trim(),
     header: String(q?.header ?? '').trim(),
@@ -1188,6 +1420,26 @@ async function askUser(s, args) {
     return `The user answered: ${answers[0]}`
   }
   return `The user answered:\n${qs.map((q, i) => `- ${q.question} → ${answers[i]}${said[i].auto ? ` (${why}: your recommended one)` : ''}`).join('\n')}`
+}
+
+// The brief before building something new: the user approves it or says what to change (Esc: go on as written, nobody
+// answering for ASK_WAIT seconds: the same). The model gets the answer and writes nothing until it has it.
+export async function briefTool(s, args) {
+  const brief = String(args.brief ?? '').trim()
+  if (!brief) return 'error: write the brief in "brief"'
+  if (s.ui.noUser || s.isSub) return prompt('agent/no-answer')
+  s.briefed = true
+  s.ui.stopSpin()
+  const go = { label: 'Build it', desc: 'approve the brief' }
+  const own = { label: 'Change it', desc: 'type what to change', own: true }
+  const got = await s.ui.pick('Build from this brief?', [go, own], { body: brief, auto: { item: go, secs: ASK_WAIT, say: 'the brief is approved' } })
+  const list = [got].flat().filter(Boolean)
+  let text = ''
+  if (list.some((x) => x.own)) text = own.text?.trim() || ((await s.ui.ask(`${c.bold('Change')} ${c.dim('›')} `))?.trim() ?? '')
+  log('brief', brief, text || (list.length ? 'approved' : 'no answer'))
+  if (text) return `The user wants the brief changed: ${text}\nChange it that way, call brief again with the new one, and wait for the approval before building.`
+  if (s.ui.autoPicked) return `Nobody answered in ${ASK_WAIT} seconds, so the brief counts as approved. Build it.`
+  return list.length ? 'The user approved the brief. Build it.' : 'The user closed the brief without an answer: go on as written.'
 }
 
 async function webTool(s, name, args, signal) {
@@ -1409,11 +1661,11 @@ async function callMcp(s, server, tool, a, signal) {
   // declines what it would ask, so a browser's snapshot must not be); any other like a command
   if (!def?.annotations?.readOnlyHint) {
     if (s.ui.permission === 'plan') return prompt('agent/plan-refused', { command: false }) // might change something
-    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}?`, 'command')
+    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}?`, 'mcp')
     if (ok !== true) return declined(s, ok, 'The user declined this call.')
   } else if (s.ui.permission !== 'plan' && !(s.mcpRead ??= new Set()).has(`${server.name}\n${tool}`)) {
     // it says it only reads: the server's word, so asked once a session (plan mode: taken, it's for looking)
-    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}? (it says it only reads; not asked again this session)`, 'command')
+    const ok = await s.ui.confirm(`Use ${server.name} → ${tool}? (it says it only reads; not asked again this session)`, 'mcp')
     if (ok !== true) return declined(s, ok, 'The user declined this call.')
     s.mcpRead.add(`${server.name}\n${tool}`)
   }
@@ -1443,6 +1695,15 @@ async function callMcp(s, server, tool, a, signal) {
   })
   const returned = parts.filter((p) => p.type === 'image' && p.data).map((p, i) => ({ p, file: saveOutput(s.chat?.id, `${tool}-${i + 1}`, Buffer.from(p.data, 'base64'), (p.mimeType ?? 'image/png').split('/')[1].replace('jpeg', 'jpg')) }))
   const files = [...returned.map((x) => x.file).filter(Boolean), ...made]
+  const note = await imageNote(s, files, returned)
+  const mendNote = mended.fixed.length ? `\n(HeartCode corrected the arguments: ${mended.fixed.join('; ')}. Use them that way next time.)` : ''
+  return `${r.isError ? 'error: ' : ''}${text || '(no text)'}${note}${mendNote}`
+}
+
+// What a tool's images become for the model: shown in its next message when it sees images, else a note
+// (a model of yours that can see them, or a description of each). files: the saved files; returned: the
+// image parts that came with the result ({ p, file }), shown as they came when they couldn't be saved.
+async function imageNote(s, files, returned = []) {
   s.toolImages ??= new Set()
   for (const f of files) s.toolImages.add(f) // may be sent to a helper (agent images)
   let note = ''
@@ -1461,8 +1722,7 @@ async function callMcp(s, server, tool, a, signal) {
   } else if (files.length && s.team?.().some((t) => t.images)) note = `\n${prompt('agent/tool-images', { files: files.join('\n'), unseen: true })}`
   else if (files.length && s.describeFor) note = `\n${await s.describeFor(files).catch((e) => `(couldn't have the image(s) described: ${e.message})`)}`
   else if (files.length) note = `\n(${files.length} image(s) not shown: this model can't see images)`
-  const mendNote = mended.fixed.length ? `\n(HeartCode corrected the arguments: ${mended.fixed.join('; ')}. Use them that way next time.)` : ''
-  return `${r.isError ? 'error: ' : ''}${text || '(no text)'}${note}${mendNote}`
+  return note
 }
 
 // tool "search": the tools of every server (or one) whose name or description has the query's
@@ -1709,6 +1969,7 @@ export async function runTool(name, args, s, signal, id) {
   return id ? runningCall.run(id, () => toolRun(name, args, s, signal, id)) : toolRun(name, args, s, signal, id)
 }
 async function toolRun(name, args, s, signal, id) {
+  if (s.snapPending) await s.snapPending // the project's snapshot for /rewind is taken beside the first request; nothing changes before it's done
   log('tool', name, args)
   // hooks see an MCP tool by its own name (mcp__server__tool), also when called through "mcp"
   const hookName = name === 'mcp' && args?.server && args?.tool ? mcpName(String(args.server), String(args.tool)) : name
@@ -1721,6 +1982,7 @@ async function toolRun(name, args, s, signal, id) {
   }
   if (stop) return stop
   let out = await tool(name, args, s, signal, id)
+  if (typeof out === 'string') out = hideSecrets(out) // a key never reaches the model (a config file read, an env printed)
   const post = await runHooks(s, 'PostToolUse', { tool_name: hookName, tool_input: args, tool_response: out }, signal)
   if (post.block) out += `\n\n${prompt('agent/hook', { reason: post.block, after: true })}`
   log('tool', `${name} result:`, clip(out, 4000))
@@ -1768,14 +2030,24 @@ export function allowed(s, name) {
 
 async function tool(name, args, s, signal, id) {
   if (!name.startsWith('mcp__') && !mcpTarget(s, name)) args = normalize(args) // an MCP tool's arguments are its own
+  const def = TOOL_DEFS.find((f) => f.name === name)
+  const bad = def ? callProblems(def, args) : []
+  if (bad.length) {
+    fumble(s.client, name) // its track record: later sessions show this model how to call it
+    return `error: ${name} wasn't called, nothing was done: ${bad.join('; ')}.\nA correct call: ${exampleCall(def)}`
+  }
   try {
     const { root } = s
     if (s.ui.permission === 'plan') {
       if (PLAN_HIDDEN.has(name) || name === 'append_file' || name === 'manage' && args.action !== 'list' && args.action !== 'show' && args.action !== 'help') return prompt('agent/plan-refused', { command: false })
     }
+    if (['write_file', 'append_file', 'edit_file'].includes(name) && s.ui.permission !== 'plan') {
+      const no = await outsideWrite(s, args.path ?? args.edits?.[0]?.path)
+      if (no) return `error: ${no} Nothing was written.`
+    }
     switch (name) {
       case 'read_file':
-        return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line)
+        return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line, 400, { symbol: args.symbol, outline: args.outline === true || args.outline === 'true', cached: s.fileCache })
       case 'list_files': {
         if (args.path !== undefined && args.path !== '' && !args.filter) {
           const v = folderView(root, String(args.path))
@@ -1817,6 +2089,8 @@ async function tool(name, args, s, signal, id) {
         return (await runConfirmed(s, String(args.command ?? ''), signal, args.background === true || args.background === 'true', args.wait)) + outsideNote(root, String(args.command ?? ''))
       case 'background':
         return await backgroundTool(s, args, signal)
+      case 'batch':
+        return await batchTool(s, args, signal, id)
       case 'apply_patch':
         return await applyPatch(s, args.input ?? args.patch ?? args.command ?? '')
       case 'mcp':
@@ -1830,6 +2104,22 @@ async function tool(name, args, s, signal, id) {
       case 'web_search':
       case 'web_fetch':
         return await webTool(s, name, args, signal)
+      case 'browser': {
+        if (args.action === 'open' && !s.browser && !findChrome()) return 'error: no Chrome, Chromium or Edge found on this computer. Install one (the installing rules above say how: for example brew install --cask google-chrome) or set CHROME_PATH, then open again.'
+        s.ui.spinner(`browser: ${args.action}`)
+        const r = await browserTool(s, args, signal)
+        if (!r.png) return r.text
+        const file = saveOutput(s.chat?.id, 'browser-screenshot', r.png, 'png')
+        return `${r.text} Saved: ${file}${file ? await imageNote(s, [file]) : ''}`
+      }
+      case 'handoff':
+        if (s.isSub || !s.handOff) return 'error: there is no handoff here. Do it yourself.'
+        return await s.handOff(args, signal)
+      case 'council':
+        if (s.isSub) return 'error: a helper can\'t ask the council. Do the job yourself.'
+        return await askCouncil(s, args.question, signal).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : `error: ${e.message}`))
+      case 'brief':
+        return await briefTool(s, args)
       case 'agent':
         if (s.isSub) return 'error: a helper can\'t start helpers. Do the job yourself.' // hidden from helpers; a call anyway would nest without end
         return await s.subagent(args, signal, id)
@@ -1842,6 +2132,13 @@ async function tool(name, args, s, signal, id) {
         if (!sent.includes(`domain:${g}`)) sent.push(`domain:${g}`) // not added again by itself (agent.js guidesFor)
         return guideText(s, g)
       }
+      case 'more_tools': {
+        const names = [].concat(args.names ?? args.name ?? []).map(String)
+        const known = new Set([...TOOL_DEFS, ...extraTools(s)].map((f) => f.name))
+        const ok = names.filter((n) => known.has(n))
+        for (const n of ok) (s.moreOn ??= new Set()).add(n)
+        return ok.length ? `Turned on: ${ok.join(', ')}. They are in your tool list from the next step.${names.length > ok.length ? ` No tool named: ${names.filter((n) => !known.has(n)).join(', ')}.` : ''}` : `error: no tool named ${names.join(', ') || '(none given)'}`
+      }
       case 'skill': {
         const k = s.skills?.get(String(args.name ?? ''))
         if (!k || k.use === 'me') return `error: no skill "${args.name}". Skills: ${[...(s.skills?.values() ?? [])].filter((x) => x.use !== 'me').map((x) => x.name).join(', ') || 'none'}`
@@ -1853,7 +2150,7 @@ async function tool(name, args, s, signal, id) {
       default: {
         const m = mcpTarget(s, name)
         if (m) return howTo(s, m.server.name, await callMcp(s, m.server, m.tool, args, signal))
-        return (await s.director?.tool(name, args, s, signal)) ?? `error: there is no tool named ${name}`
+        return (await s.director?.tool(name, args, s, signal)) ?? `error: there is no tool named ${name}. Tools: ${[...TOOL_DEFS, ...extraTools(s)].filter((f) => allowed(s, f.name)).map((f) => f.name).join(', ')}`
       }
     }
   } catch (e) {

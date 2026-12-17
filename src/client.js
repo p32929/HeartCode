@@ -28,6 +28,8 @@ export const outage = (e) => !e.status || [408, 409, 429].includes(e.status) || 
 // {"error": …}, "401 Unauthorized"): short, no tool calls, and it starts like an error or is (shorter
 // still) one of the usual provider messages. The error to treat it as (a rate limit: waited on like one; a key or
 // access problem: the next model), or null.
+// HEART_RETRY_SCALE: the waits between retries times this (tests only: 0.02 makes a 2 s wait 40 ms)
+const WAIT_SCALE = Number(process.env.HEART_RETRY_SCALE) > 0 ? Number(process.env.HEART_RETRY_SCALE) : 1
 const SAYS_ERROR = /^\W{0,4}(error\s*[:\[({#-]|error \d{3}\b|api error\b|request failed\b|upstream error\b|\{\s*"error"|\[error\b|[45]\d\d( [A-Z][a-z]+){0,3}\s*($|[:.-]))/i
 const PROVIDER_ERROR = /\b(rate.?limited|rate.?limit (exceeded|reached)|too many requests|quota (exceeded|reached|used up)|exceeded your (current )?quota|insufficient (balance|credits?|quota|funds)|not enough credits|payment required|invalid (api )?key|incorrect api key|401 unauthori[sz]ed|no available (channels?|accounts?|providers?)|model (\S+ )?(not found|does not exist|is not available)|service (is )?(temporarily )?unavailable|overloaded|bad gateway|internal server error)\b/i
 // messages: the request's; what the latest message of yours already says isn't taken for an error
@@ -80,6 +82,19 @@ export function estMessages(messages, chars = false) {
   let n = 0
   for (const m of messages ?? []) n += estMessage(m)[chars ? 'chars' : 'tokens']
   return n
+}
+// The same, off the main thread's way: in slices of a few milliseconds (a long conversation's count took
+// a second at once, with the keys waiting), then done(tokens). Each message is remembered as in estMessages.
+export function estLater(messages, done, slice = 6) {
+  let i = 0
+  let n = 0
+  const step = () => {
+    const end = performance.now() + slice
+    while (i < messages.length && performance.now() < end) n += estMessage(messages[i++]).tokens
+    if (i < messages.length) setTimeout(step, 1)
+    else done(n)
+  }
+  setTimeout(step, 1)
 }
 // A request's size in a model's tokens, estimated: its messages and tools, by that model's ratio of
 // counted to estimated tokens (context.js). The same measure decides when to compact (agent.js) and
@@ -193,12 +208,30 @@ const asJson = (a) => {
     return '{}'
   }
 }
+// The system prompt's text and the latest message's, each with a cache mark on its last text part
+export function cacheMarks(messages) {
+  const mark = (m) => {
+    if (typeof m.content === 'string' && m.content) return { ...m, content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] }
+    if (Array.isArray(m.content)) {
+      const at = m.content.findLastIndex((p) => p?.type === 'text' && p.text)
+      if (at >= 0) return { ...m, content: m.content.map((p, i) => (i === at ? { ...p, cache_control: { type: 'ephemeral' } } : p)) }
+    }
+    return m
+  }
+  const sys = messages.findIndex((m) => m.role === 'system')
+  const last = messages.findLastIndex((m) => (typeof m.content === 'string' && m.content) || Array.isArray(m.content))
+  return messages.map((m, i) => (i === sys || i === last ? mark(m) : m))
+}
+
 export function fitFor(messages, can, model) {
   const tools = can.actions !== 'guided'
   return messages.map(({ writer, ...m }) => {
     let x = m
     if (x.reasoning_content && writer && writer !== model) delete x.reasoning_content
-    if (Array.isArray(x.content) && !can.vision) x.content = x.content.map((p) => (p.type === 'image_url' ? IMAGE_NOTE : (p.text ?? ''))).join('\n')
+    if (Array.isArray(x.content) && !can.vision) {
+      const parts = x.content.map((p) => (p.type === 'image_url' ? { type: 'text', text: IMAGE_NOTE } : p))
+      x.content = parts.some((p) => p.type === 'input_audio') ? parts : parts.map((p) => p.text ?? '').join('\n') // audio (only sent to a model that hears it) stays a part
+    }
     if (!tools && x.role === 'tool') return { role: 'user', content: `(the result of your earlier tool call)\n${x.content}` }
     if (!tools && x.tool_calls) {
       const { tool_calls, ...rest } = x
@@ -214,7 +247,7 @@ export function fitFor(messages, can, model) {
 // Refusals a provider may make of one part of a request, learned when sending it without that
 // part works (then kept in the model's profile for a day): temperature, reasoning_effort, the
 // usage in a stream, the thinking sent back, the tools' full schemas, images.
-export const QUIRKS = ['noTemperature', 'noEffort', 'noThoughts', 'noStreamUsage', 'noReasoningBack', 'simpleSchemas', 'noImages', 'noParallel']
+export const QUIRKS = ['noCache', 'noTemperature', 'noEffort', 'noThoughts', 'noStreamUsage', 'noReasoningBack', 'simpleSchemas', 'noImages', 'noParallel']
 
 // A model's name without its version: its date, "latest", "preview" ("mistral-large-2411" → "mistral-large").
 export const family = (m) => {
@@ -231,7 +264,7 @@ export class Client {
     this.model = model
     this.timeout = timeout
     this.quirks = {}
-    this.retryBase = 1000 // first wait before retrying a failed request (then ×2 each time)
+    this.retryBase = 1000 * WAIT_SCALE // first wait before retrying a failed request (then ×2 each time)
     // how long a streamed reply may go without sending anything before it counts as stalled (then
     // tried again, or the next model asked); a reply that keeps coming has no limit, however long
     this.idleMs = 150_000
@@ -282,16 +315,15 @@ export class Client {
     const n = r.list.length
     const was = family(r.list[r.at].model)
     const ok0 = (t) => !avoid.has(`${t.provider}/${t.model}`) && t !== r.list[r.at]
-    // a model that failed its test (a fresh one) is skipped, unless that leaves none
-    const live = r.list.some((t) => ok0(t) && !failedTest(t))
-    const ok = (t) => ok0(t) && (!live || !failedTest(t))
-    let k = 1
-    while (k < n && (family(r.list[(r.at + k) % n].model) === was || !ok(r.list[(r.at + k) % n]))) k++
-    if (k === n) { // only versions of this model (or ones given up on) left: the first of those not given up on
+    // the first of your models not given up on: not another version of this one, and not one that failed its
+    // test; then those; a failed test only comes later, never out
+    let k = 0
+    for (const [fresh, other] of [[1, 1], [1, 0], [0, 1], [0, 0]]) {
       k = 1
-      while (k < n && !ok(r.list[(r.at + k) % n])) k++
-      if (k === n) return false
+      while (k < n && !(ok0(r.list[(r.at + k) % n]) && (!fresh || !failedTest(r.list[(r.at + k) % n])) && (!other || family(r.list[(r.at + k) % n].model) !== was))) k++
+      if (k < n) break
     }
+    if (k === n) return false
     this.#next(why, () => (r.at + k) % n)
     return true
   }
@@ -326,8 +358,7 @@ export class Client {
     const n = r.list.length
     const data = loadRankings()
     const order = [...Array(n - 1).keys()].map((k) => (r.at + k + 1) % n).map((i) => ({ i, t: r.list[i], score: (r.list[i].score ??= scoreOf(r.list[i].model, data)) })).sort(byRecord).map((x) => x.i) // stable: unranked keep your order; moved by each model's track record (record.js)
-    const live = order.filter((i) => !failedTest(r.list[i])) // a fresh failed test: skipped, unless every model failed
-    const pool = live.length ? live : order
+    const pool = [...order.filter((i) => !failedTest(r.list[i])), ...order.filter((i) => failedTest(r.list[i]))] // a failed test: later, not out
     const after = (ok) => pool.find(ok) ?? -1
     let i = after((i) => !tried.has(i) && !down.has(r.list[i].provider))
     if (i < 0) i = after((i) => !tried.has(i))
@@ -596,8 +627,8 @@ export class Client {
             if (this.retryIf && !this.retryIf(e, ++rounds)) throw e // headless: --max-retries whole rounds
             hard = true
             round = 0
-            this.onRetry(e, 1000, attempt + 1, this.target)
-            await sleep(1000, null, { signal: opts.signal })
+            this.onRetry(e, 1000 * WAIT_SCALE, attempt + 1, this.target)
+            await sleep(1000 * WAIT_SCALE, null, { signal: opts.signal })
           } else this.onRetry(e, 0, attempt + 1, this.target)
           continue
         }
@@ -605,7 +636,7 @@ export class Client {
         // grows to a minute), until it comes back or Esc — never given up on; unless the server
         // says it's out for longer than that (a day's quota used up): no use waiting a minute
         if (Number(e.retryAfter) > 60) throw e
-        const wait = Math.min(Number(e.retryAfter) * 1000 || this.retryBase * 2 ** (tries - 1), 60_000)
+        const wait = Math.min((Number(e.retryAfter) * 1000 * WAIT_SCALE) || this.retryBase * 2 ** (tries - 1), 60_000)
         log('retry', `attempt ${attempt + 1} failed, waiting ${wait}ms: ${e.message}`)
         this.onRetry(e, wait, attempt + 1)
         await sleep(wait, null, { signal: opts.signal })
@@ -644,6 +675,12 @@ export class Client {
       const field = this.quirks.noReasoningBack ? null : (this.quirks.reasoningField ?? 'reasoning_content')
       req.messages = req.messages.map(({ reasoning_content, ...m }) => (reasoning_content && field ? { ...m, [field]: reasoning_content } : m))
     }
+    // cache marks, for every provider: where the part that stays the same ends (the system prompt) and the
+    // latest message. Providers that cache by themselves (OpenAI, DeepSeek, Gemini, Groq…) ignore them; those
+    // that cache only when asked (Anthropic's models, Gemini's explicit cache, through OpenRouter and proxies)
+    // then read the rest from their cache (~0.1× the price). One that refuses them: sent without, learned.
+    const marked = !this.quirks.noCache && req.messages?.length > 1
+    if (marked) req.messages = cacheMarks(req.messages)
     if (this.quirks.simpleSchemas && req.tools) req.tools = req.tools.map((t) => ({ ...t, function: { ...t.function, parameters: simpleSchema(t.function.parameters) } }))
     if (this.quirks.noTemperature) delete req.temperature
     if (this.effort && !this.quirks.noEffort) req.reasoning_effort = this.effort
@@ -680,7 +717,7 @@ export class Client {
           this.#record(req, sent, { error: e })
           // Rate limits and server errors, the same set the OpenAI SDKs retry: wait (Retry-After, else 2s, 4s, 8s).
           if (once || !outage(e) || !e.status || attempt === 3 || signal?.aborted) throw e
-          const wait = Math.min(Number(e.retryAfter) * 1000 || 2000 * 2 ** attempt, 30_000)
+          const wait = Math.min((Number(e.retryAfter) * 1000 * WAIT_SCALE) || 2000 * WAIT_SCALE * 2 ** attempt, 30_000)
           log('retry', `quiet retry ${attempt + 1} in ${wait}ms: ${e.message}`)
           await sleep(wait, null, { signal })
         }
@@ -720,6 +757,8 @@ export class Client {
       if (req.tools?.length && !this.quirks.simpleSchemas && /schema|function_declarations|parameters|additionalProperties|exclusiveM|minItems|unknown name|invalid.{0,40}(tool|function)|tools\[/i.test(said)) return without('simpleSchemas')
       if (imagesSent) return without('noImages')
       if (reasoningSent) return without('noReasoningBack')
+      if (marked && /cache_control|cache|content.{0,30}(array|list|string|type)/i.test(said)) return without('noCache')
+      if (marked) return without('noCache') // refused without naming it: the marks (they change the messages' shape) first
       if (req.parallel_tool_calls && !this.quirks.noParallel) return without('noParallel') // refused without naming it
       throw e
     }
@@ -728,6 +767,9 @@ export class Client {
     const count = (r) => {
       if (r.usage?.prompt_tokens) this.onUsage?.(r.usage.prompt_tokens, estMessages(req.messages) + est(JSON.stringify(req.tools ?? '')))
       if ((this.purpose ?? 'chat') === 'chat') this.lastTokens = r.usage?.total_tokens || estMessages(req.messages) + est(r.content + r.reasoning) // the conversation's size: not a side request's (a review, the wrap-up, a lesson)
+      // how much of the request the provider read from its cache, when it says (the status bar's "cache 82%")
+      const cachedTok = r.usage?.prompt_tokens_details?.cached_tokens ?? r.usage?.cache_read_input_tokens
+      if ((this.purpose ?? 'chat') === 'chat' && r.usage?.prompt_tokens && typeof cachedTok === 'number') this.cacheHit = Math.round((cachedTok / r.usage.prompt_tokens) * 100)
       const out = r.usage?.completion_tokens || est(r.content + r.reasoning + r.toolCalls.map((t) => t.function.arguments).join(''))
       this.onSpend?.(r.usage?.prompt_tokens || r.usage?.completion_tokens ? r.usage : { prompt_tokens: estMessages(req.messages), completion_tokens: out, estimated: true }) // usage and cost (usage.js)
       const ms = Date.now() - (firstAt ?? sent)
@@ -744,7 +786,9 @@ export class Client {
       const choice = data.choices?.[0] ?? {}
       const msg = choice.message ?? {}
       this.#reasoningField(msg)
-      return count(done(textOf(msg.content), msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? '', msg.tool_calls ?? [], data.usage, choice.finish_reason, thinks))
+      const r = count(done(textOf(msg.content), msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? '', msg.tool_calls ?? [], data.usage, choice.finish_reason, thinks))
+      if (msg.images?.length) r.images = msg.images // a model that makes images (OpenRouter: [{ image_url: { url: 'data:…' } }]), asked without streaming
+      return r
     }
 
     poke()

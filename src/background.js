@@ -51,15 +51,54 @@ export function waitFor(job, ms, signal) {
   })
 }
 
-// What it printed since the last look (the last `most` characters of it).
+// Output made smaller for the model: no escape codes, a progress line (\r) only as it ended, runs of
+// the same line (digits aside: "retry 1", "retry 2") as one with (×N), no blank lines. A line that
+// reads as an error is only joined with an exactly equal one, never dropped.
+const BAD = /\b(error|exception|failed|fail|fatal|panic|traceback|assert\w*|cannot|not found|denied|ERR!)\b/i
+export function shrink(text) {
+  const out = []
+  let n = 1
+  let key = ''
+  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
+    const line = plain(raw.slice(raw.lastIndexOf('\r') + 1) || raw.replace(/\r/g, '')).trimEnd()
+    if (!line.trim()) continue
+    const k = BAD.test(line) ? line : line.replace(/\d+/g, '#')
+    if (k === key) out[out.length - 1] = `${line}  (×${++n})`
+    else (out.push(line), (n = 1), (key = k))
+  }
+  return out.join('\n')
+}
+
+// Text longer than `most`: its start, the error lines of what's left out, and its end (the last part
+// is what a command ends with); file: where all of it is.
+export function headTail(text, most, file = '') {
+  if (text.length <= most) return text
+  const lines = text.split('\n')
+  const take = (ls, room, fromEnd) => {
+    const got = []
+    for (const l of fromEnd ? [...ls].reverse() : ls) {
+      if (room - l.length - 1 < 0 && got.length) break
+      room -= l.length + 1
+      got.push(l)
+    }
+    return fromEnd ? got.reverse() : got
+  }
+  const head = take(lines, most * 0.25)
+  const end = take(lines.slice(head.length), most * 0.5, true)
+  const mid = lines.slice(head.length, lines.length - end.length)
+  const bad = take(mid.filter((l) => BAD.test(l)), most * 0.25)
+  return `${head.join('\n')}\n[… ${mid.length} lines left out${bad.length ? '; the error lines among them follow' : ''}${file ? `; all of it: ${file}` : ''}]\n${bad.length ? bad.join('\n') + '\n[…]\n' : ''}${end.join('\n')}`
+}
+
+// What it printed since the last look, shrunk and cut to `most` characters.
 export function newOutput(job, most = 4000) {
   let text = ''
   try {
     const all = fs.readFileSync(job.file)
-    text = plain(all.subarray(job.read).toString('utf8'))
+    text = shrink(all.subarray(job.read).toString('utf8'))
     job.read = all.length
   } catch {}
-  return text.length > most ? `…${text.slice(-most)}` : text
+  return headTail(text, most, job.file)
 }
 
 // Its last `n` lines, read from the end of its file (a long log isn't read whole).

@@ -1,23 +1,27 @@
 #!/usr/bin/env node
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { Client, limitSaid, estMessages, failReason } from '../src/client.js'
+import { Client, limitSaid, estMessages, estLater, failReason } from '../src/client.js'
 import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit } from '../src/config.js'
 import { loadProfile, strategy, describe, profilePath, profileFrom } from '../src/probe.js'
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from '../src/context.js'
-import { loadRankings, scoreOf } from '../src/rankings.js'
-import { byRecord, useRecords } from '../src/record.js'
+import { loadRankings, scoreOf, refreshInBackground, bestFirst } from '../src/rankings.js'
+import { byRecord, useRecords, failedTest } from '../src/record.js'
+import { ORCHESTRATOR_DENY, jobNumbers } from '../src/orchestrator.js'
 import { Session, transcript, contextReport } from '../src/agent.js'
 import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ranFor } from '../src/background.js'
 import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, packageDir, whatsNew } from '../src/update.js'
 import { treeItems, codePlan, move, leaving, leftText, leftFiles } from '../src/tree.js'
-import { UI, c, PERMISSIONS, duration, copyText, overSsh, prettyKey, rank, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from '../src/ui.js'
-import { listFiles, runCommand, clip } from '../src/tools.js'
+import { UI, c, modelName, PERMISSIONS, duration, copyText, overSsh, prettyKey, rank, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from '../src/ui.js'
+import { listFiles, runCommand, clip, declined } from '../src/tools.js'
 import { notify as telegram } from '../src/telegram.js'
 import { alert, playSound } from '../src/alert.js'
+import { ignoreSignal } from '../src/guard.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs } from '../src/log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from '../src/prompts.js'
-import { newChat, saveChat, listChats, loadChat, restoreFiles, ago, forkChat, exportChat } from '../src/sessions.js'
+import { restore as restoreSnapshot } from '../src/snapshots.js'
+import { SWITCHES, effective, checkSwitches, fromLists } from '../src/permissions.js'
+import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat, lazyOfLog } from '../src/sessions.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from '../src/usage.js'
 import { Mcp, mcpAuth, loadServers } from '../src/mcp.js'
 import { forget } from '../src/oauth.js'
@@ -33,9 +37,11 @@ import { Director } from '../src/director.js'
 import { createWorktree, worktreeState, removeWorktree } from '../src/worktree.js'
 import { runAcp } from '../src/acp.js'
 import { Tabs } from '../src/tabs.js'
-import { startSettings } from '../src/settings.js'
+import { startSettings, setSetting, SETTING_INFO } from '../src/settings.js'
+import { setOwnGuide } from '../src/guides.js'
 import { loadHooks } from '../src/hooks.js'
 import { RESETS, reset, resetPaths, resetCode } from '../src/reset.js'
+import { askCouncil } from '../src/council.js'
 
 const LOCAL_SERVERS = ['http://localhost:11434/v1', 'http://localhost:1234/v1', 'http://localhost:8080/v1']
 
@@ -61,6 +67,8 @@ ${c.bold('options')}
       --api-key <key>    API key for --base-url
   -y, --yes              do everything without asking (the default; through --acp, an editor: ask)
       --ask              ask before every edit and command, this run
+      --allow <list>, --ask <list>  permission switches for this run, from: edit, readonly (read-only commands), shell (other
+                         commands), web, mcp, outside (writing outside the project): --allow edit,web --ask shell
   -C, --cwd <dir>        project folder (default: current folder)
       --temp             keep nothing: a throwaway settings folder (providers, model info,
                          prices and notes copied in), shared by the --temp runs going on at once
@@ -71,7 +79,7 @@ ${c.bold('options')}
   -w, --worktree         work in a new git worktree and branch (--worktree=name to name it,
                          or to continue in it); removed on exit if nothing changed
   -c, --continue         continue the last session in this folder
-  -r, --resume [id]      pick an earlier session to continue (or the one with this id)
+  -r, --resume [n]       pick an earlier session to continue (or session n of this folder, or an id)
       --provider <name>  use this provider for this run (or -m provider/model)
 
 ${c.bold('headless')} (for other programs; flags and output as in Claude Code's -p)
@@ -79,9 +87,10 @@ ${c.bold('headless')} (for other programs; flags and output as in Claude Code's 
       --output-format <f>            text (default), json, or stream-json (one JSON event per line)
       --input-format <f>             text (default; the prompt, or stdin) or stream-json (messages on stdin)
       --append-system-prompt <text>  added to HeartCode's system prompt
-      --system-prompt <text>         instead of HeartCode's: the model is only what this says, and HeartCode's
-                                     own workflow is off (plan first, "not done" checks, reviews, memory);
-                                     its tools, permissions and model fallback stay. --system-prompt-file <file>: from a file
+      --system-prompt <text>         instead of HeartCode's: the model is what this says, plus one line that its
+                                     tools come through HeartCode. --system-prompt-file <file>: from a file
+      --workflow                     turn HeartCode's own extras on (plan first, "not done" checks, reviews, memory,
+                                     project map…); off in -p and --acp, where the program decides
       --mcp-config <file|json>       more MCP servers (repeatable); --strict-mcp-config: only those
       --skills-dir <dir>             more skills (repeatable)
       --allowedTools <list>          only these tools (HeartCode's or Claude Code's names: Read, Edit, Bash…)
@@ -89,6 +98,8 @@ ${c.bold('headless')} (for other programs; flags and output as in Claude Code's 
       --permission-mode <m>          all, commands, ask, plan (or bypassPermissions, acceptEdits, default);
                                      --dangerously-skip-permissions = all. Nothing is asked: the rest is declined
       --session-id <id>              start (or continue) the session with this id
+      --orchestrate                  one model plans and checks, workers (the best of yours for each job)
+                                     change files and run commands (interactive does this by default)
       --effort <level>               low, medium or high, for thinking models
       --no-memory                    don't read or write memory notes
       --max-retries <n>              give up on a failing request after n retries (headless default 10;
@@ -112,6 +123,10 @@ const SECTIONS = [
     ['/select_model', 'pick the model(s) for this session: one pins it, several rotate among them, auto = the whole list', true],
   ]],
   ['settings', [
+    ['/effort', 'how hard a thinking model thinks: low (the default), medium or high', true],
+    ['/jobs', "the orchestrator's jobs of this message (Alt+O): each model tried and why, its steps with times, the watch's notes, its thinking and answer"],
+    ['/workers', "which of your models take the orchestrator's jobs: all (the default), or the ones you tick (type to filter, Alt+A ticks all shown)", true],
+    ['/mode', 'orchestrator (the default: one model plans and checks, the best of yours does each job) or manual (your models answer in turn, as /select_model picks them)', true],
     ['/notifications', 'a sound and/or a desktop notification when a task finishes, fails or waits for you: on or off'],
     ['/todos', 'the whole plan of the task at work, every step and its state (Alt+L)'],
     ['/voice', 'dictate a message (or Space in an empty box, once voice is set up): it shows in the box while speaking, Enter sends it, Esc cancels · with Hex, whisper-cli or OpenAI (/settings → General)'],
@@ -127,6 +142,8 @@ const SECTIONS = [
     ['/diff', 'every change HeartCode made to files in this session (add a file name to see one)', true],
     ['/init', 'look at the project and write AGENTS.md: its commands, conventions and layout'],
     ['/btw', 'ask something on the side, also while it works; the answer stays out of the conversation', true],
+    ['/council', 'ask your best 2-3 models the same hard question at once, then compare their answers'],
+    ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web, MCP tools and writing outside the project'],
     ['/cost', 'tokens used and what they cost, this session'],
     ['/context', "what's in the context now: system prompt, tools, messages, tool results, and the biggest pieces"],
     ['/background', 'commands running in the background (servers, watchers): their logs live, a tab each (Alt+B) · /background stop [id] · /background files', true],
@@ -153,7 +170,7 @@ for (const [, list] of SECTIONS) list.sort(byName) // alphabetical, in /help and
 const COMMANDS = SECTIONS.flatMap(([, list]) => list).sort(byName)
 // Typed while a task works, these run at once, beside it: they leave the conversation alone. The
 // others (/compact, /rewind, /resume, /init…) wait in the queue until it's done.
-const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model'])
+const RIGHT_AWAY = new Set(['help', 'todos', 'cost', 'context', 'background', 'model_info', 'diff', 'copy', 'mcp', 'doctor', 'notifications', 'btw', 'rename', 'export', 'tab', 'close_tab', 'exit', 'quit', 'settings', 'login_mcp', 'install_skill', 'import', 'voice', 'select_model', 'effort', 'mode', 'workers', 'jobs'])
 const helpText = (sections) => sections.map(([title, list]) => `  ${c.bold(title)}\n` + list.map(([n, d]) => `  ${c.cyan(n.padEnd(17))}  ${d}`).join('\n')).join('\n\n')
 const SLASH = helpText(SECTIONS)
 
@@ -166,11 +183,13 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     [voice ? 'Space' : '', 'voice: listens at once, Enter sends what was said (in an empty box)'],
     ['Enter', 'send · while it works, queue the message (commands like /help, /cost, /select_model run at once)'],
     ['Option+Enter or Shift+Enter', 'new line in the box (also while it works)'],
-    ['Ctrl+V', 'paste the clipboard at once (more than 5 lines: saved to a file)'],
+    ['Ctrl+V', 'paste the clipboard at once (more than 5 lines: shown as one label, sent whole)'],
     ['Esc', 'while it works: twice stops the task (the first closes the suggestions, if open) · ↑ in an empty box: the last queued message back into it'],
     ['Esc Esc', 'rewind to an earlier message (at the prompt)'],
     ['Shift+Tab', 'change what runs without asking (permissions)'],
     [forAct('show_plan'), 'the whole plan in a box (only three of its steps show while it works)'],
+    [forAct('show_jobs'), "the orchestrator's jobs: each model tried and why, its steps with times, the watch's notes, its thinking and answer"],
+    [forAct('toggle_thinking'), 'show or hide all of the model\'s thinking (a hidden block is one line)'],
     [forAct('background_log'), "the background commands' logs in a dialog, a tab each (←/→ switch, ↑/↓ scroll, K twice stops one, Esc closes); with text in the box it moves back a word instead"],
     [forAct('new_tab'), 'new tab'],
     [forAct('close_tab'), 'close this tab'],
@@ -196,6 +215,46 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
   return rows
 }
 
+// The guide tool's "heartcode": HeartCode itself, for the model to answer about it and change it when
+// asked. Built from the same lists as /help and --help, and the settings as they are now.
+function ownGuide(app) {
+  const plain = (t) => String(t).replace(/\x1b\[[0-9;]*m/g, '')
+  const rows = (list) => list.map(([k, d]) => `- ${k}: ${d}`).join('\n')
+  return [
+    `# HeartCode ${VERSION}`,
+    'A coding agent in the terminal for any OpenAI-compatible model. The user keeps a list of models (#1 first); when one fails (an error, a rate limit, no answer, a broken reply) the next one takes over. Their settings: ~/.heart (config.json); a project\'s: its .heartcode folder.',
+    '## Changing HeartCode when the user asks',
+    '- A setting below: manage, kind setting, action save, name and value (it is checked, saved and applied at once, in every tab). Allowing more permissions asks the user first.',
+    '- The model of this session: manage setting "model" (provider/model). Providers (add, change, key, on/off, remove) and the model list (add, move, take off): manage, kind provider or models (manage help: how). Helpers: /settings.',
+    '- API keys: saved when the user gives one, never shown. You never see one (hidden wherever it would show): asked to show a key, say it can\'t be shown here; the user sees it on /settings.',
+    '- Skills and MCP servers: manage, kind skill or mcp (manage help: the formats).',
+    '- What only the user can do (a key press, a slash command): say exactly what to type.',
+    '## Settings now',
+    app.settings(),
+    '## Slash commands (the user types them)',
+    rows(COMMANDS.map(([n, d]) => [n, d])),
+    '## Keys',
+    rows(keysHelp(app.ui.keys ?? {}, app.cfg?.mouse !== false, Boolean(app.ui.voiceReady?.()))),
+    '## The settings page (/settings, or heart settings)',
+    rows([
+      ['Models → List', 'the models in order (#1 first), Test all (a short message to each, many at once; tool calls and images checked too; a failed test counts 12 hours and that model is skipped), Set up… (several at once: helper, jobs, tools, thinking, images, streaming, context), helpers and their jobs'],
+      ['Models → Providers', 'add a provider (its URL and key), switch one off, tick providers and Load models to fetch their model lists, Add CLIs'],
+      ['General', 'the settings above, the time limits, the status bar'],
+      ['Notifications', 'a sound, a desktop notification, Telegram'],
+      ['Skills, MCP servers, System prompt', 'add and edit them'],
+      ['Advanced', 'logs, files, Import & export (to another device: providers, the list, tests, what was learned about each model, track records, model lists; API keys only when ticked)'],
+    ]),
+    '## Without the screen (scripts, other agents)',
+    plain(HELP).trim(),
+  ].join('\n\n')
+}
+
+setOwnGuide((s) =>
+  s.ui?.program
+    ? "This run is driven by a program (heart -p): HeartCode's settings, providers, keys and models are the program's to set, not yours. Don't change them, by any tool or by hand (~/.heart, .heartcode). Say what to change instead; the user changes it with heart settings."
+    : s.director?.app ? ownGuide(s.director.app) : "HeartCode's own guide comes in the main conversation, not a helper's.",
+)
+
 const HOWTO = `${c.yellow('No model set up yet.')} Add a provider and choose its models in the browser:
 
   ${c.cyan('/settings')}          (or ${c.cyan('heart settings')} in another terminal)
@@ -207,7 +266,8 @@ const ALL_OFF = `${c.yellow('The providers of all the models are switched off.')
 // Choices for commands that take one (also offered in the "/" menu).
 const ARGS = {
   export: [['md', 'Markdown'], ['html', 'a web page'], ['json', 'the whole session file']],
-  set_effort: [['default', 'low: a little thinking, shown as it comes'], ['low', 'quick, less thinking'], ['medium', 'balanced'], ['high', 'thinks the longest']],
+  mode: [['orchestrator', 'one model plans and checks; each job goes to the best of yours for it'], ['manual', 'your models answer in turn (all of them, or the ones /select_model picks)']],
+  effort: [['default', 'low: a little thinking, shown as it comes'], ['low', 'quick, less thinking'], ['medium', 'balanced'], ['high', 'thinks the longest']],
 }
 
 
@@ -221,8 +281,11 @@ const mask = (k) => (k ? (k.length > 12 ? `${k.slice(0, 4)}…${k.slice(-4)}` : 
 // The status bar's default layout (two lines): the model and what it can do, then the run's stats and
 // controls — model and context on the left, abilities and controls pushed to the right. cfg.statusBar
 // overrides it — see App.status for the item names and format.
-const DEFAULT_STATUS = [{ left: ['provider', 'model', 'ctx', 'tps'], right: ['mode', 'thinking', 'autocompact', 'background', 'worktree', 'permissions', 'cost'] }] // one row
-const DROP_FIRST = ['tps', 'images', 'thinking', 'autocompact', 'provider', 'cost', 'mode', 'ctx', 'worktree'] // too narrow: these go, in this order (never cut mid-word)
+// The permission switches the user changed: everywhere (config.json), then this project's (.heartcode/permissions.json)
+const switchesFile = (root) => path.join(root, '.heartcode', 'permissions.json')
+const switchesFor = (cfg, root) => ({ ...cfg.permissionSwitches, ...readJson(switchesFile(root), {}).switches })
+const DEFAULT_STATUS = [{ left: ['provider', 'model', 'ctx', 'cache', 'tps'], right: ['mode', 'thinking', 'autocompact', 'background', 'worktree', 'permissions', 'cost'] }] // one row
+const DROP_FIRST = ['cache', 'tps', 'images', 'thinking', 'autocompact', 'provider', 'cost', 'mode', 'ctx', 'worktree'] // too narrow: these go, in this order (never cut mid-word)
 
 class App {
   constructor(cfg, ui, root) {
@@ -246,13 +309,91 @@ class App {
     const saved = readJson(path.join(this.root, '.heartcode', 'models.json'), null)
     const valid = (saved?.session ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
     if (valid.length) [this.cfg.session, this.folderModels] = [valid, true]
+    if (saved?.mode === 'manual') this.mode = 'manual' // /mode, remembered here
+    const orch = (saved?.orchestrators ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    if (orch.length && !this.cfg.orchestrators) this.cfg.orchestrators = orch // the orchestrator model(s) picked here
+    const workers = saved?.workers === 'orchestrators' ? 'orchestrators' : (saved?.workers ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    if (workers.length && !this.cfg.workers) this.cfg.workers = workers // the models that take its jobs here (/workers; "orchestrators": the orchestrator's)
   }
 
   saveProjectModels() {
     if (TEMP) return // --temp keeps nothing: the choice lasts for this run only
     const file = path.join(this.root, '.heartcode', 'models.json')
-    if (this.cfg.session?.length) writeJson(file, { session: this.cfg.session.map((t) => ({ provider: t.provider, model: t.model })) }), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
-    else fs.rmSync(file, { force: true }) // auto: forget the folder's choice
+    const strip = (l) => l.map((t) => ({ provider: t.provider, model: t.model }))
+    const keep = { ...(this.cfg.session?.length && !this.cfg.pinned && { session: strip(this.cfg.session) }), ...(this.cfg.orchestrators?.length && { orchestrators: strip(this.cfg.orchestrators) }), ...(this.cfg.workers === 'orchestrators' ? { workers: 'orchestrators' } : this.cfg.workers?.length && { workers: strip(this.cfg.workers) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
+    if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
+    else fs.rmSync(file, { force: true }) // auto and orchestrating: forget the folder's choice
+  }
+
+  // Orchestrating (orchestrator.js): interactive does unless /mode manual; a run by a program (-p, an
+  // editor) only with --orchestrate.
+  orchestrating() {
+    return this.ui.noUser ? Boolean(this.orchestrate) : this.mode !== 'manual'
+  }
+  // The folder's mode and picks again, from .heartcode/models.json (the settings page changed them):
+  // at once, or after the task at work
+  reloadFolder() {
+    const f = readJson(path.join(this.root, '.heartcode', 'models.json'), {})
+    const valid = (l) => (Array.isArray(l) ? l : []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    const apply = () => {
+      this.mode = f.mode === 'manual' ? 'manual' : undefined
+      for (const k of ['orchestrators', 'workers']) valid(f[k]).length ? (this.cfg[k] = valid(f[k])) : delete this.cfg[k]
+      if (f.workers === 'orchestrators') this.cfg.workers = 'orchestrators'
+      if (!this.cfg.pinned) valid(f.session).length ? (this.cfg.session = valid(f.session)) : delete this.cfg.session
+      this.s = null
+      this.ui.render?.()
+    }
+    if (this.ui.busySince || this.working) this.later.push(apply)
+    else apply()
+  }
+  // Alt+O, /jobs: the orchestrator's jobs of this message (all of them when this one has none), each with
+  // the models tried (why each was picked, how it ended), its steps with times, the watch's notes, its thinking, its answer
+  showJobs() {
+    const { ui } = this
+    const all = this.s?.jobs ?? []
+    if (!all.length) return ui.notice(this.orchestrating() ? 'No jobs yet: the orchestrator gives them out as it works' : 'No jobs: /mode orchestrator for the orchestrator', 3000)
+    const now = all.filter((j) => j.turn === this.chat.turns.length)
+    const list = now.length ? now : all
+    const at = (j, t) => c.faint(jobClock(t - j.started).padStart(5))
+    const text = list.map((j) => {
+      const mark = !j.ended ? c.running('⠋') : j.by ? c.ok('✓') : c.err('✗')
+      const lines = [`${mark} ${c.bold(`#${j.n} ${j.description}`)}  ${c.faint(`${j.kind} · ${j.size ?? ''} · ${jobNumbers(j, true)}`)}`]
+      j.tries.forEach((t, i) => lines.push(`   ${i + 1}. ${c.info(modelName(t.provider, t.model))} ${c.faint(`— why: ${t.chose ?? ''}`)}\n      ${t.why === 'done' ? c.ok('✓ done') : c.warn(`✗ ${t.why}`)}`))
+      if (!j.ended && j.model) lines.push(`   ${c.running('⠋')} ${c.info(modelName(j.provider, j.model))} ${c.faint(`at work: ${j.now ?? 'starting'}`)}`)
+      for (const x of j.log) lines.push(`   ${at(j, x.at)} ${c.info(x.name)} ${x.detail} ${c.faint(`· ${x.model}`)}`)
+      for (const w of j.watch) lines.push(`   ${at(j, w.at)} ${c.faint(`⏸ watch: ${w.text}`)}`)
+      if (j.thoughts.trim()) lines.push(`   ${c.faint(c.italic(`✻ thinking: ${j.thoughts.trim().replace(/\s+/g, ' ').slice(-600)}`))}`)
+      if (j.answer) lines.push(`   ${c.bold('●')} ${j.answer.replace(/\n/g, '\n     ')}`)
+      return lines.join('\n')
+    }).join('\n\n')
+    ui.showText(`Jobs of ${now.length ? 'this message' : 'this conversation'} · ${list.length}`, text, 'show_jobs')
+  }
+
+  // The models that take the orchestrator's jobs: the ones /workers picked here (still in your list,
+  // their provider on), else all of yours
+  workers() {
+    if (this.cfg.workers === 'orchestrators') return this.orchestratorModels() // only the orchestrator's model(s)
+    const mine = this.myModels()
+    const picked = (this.cfg.workers ?? []).filter((w) => mine.some((t) => t.provider === w.provider && t.model === w.model))
+    return picked.length ? picked : mine
+  }
+  // What /select_model picks: the orchestrator's model(s) while orchestrating (workers still come from
+  // your whole list), else the models that answer (manual). Each folder keeps both.
+  slot() {
+    return this.orchestrating() ? 'orchestrators' : 'session'
+  }
+  // The orchestrator's models, best first for planning and long work (agentic), those that call tools and
+  // passed their test; the next takes over when one fails (the rotation). Built at most every few seconds.
+  orchestratorModels() {
+    const all = this.myModels()
+    // the ones you picked (/select_model, or -m), in your order: they lead
+    const picked = (this.cfg.orchestrators?.length ? this.cfg.orchestrators : this.cfg.pinned ? this.cfg.session : [])?.filter((t) => this.cfg.providers[t.provider] && (this.cfg.pinned || !this.cfg.providers[t.provider].off) && t.model) ?? []
+    if (picked.length) return picked
+    if (this.orchMemo?.cfg === this.cfg && this.orchMemo.n === all.length && Date.now() - this.orchMemo.at < 5000) return this.orchMemo.list.slice()
+    const able = all.filter((t) => this.abilities(t).tools && !failedTest(t))
+    const list = able.length ? [...bestFirst(able, 'agentic'), ...all.filter((t) => !able.includes(t))] : all
+    this.orchMemo = { cfg: this.cfg, n: all.length, at: Date.now(), list }
+    return list.slice()
   }
 
   newMcp() {
@@ -286,16 +427,74 @@ class App {
   }
 
   // The settings the director can change (manage, kind setting).
+  // Every setting the model may change (manage), with its value now and what it takes
   settings() {
     const { cfg, ui } = this
+    const now = (k) => (k === 'permissions' ? ui.permission : k === 'effort' ? (cfg.effort ?? 'default') : k in cfg && cfg[k] !== undefined ? (typeof cfg[k] === 'boolean' ? (cfg[k] ? 'on' : 'off') : cfg[k]) : '(default)')
     return [
-      `permissions: ${ui.permission}`,
-      `effort: ${cfg.effort ?? 'default'}`,
-      `auto_compact: ${cfg.autoCompact === false ? 'off' : 'on'}`,
-      `director: ${cfg.director === false ? 'off' : 'on'}`,
-      `model: ${this.inUse() ? `${this.inUse().provider} ${this.inUse().model}` : '(none)'}`,
+      ...Object.entries(SETTING_INFO).map(([k, [takes, what]]) => `${k}: ${now(k)} — ${what} (${takes})`),
+      `model: ${this.inUse() ? `${this.inUse().provider} ${this.inUse().model}` : '(none)'} — the model this session uses (provider/model, or a model of the current provider)`,
       `providers: ${Object.keys(cfg.providers).join(', ') || '(none)'}`,
+      'Everything else (providers, keys, the model list and order, helpers, MCP servers, hooks, the status bar, logs, Telegram, notifications): /settings in the browser.',
     ].join('\n')
+  }
+
+  // Providers and the model list, for the manage tool, through the settings page's own code (checked,
+  // saved and taken in as there). An API key goes in, never out: nothing here says one, not even masked.
+  async manageModels(kind, args, s) {
+    const { cfg, ui } = this
+    const tabs = () => (this.tabs ? this.tabs.list.map((t) => t.app) : [this])
+    const conf = typeof args.config === 'object' && args.config ? args.config : {}
+    // the list as saved: a model given for this run (-m, -u) stands in for #1 here, not on disk
+    const first = () => (cfg.pinned || (cfg.adhoc && cfg.provider === cfg.adhoc) ? readJson(CONFIG_FILE, {}) : cfg)
+    const order = () => [...(cfg.providers[first().provider] && first().model ? [{ provider: first().provider, model: first().model }] : []), ...(cfg.rotation?.then ?? [])]
+    const line = (n, p) => `${n}: ${p.baseUrl} · ${p.apiKey ? 'key set' : 'no key'}${p.off ? ' · off' : ''} · ${order().filter((t) => t.provider === n).length} in your list`
+    if (args.action === 'help') return prompt('agent/director-help', Object.fromEntries(['args', '1', '2'].map((k) => [k, `{{${k}}}`])))
+    if (kind === 'provider' && (args.action === 'list' || (args.action === 'show' && !args.name))) return Object.entries(cfg.providers).map(([n, p]) => line(n, p)).join('\n') || '(no providers)'
+    if (kind === 'models' && (args.action === 'list' || args.action === 'show')) return order().map((t, i) => `#${i + 1} ${t.provider}/${t.model}`).join('\n') || '(the list is empty)'
+    const page = await startSettings({ cfg, root: this.root, apply: (what) => applySettings(tabs(), cfg, what) })
+    try {
+      if (kind === 'provider') {
+        const name = String(args.name ?? conf.name ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') // as the page names it
+        const old = cfg.providers[name]
+        if (args.action === 'show') return old ? line(name, old) : `error: no provider "${name}"`
+        if (args.action === 'delete') {
+          if (!old) return `error: no provider "${name}"`
+          const ok = await ui.confirm(`Remove the provider ${name} and its models from your list?`, 'edit')
+          if (ok !== true) return declined(s, ok, 'The user declined.')
+          await page.api('POST /api/provider/delete', { name })
+          return `Removed the provider ${name}.`
+        }
+        if (args.action !== 'save') return 'error: action must be list, show, save or delete'
+        if (!name) return 'error: give the provider a name'
+        const baseUrl = conf.baseUrl ?? conf.url ?? old?.baseUrl
+        if (!baseUrl) return 'error: a new provider needs its baseUrl (config.baseUrl)'
+        const key = String(conf.apiKey ?? conf.key ?? '').trim()
+        if (conf.baseUrl || conf.url || key || !old) await page.api('POST /api/provider', { name, baseUrl, apiKey: key, keepKey: !key && Boolean(old) }) // no key given: the one it has stays
+        if (typeof conf.on === 'boolean' || typeof conf.off === 'boolean') await page.api('POST /api/provider/on', { name, on: conf.on ?? !conf.off })
+        return `${old ? 'Changed' : 'Added'} the provider: ${line(name, cfg.providers[name])}${old ? '' : '. Its models: add them to the list by name (manage models save), or the user loads its list on /settings'}${key ? '. The key is saved and hidden from now on: never repeat it, say only that it was saved' : ''}`
+      }
+      // the model list: add or move one ({ model: "provider/model", at: place }), or take one off
+      const want = String(conf.model ?? args.name ?? '').trim()
+      const i = want.indexOf('/')
+      const t = { provider: want.slice(0, i), model: want.slice(i + 1) }
+      if (i < 1 || !t.model) return 'error: give the model as provider/model'
+      if (!cfg.providers[t.provider]) return `error: no provider "${t.provider}"; manage list kind provider shows them`
+      const list = order().filter((x) => x.provider !== t.provider || x.model !== t.model)
+      if (args.action === 'delete') {
+        if (list.length === order().length) return `error: ${want} isn't in the list`
+      } else if (args.action === 'save') {
+        const at = Number(conf.at ?? args.value)
+        list.splice(Number.isInteger(at) && at >= 1 ? Math.min(at, list.length + 1) - 1 : list.length, 0, t)
+      } else return 'error: action must be list, save or delete'
+      await page.api('POST /api/order', { list })
+      const n = list.findIndex((x) => x.provider === t.provider && x.model === t.model)
+      return args.action === 'delete' ? `Took ${want} off the list (${list.length} left).` : `${want} is #${n + 1} of ${list.length}${n === 0 ? ' (the model new messages start with)' : ''}.`
+    } catch (e) {
+      return `error: ${e.message}`
+    } finally {
+      page.close()
+    }
   }
 
   applySetting(name, value) {
@@ -313,7 +512,7 @@ class App {
         return ui.confirm(`The model wants to change permissions from "${ui.permission}" to "${v}". Allow?`, 'command').then((ok) => (ok === true ? (ui.setPermission(v), `permissions: ${v}`) : `The user didn't allow it; permissions stay "${ui.permission}".`))
       }
       case 'effort':
-        if (!ARGS.set_effort.some(([o]) => o === v)) return bad('default, low, medium or high')
+        if (!ARGS.effort.some(([o]) => o === v)) return bad('default, low, medium or high')
         cfg.effort = v === 'default' ? undefined : v
         if (this.s?.strat.thinking) this.s.client.effort = effortOf(cfg)
         return save(`effort: ${v}`)
@@ -331,8 +530,22 @@ class App {
         this.later.push(() => this.use(p, m).catch((e) => ui.warn(e.message)))
         return `switching to ${p} · ${m} after this reply`
       }
-      default:
-        return `error: no setting "${name}"; manage list kind setting shows them`
+      default: {
+        // the settings page's General: checked the same way, saved, and taken in at once (every tab)
+        const key = name.replace(/_(\w)/g, (_, ch) => ch.toUpperCase()) // log_days → logDays
+        if (!(key in SETTING_INFO)) return `error: no setting "${name}"; manage list kind setting shows them`
+        const value = bool ?? (/^\d+$/.test(v) ? Number(v) : key === 'context' && /^(|default|none)$/i.test(v) ? null : v)
+        let notes
+        try {
+          notes = setSetting(cfg, key, value)
+        } catch (e) {
+          return `error: ${e.message}`
+        }
+        saveConfig(cfg)
+        log('director', `setting ${key} = ${v}`)
+        applySettings(this.tabs ? this.tabs.list.map((t) => t.app) : [this], cfg, `setting:${key}`)
+        return [`${key}: ${typeof value === 'boolean' ? (value ? 'on' : 'off') : v || 'default'}`, ...notes.map((n) => n.text)].join('\n')
+      }
     }
   }
 
@@ -489,6 +702,19 @@ class App {
     if (this.s) Object.assign(this.s, { chat, counted: null, compactFailedAt: 0 }) // the last chat's token count and failed compaction aren't this one's
   }
 
+  // The conversation's size, estimated, for what's in it now: a long one is counted in the background
+  // (the status bar redraws when it's done), null until then.
+  estimate(ratio) {
+    const m = this.chat?.messages ?? []
+    const e = this.est
+    if (e?.msgs === m && e.len === m.length) return e.tokens == null ? null : Math.round(e.tokens * ratio)
+    const was = e?.msgs === m ? e.tokens : null
+    if (m.length <= 300) return Math.round(((this.est = { msgs: m, len: m.length, tokens: estMessages(m) }).tokens) * ratio)
+    const now = (this.est = { msgs: m, len: m.length, tokens: was })
+    estLater(m, (n) => ((now.tokens = n), this.est === now && this.ui.render?.()))
+    return was == null ? null : Math.round(was * ratio)
+  }
+
   save() {
     this.chat.log = this.ui.log
     saveChat(this.chat)
@@ -513,19 +739,48 @@ class App {
     }
   }
 
+  // /council: the question to your best 2-3 models at once (council.js); their answers compared. Not added to the conversation.
+  async council(question) {
+    const { ui } = this
+    if (!question.trim()) return ui.print(`${c.cyan('/council')} ${c.muted('<question>')} ${c.faint('asks your best 2-3 models at once and compares their answers; the answer stays out of the conversation')}`)
+    const s = await this.session()
+    if (!s) return
+    const bar = c.info('┃')
+    try {
+      const answer = await askCouncil(s, question, this.signal, { history: true })
+      ui.stopSpin()
+      ui.print(`${bar} ${c.info(c.bold('council'))} ${c.muted(clip(question.split('\n')[0], 100))}\n${answer.split('\n').map((l) => `${bar} ${l}`).join('\n')}`)
+    } catch (e) {
+      ui.stopSpin()
+      ui.print(`${bar} ${c.info(c.bold('council'))} ${c.red(e.name === 'AbortError' ? 'stopped' : `failed: ${e.message}`)}`)
+    }
+  }
+
   // /resume: pick one of this folder's saved sessions and continue it.
   async resume(chat) {
     const { ui } = this
     if (!chat) {
       const chats = listChats(this.root).filter((x) => x.id !== this.chat.id)
       if (!chats.length) return ui.print('No earlier sessions in this folder yet.')
-      const it = await ui.pick('Resume which session?', chats.map((x) => ({ label: x.title, desc: `${ago(x.updated)} · ${x.turns.length} message${x.turns.length > 1 ? 's' : ''}`, chat: x })))
+      const it = await ui.pick('Resume which session?', chats.map((x) => ({ label: `${x.num ? `#${x.num} ` : ''}${x.title}`, desc: `${ago(x.updated)} · ${x.count} message${x.count > 1 ? 's' : ''}`, chat: x })))
       if (!it) return
       chat = it.chat
     }
+    if (!('log' in chat)) {
+      // as listed (sessions.js): its title and when, not the conversation. Read now, the screen already up (and the input live
+      // in the first frame after); its earlier parts are read when the screen gets to them
+      ui.notice('Opening the session…', 0)
+      ui.render?.()
+      await new Promise((r) => setImmediate(r))
+      const t0 = Date.now()
+      const read = loadChat(chat.id, this.root, { lazy: true })
+      if (!read) return ui.warn(`couldn't read the session ${chat.id} (too big, or damaged)`)
+      log('session', `read "${read.title}" in ${Date.now() - t0}ms`)
+      chat = read
+    }
     this.setChat(chat)
-    ui.setLog(chat.log)
-    ui.notice(`resumed "${chat.title}" · ${chat.turns.length} message${chat.turns.length > 1 ? 's' : ''} · ${ago(chat.updated)}`, 8000)
+    ui.setLog(chat.log, chat.lazyLog)
+    ui.notice(`resumed ${chat.num ? `#${chat.num} ` : ''}"${chat.title}" · ${chat.turns.length} message${chat.turns.length > 1 ? 's' : ''} · ${ago(chat.updated)}`, 8000)
   }
 
   // /rewind: back to before one of your messages; the conversation, the files HeartCode changed, or both.
@@ -538,23 +793,28 @@ class App {
       turns.map(({ t, i }) => {
         const n = Object.keys(chat.turns.slice(i).reduce((all, x) => Object.assign(all, x.files), {})).length
         const num = `${i + 1}.`.padStart(String(chat.turns.length).length + 1) // its number in the conversation, newest first
-        return { label: `${num} ${t.task.split('\n')[0].slice(0, 70)}`, desc: `${ago(t.at)}${n ? ` · ${n} file${n > 1 ? 's' : ''} changed since` : ''}`, i }
+        const k = t.counts // what that message did to the files (shell commands' included)
+        const did = k ? [k.changed && `${k.changed} changed`, k.created && `${k.created} created`, k.deleted && `${k.deleted} deleted`].filter(Boolean).join(', ') + (k.shell ? ` (${k.shell} by shell)` : '') : ''
+        return { label: `${num} ${t.task.split('\n')[0].slice(0, 70)}`, desc: `${ago(t.at)}${did ? ` · it: ${did}` : ''}${n ? ` · ${n} file${n > 1 ? 's' : ''} changed since` : ''}`, i }
       }),
     )
     if (!pickTurn) return
     const i = pickTurn.i
     const turn = chat.turns[i]
     const changed = Object.keys(chat.turns.slice(i).reduce((all, x) => Object.assign(all, x.files), {}))
+    const code = changed.length > 0 || Boolean(turn.snap) // the files HeartCode changed, or (a snapshot) every file, shell commands' changes too
     const options = [
-      ...(changed.length ? [{ label: 'Restore conversation and code', conversation: true, code: true }] : []),
-      { label: 'Restore conversation', desc: changed.length ? 'keep the files as they are now' : '', conversation: true },
-      ...(changed.length ? [{ label: 'Restore code', desc: `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
+      ...(code ? [{ label: 'Restore conversation and code', conversation: true, code: true }] : []),
+      { label: 'Restore conversation', desc: code ? 'keep the files as they are now' : '', conversation: true },
+      ...(code ? [{ label: 'Restore code', desc: turn.snap ? 'every file as it was then (also what commands changed); keep the conversation' : `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
       { label: 'Cancel' },
     ]
     const how = await ui.pick('Restore what?', options)
     if (!how || (!how.conversation && !how.code)) return
     if (how.code && !how.conversation) {
       const files = restoreFiles(chat, i)
+      const snap = turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       for (const t of chat.turns.slice(i)) t.files = {}
       chat.messages?.push({ role: 'user', content: prompt('agent/files-restored', { task: turn.task, files: files.join(', ') }) })
@@ -563,10 +823,12 @@ class App {
     if (how.conversation) {
       // what came after is kept as a branch (/tree), never lost: with its files as they are now,
       // so the move puts the files back (not restoreFiles before it)
-      chat.log = ui.log
+      chat.log = ui.log // (not read in whole: the cut reads only the part it ends in)
       const { files } = move(chat, null, i, { code: Boolean(how.code) })
+      const snap = how.code && turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
-      ui.setLog(chat.log)
+      ui.setLog(chat.log, lazyOfLog(chat.log))
       ui.notice(`${how.code ? `Restored ${files.join(', ') || 'nothing (no file differed)'} · ` : ''}the messages after it are kept as a branch: /tree goes back to them`, 8000)
       this.nextInput = turn.task // back in the input, to edit and send again
     }
@@ -580,7 +842,7 @@ class App {
   async tree() {
     const { ui, chat } = this
     if (!chat.turns.length && !chat.branches?.length) return ui.print('Nothing here yet: the tree grows as messages are sent and rewound (/rewind, /tree).')
-    chat.log = ui.log
+    chat.log = ui.fullLog()
     const n = (chat.branches?.length ?? 0) + 1
     const it = await ui.pick(`This session${n > 1 ? `, ${n} branches` : ''} · pick a message`, treeItems(chat, ago))
     if (!it) return
@@ -611,7 +873,7 @@ class App {
       if (!a) return
       summarize = Boolean(a.yes)
     }
-    const { left, files } = move(chat, it.branch, go.keep, { code })
+    const { left, files } = move(chat, it.branch, go.keep, { code, left: true })
     ui.setLog(chat.log)
     if (files.length) ui.notice(`files now as on this branch: ${files.join(', ')}`, 8000)
     if (code && unknown.length) ui.warn(`not known how ${unknown.join(', ')} looked there; left as they are`)
@@ -698,7 +960,7 @@ class App {
       const start = cursor - typed.length
       const opts = (list) => rank(list.map(([value, desc]) => ({ value, desc, start, end })), typed)
       if (ARGS[cmd] && !first) return opts(ARGS[cmd])
-      if (cmd === 'select_model' && !first) return this.modelChoices(typed, start, end)
+      if ((cmd === 'select_model' || cmd === 'workers') && !first) return this.modelChoices(typed, start, end, cmd === 'workers')
       return []
     }
     m = /(?:^|\s)@(\S*)$/.exec(before)
@@ -711,11 +973,14 @@ class App {
   }
 
   // Your models (the list on /settings: #1 and the fallbacks), for the "/select_model " menu.
-  modelChoices(typed, start, end) {
+  modelChoices(typed, start, end, workers = false) {
     const mine = this.myModels()
     const twice = (m) => mine.filter((t) => t.model === m).length > 1
-    const items = mine.map((t, i) => ({ value: twice(t.model) ? `${t.provider} ${t.model}` : t.model, desc: this.modelDesc(t, i), start, end }))
-    return rank(items, typed).slice(0, 200)
+    // a model named like the word (flm's "auto") is given with its provider: "auto" alone is back to auto
+    const items = mine.map((t, i) => ({ value: twice(t.model) || isAuto(t.model) ? `${t.provider} ${t.model}` : t.model, desc: this.modelDesc(t, i), start, end }))
+    if (workers) return rank([{ value: 'all', desc: 'any of your models takes jobs', start, end }, { value: 'orchestrator', desc: "only the orchestrator's model(s) do the jobs", start, end }, ...items], typed).slice(0, 200)
+    const auto = workers ? null : { value: AUTO_MODEL, desc: this.orchestrating() ? 'HeartCode picks the orchestrator: the best of yours' : 'your whole list, in its order', start, end }
+    return rank([auto, ...items], typed).slice(0, 200)
   }
 
   // The status bar. The layout is config-driven (cfg.statusBar): a list of lines, each either a list
@@ -733,16 +998,18 @@ class App {
     const count = this.sessionModels().length
     // the model answering now; a yellow "↻" before it when it's a fallback (rotated to after one failed)
     const rotated = rot && rot.at > 0
-    const name = rotated ? c.yellow('↻ ' + now.model) : c.info(now.model)
-    const model =
-      count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
+    const name = rotated ? c.warn('↻ ' + modelName(now.provider, now.model)) : c.info(modelName(now.provider, now.model))
+    const model = this.orchestrating()
+      ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked)` : '(auto)')}${cfg.workers === 'orchestrators' ? c.faint(' · workers: the orchestrator') : cfg.workers?.length ? c.faint(` · workers: ${this.workers().length} picked`) : ''}`
+      : count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
     const key = `${now.provider}/${now.model}`
-    if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? loadProfile(this.client(now.provider, now.model))]
+    // its saved profile, else what models.dev says (or the usual guess): the context is shown before the first message too
+    if (this.profileKey !== key) [this.profileKey, this.profile] = [key, this.s?.profile ?? ((cl) => loadProfile(cl) || profileFrom(cl, limitsOf(now.provider, cl.baseUrl, now.model)))(this.client(now.provider, now.model))]
     const profile = this.s?.profile ?? this.profile
     const strat = profile && (this.s?.strat ?? strategy(profile, cfg))
     // each item, rendered (or null when it doesn't apply)
     const parts = {
-      provider: `${c.brand('●')} ${c.muted(now.provider)}`,
+      provider: c.brand('●'), // the provider is in the model's name: "local/qwen4…"
       model,
       mode: strat && strat.actions !== 'tools' ? c.muted('no tools') : null, // what it can do: known once it's been asked
       thinking: strat?.thinking ? c.think(`thinking${cfg.effort ? ` · ${cfg.effort}` : ''}`) : null, // the effort only when it was set
@@ -754,23 +1021,27 @@ class App {
       worktree: this.worktree ? c.info(`⎇ ${this.worktree.branch}`) : null,
       background: runningJobs(this.root).length ? c.info(`⚙ ${runningJobs(this.root).length} running`) + c.faint(' Alt+B') : null,
       update: this.installed ? c.green(`⬆ ${this.installed}`) + c.faint(' /update') : this.update?.newer ? c.green(`⬆ ${this.update.latest}`) + c.faint(' /update') : null,
-      permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission],
+      // the workers at work now (the orchestrator's jobs, or helpers): their models
+      jobs: ui.helpers?.size ? `${c.job(`${ui.helpers.size} job${ui.helpers.size === 1 ? '' : 's'}`)} ${c.faint([...ui.helpers.values()].map((h) => { const [p, ...m] = String(h.model ?? '').split('/'); return modelName(p, m.join('/'), 28) }).join(', '))}` : null,
+      permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission] + (Object.keys(ui.overrides ?? {}).length ? c.faint(' +switches') : ''),
     }
     if (strat) {
-      const used = this.s?.client.lastTokens || Math.round(estMessages(this.chat?.messages ?? []) * (strat.ratio ?? 1)) // a resumed chat before its first request: estimated
+      const used = this.s?.client.lastTokens || this.estimate(strat.ratio ?? 1) // a resumed chat before its first request: estimated (null while it's counted)
       const pct = Math.round((used / strat.context) * 100)
       const paint = pct >= 80 ? c.red : pct >= 50 ? c.yellow : c.green
       const guess = strat.contextSure ? '' : '~' // not said by the server: assumed, and growing as bigger requests work
-      if (!this.s?.client.cli) parts.ctx = `${c.faint('ctx')} ${paint(`${kTokens(used)}/${guess}${kTokens(strat.context)}`)} ${c.faint(`${pct}%`)}` // a coding CLI keeps its own
+      if (used != null && !this.s?.client.cli) parts.ctx = `${c.faint('ctx')} ${paint(`${kTokens(used)}/${guess}${kTokens(strat.context)}`)} ${c.faint(`${pct}%`)}` // a coding CLI keeps its own
       const tps = this.s?.client.tps
       if (tps) parts.tps = `${c.muted(String(tps))} ${c.faint('tok/s')}`
+      const hit = this.s?.client.cacheHit // the last request's share read from the provider's cache (when it says)
+      if (hit !== undefined) parts.cache = `${c.faint('cache')} ${(hit >= 50 ? c.ok : hit > 0 ? c.warn : c.faint)(`${hit}%`)}`
       if (this.chat.usage?.priced) parts.cost = c.muted(money(this.chat.usage.cost))
     }
     const sep = c.ghost(' │ ')
     const vis = (str) => width(str.replace(/\x1b\[[0-9;]*m/g, ''))
     let layout = Array.isArray(cfg.statusBar) && cfg.statusBar.length ? cfg.statusBar : DEFAULT_STATUS
     // background commands and a newer HeartCode are shown also on a bar laid out before there were these items
-    for (const id of ['update', 'background']) if (parts[id] && !JSON.stringify(layout).includes(`"${id}"`)) layout = [...layout.slice(0, -1), ...layout.slice(-1).map((row) => (Array.isArray(row) ? { left: row, right: [id] } : { ...row, right: [id, ...(row.right ?? [])] }))]
+    for (const id of ['update', 'background', 'jobs']) if (parts[id] && !JSON.stringify(layout).includes(`"${id}"`)) layout = [...layout.slice(0, -1), ...layout.slice(-1).map((row) => (Array.isArray(row) ? { left: row, right: [id] } : { ...row, right: [id, ...(row.right ?? [])] }))]
     const line = (row) => {
       const gone = new Set()
       const names = (g) => (g ?? []).filter((t) => !gone.has(t)).map((t) => parts[t]).filter(Boolean).join(sep)
@@ -783,7 +1054,14 @@ class App {
       const pad = cols - 1 - vis(left) - vis(right) - 1 // the renderer adds a leading space; keep 1 to spare on the right
       return pad > 0 ? left + ' '.repeat(pad) + right : `${left}${sep}${right}` // too narrow to split: just join
     }
-    return layout.map(line).filter((l) => l.replace(/\x1b\[[0-9;]*m/g, '').trim()).join('\n')
+    // one row that doesn't fit: two (its left part, then its right part), before anything is dropped;
+    // never more than two rows below the input
+    const fits = (row) => {
+      const names = (g) => (g ?? []).map((t) => parts[t]).filter(Boolean).join(sep)
+      return vis([names(Array.isArray(row) ? row : row?.left), names(Array.isArray(row) ? null : row?.right)].filter(Boolean).join(sep)) <= cols - 2
+    }
+    if (layout.length === 1 && !Array.isArray(layout[0]) && layout[0]?.right?.length && !fits(layout[0])) layout = [{ left: layout[0].left }, { left: layout[0].right }]
+    return layout.map(line).filter((l) => l.replace(/\x1b\[[0-9;]*m/g, '').trim()).slice(0, 2).join('\n')
   }
 
   client(name, model) {
@@ -851,6 +1129,12 @@ class App {
     }
     if (this.allowTools?.length) this.s.allowTools = toolNames(this.allowTools) // headless --allowedTools
     if (this.denyTools?.length) this.s.denyTools = toolNames(this.denyTools)
+    if (this.orchestrating()) {
+      // it plans, reads and checks; workers change files and run commands (orchestrator.js)
+      this.s.userDeny = this.s.denyTools ?? new Set()
+      this.s.denyTools = new Set([...this.s.userDeny, ...ORCHESTRATOR_DENY])
+      this.s.orchestrator = { pool: () => this.workers().map((t) => ({ ...t, ...this.abilities(t) })) } // workers: the ones /workers picked, else any of yours
+    }
     if (this.cfg.maxTurns) this.s.maxTurns = this.cfg.maxTurns
     log('session', `${cfg.provider} · ${cfg.model} at ${client.baseUrl}`, { strategy: this.s.strat, effort: client.effort })
     return this.s
@@ -914,7 +1198,8 @@ class App {
     const cl = this.client(t.provider, t.model)
     const p = loadProfile(cl) || profileFrom(cl, limitsOf(t.provider, cl.baseUrl, t.model))
     const st = strategy(p)
-    return { tools: st.actions === 'tools', images: st.vision, thinking: st.thinking, context: st.context, guessed: p.source === 'assumed' && !p.set }
+    const k = limitsOf(t.provider, cl.baseUrl, t.model) ?? {} // models.dev: hearing audio, making images (nothing to set by hand: only what it says)
+    return { tools: st.actions === 'tools', images: st.vision, audio: Boolean(k.audio), makesImages: Boolean(k.makesImages), thinking: st.thinking, context: st.context, guessed: p.source === 'assumed' && !p.set }
   }
 
   // A row of the model lists (the picker, the /select_model suggestions): "openrouter · #1 · in use · tools · 1M".
@@ -957,6 +1242,7 @@ class App {
   // else your whole list. One model: no rotation (pinned). Several: it rotates among just those.
   sessionModels(all = false) {
     const { cfg } = this
+    if (this.orchestrating() && !all) return this.orchestratorModels()
     if (!cfg.session) return this.myModels(all)
     const seen = new Set()
     return cfg.session.filter((t) => cfg.providers[t.provider] && (all || cfg.pinned || !cfg.providers[t.provider].off) && t.model && !seen.has(`${t.provider}/${t.model}`) && seen.add(`${t.provider}/${t.model}`))
@@ -1065,14 +1351,21 @@ class App {
   // Use a chosen set of models for this session: one pins it (no rotation), several rotate among
   // just those. Remembered for this folder (.heartcode/models.json); the saved ranking is untouched.
   // later: chosen while a task works; it goes on with its models, yours from the next message.
-  async setSession(list, later = false) {
+  async setSession(list, later = false, slot = this.slot()) {
     const { cfg } = this
+    const orch = slot === 'orchestrators'
     const apply = () => {
-      cfg.session = list // the global #1 (cfg.provider/model) stays, so your whole list and the picker are unchanged
+      cfg[slot] = list // the global #1 (cfg.provider/model) stays, so your whole list and the picker are unchanged
       this.saveProjectModels()
       this.s = null
     }
-    const msg = list.length === 1 ? `${c.green('using')} ${c.cyan(list[0].model)} ${c.dim('· pinned for this folder')}` : `${c.green(`using ${list.length} models for this folder`)}: ${c.cyan(list.map((t) => t.model).join(', '))}`
+    const msg = slot === 'workers' && list === 'orchestrators'
+      ? `${c.green('workers')} ${c.dim("· only the orchestrator's model(s) do the jobs in this folder (/workers all: any of yours)")}`
+      : slot === 'workers'
+      ? `${c.green('workers')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim('· only these take jobs in this folder (/workers all: any of yours)')}`
+      : orch
+      ? `${c.green('orchestrator')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim(list.length === 1 ? '· for this folder (workers: any of your models)' : '· in this order, the next when one fails (workers: any of your models)')}`
+      : list.length === 1 ? `${c.green('using')} ${c.cyan(list[0].model)} ${c.dim('· pinned for this folder')}` : `${c.green(`using ${list.length} models for this folder`)}: ${c.cyan(list.map((t) => t.model).join(', '))}`
     if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')}`)
     apply()
     this.ui.print(msg)
@@ -1081,15 +1374,15 @@ class App {
 
   // Back to auto: your whole list again (#1, then the next when one fails), following the saved
   // ranking. The folder's remembered choice is cleared.
-  async auto(later = false) {
+  async auto(later = false, slot = this.slot()) {
     const { cfg } = this
     const apply = () => {
-      delete cfg.session
+      delete cfg[slot]
       this.saveProjectModels()
       this.s = null
     }
     const n = this.myModels().length
-    const msg = `${c.green('using')} ${c.dim('auto')} ${c.cyan(`(${n} model${n === 1 ? '' : 's'})`)}`
+    const msg = slot === 'workers' ? `${c.green('workers')} ${c.dim('· any of your models takes jobs')}` : slot === 'orchestrators' ? `${c.green('orchestrator')} ${c.dim('auto · the best of yours for it, the next when one fails')}` : `${c.green('using')} ${c.dim('auto')} ${c.cyan(`(${n} model${n === 1 ? '' : 's'})`)}`
     if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')}`)
     apply()
     this.ui.print(msg)
@@ -1098,7 +1391,7 @@ class App {
 
   // The picker: tick the models for this session — one pins it, several rotate among them, all of
   // them (or none) is the same as auto (your whole list). "auto" is the first entry.
-  async chooseModel(filter = '', later = false) {
+  async chooseModel(filter = '', later = false, slot = this.slot()) {
     const { ui, cfg } = this
     const mine = this.myModels()
     if (!mine.length) {
@@ -1106,17 +1399,22 @@ class App {
       return ui.print(NO_MODELS)
     }
     const key = (t) => `${t.provider}/${t.model}`
-    const chosen = new Set((cfg.session ?? mine).map(key)) // pre-ticked: this session's set, or all (auto)
+    const orch = slot === 'orchestrators'
+    const workers = slot === 'workers'
+    const now = cfg[slot]
+    const chosen = new Set((Array.isArray(now) ? now : orch || workers ? [] : mine).map(key)) // pre-ticked: this session's set, or all (auto); the orchestrator's or workers' pick, or none (auto: tick the ones you want)
     // under their providers (in the order the list first reaches each), each folded but the one in use
     const order = [...new Set(mine.map((t) => t.provider))]
     const items = mine.map((t, i) => ({ label: t.model, t, group: t.provider, checked: chosen.has(key(t)), desc: this.modelDesc(t, i).replace(`${t.provider} · `, '') })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
     // first, standing alone: back to auto (Enter on it, whatever is ticked)
-    const auto = { label: 'auto', only: true, auto: true, desc: `the whole list, in its order (${mine.length} model${mine.length === 1 ? '' : 's'})${cfg.session ? ' · forgets what this folder picked' : ' · in use'}` }
+    const same = { label: 'the orchestrator', only: true, same: true, desc: `only the orchestrator's model(s) do the jobs${now === 'orchestrators' ? ' · in use' : ''}` }
+    const auto = workers ? { label: 'all', only: true, auto: true, desc: `any of your models takes jobs${now ? ' · forgets what this folder picked' : ' · in use'}` } : { label: 'auto', only: true, auto: true, desc: orch ? `HeartCode picks the best of yours to orchestrate, the next when one fails${now ? ' · forgets what this folder picked' : ' · in use'}` : `the whole list, in its order (${mine.length} model${mine.length === 1 ? '' : 's'})${cfg.session ? ' · forgets what this folder picked' : ' · in use'}` }
     const guessed = mine.some((t) => this.abilities(t).guessed) ? "\n~128k and the like: the window's size is a guess (models.dev doesn't list the model)" : ''
-    const open = [...new Set((cfg.session ?? [mine[0]]).map((t) => t.provider))]
-    const picked = await ui.pick('Models for this session', [auto, ...items], { filter, multi: true, fold: { open }, body: `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
+    const open = [...new Set((Array.isArray(now) ? now : [this.sessionModels()[0] ?? mine[0]]).map((t) => t.provider))]
+    const picked = await ui.pick(workers ? 'Workers for this folder' : orch ? 'Orchestrator model(s) for this folder' : 'Models for this session', [auto, ...(workers ? [same] : []), ...items], { filter, multi: true, fold: { open }, body: workers ? `Only the ones you tick take the orchestrator's jobs (the best of them for each job). Type to filter ("uncensored"), Alt+A ticks all it shows. Or all.${guessed}` : orch ? `The orchestrator plans and checks; workers (any of your models) do the jobs. Tick one to use it, several for it to go on to the next when one fails, or auto.${guessed}` : `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
     if (!picked) return
-    if (picked.some((it) => it.auto)) return cfg.session ? this.auto(later) : ui.print(c.dim('already on auto'))
+    if (picked.some((it) => it.same)) return this.setSession('orchestrators', later, slot)
+    if (picked.some((it) => it.auto)) return now ? this.auto(later, slot) : ui.print(c.dim(workers ? 'workers: already all of your models' : 'already on auto'))
     let list = picked.map((it) => it.t)
     // Enter on a model while others are ticked (all of them, on auto): just that one, or the ticked ones?
     const at = picked.cursor?.t
@@ -1129,15 +1427,16 @@ class App {
       if (!which) return
       if (which.just) list = [at]
     }
-    return list.length >= mine.length ? this.auto(later) : this.setSession(list, later)
+    return list.length >= mine.length && slot !== 'orchestrators' ? this.auto(later, slot) : this.setSession(list, later, slot)
   }
 
   // "/select_model a, b, c": use those models this session (one pins, several rotate). One model:
   // "model", "provider model" or "provider/model". "/select_model auto": your whole list. No
   // argument: the picker.
-  async pickModel(args, later = false) {
-    if (!args.length) return this.chooseModel('', later)
-    if (args.every((a) => isAuto(a))) return this.cfg.session ? this.auto(later) : this.ui.print(c.dim('already on auto'))
+  async pickModel(args, later = false, slot = this.slot()) {
+    if (!args.length) return this.chooseModel('', later, slot)
+    if (slot === 'workers' && /^orchestrators?$/i.test(args.join(' ').trim())) return this.setSession('orchestrators', later, slot)
+    if (args.every((a) => isAuto(a) || a === 'all')) return this.cfg[slot] ? this.auto(later, slot) : this.ui.print(c.dim(slot === 'workers' ? 'workers: already all of your models' : 'already on auto'))
     const raw = args.join(' ')
     const specs = raw.includes(',') ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [raw]
     const resolve = (spec) => {
@@ -1154,9 +1453,9 @@ class App {
     for (const spec of specs) (resolve(spec) ? found : missing).push(resolve(spec) ?? spec)
     if (missing.length || !found.length) {
       if (missing.length) this.ui.print(c.dim(`not in the model list: ${missing.join(', ')} · add on /settings`))
-      return this.chooseModel(specs.length === 1 ? specs[0] : '', later)
+      return this.chooseModel(specs.length === 1 ? specs[0] : '', later, slot)
     }
-    return this.setSession(found, later)
+    return this.setSession(found, later, slot)
   }
 
   listProviders() {
@@ -1245,8 +1544,8 @@ function saveTabs(tabs) {
 // last session here.
 async function continueTabs(app, saved) {
   const { ui, tabs } = app
-  let open = (saved?.tabs ?? []).map((t, i) => ({ ...t, i, chat: loadChat(t.chat, app.root) })).filter((t) => t.chat?.turns?.length && (!t.worktree || fs.existsSync(t.chat.root)))
-  if (!saved) open = listChats(app.root).filter((c) => c.turns?.length).slice(0, 1).map((chat) => ({ chat, worktree: null }))
+  let open = (saved?.tabs ?? []).map((t, i) => ({ ...t, i, chat: chatInfo(t.chat, app.root) })).filter((t) => t.chat?.count && (!t.worktree || fs.existsSync(t.chat.root)))
+  if (!saved) open = listChats(app.root).filter((c) => c.count).slice(0, 1).map((chat) => ({ chat, worktree: null }))
   if (!open.length) return
   const many = open.length > 1
   const newest = open.map((t) => t.chat.updated).sort().at(-1)
@@ -1255,12 +1554,19 @@ async function continueTabs(app, saved) {
     { label: 'No, start a new session', desc: '/resume finds it later' },
   ], { quiet: true, fixed: true })
   if (!go?.yes) return
+  // said at once, drawn before the work starts: the screen is never blank while it opens (each step's
+  // time logged, to find what takes long)
+  const t0 = Date.now()
+  ui.notice(many ? `Opening ${open.length} tabs…` : 'Opening the session…', 0)
+  ui.render?.()
+  await new Promise((r) => setImmediate(r))
   // this tab takes the first one in this folder; the rest (and worktree ones) open as tabs
   const here = open.find((t) => !t.worktree) ?? null
   if (here) {
     await app.resume(here.chat)
     useModel(app, here) // after: resuming redraws the screen
   }
+  log('session', `continued "${here?.chat.title ?? ''}" in ${Date.now() - t0}ms (${app.chat.log?.length ?? 0} screen lines)`)
   const tabOf = new Map(here ? [[here, tabs.at]] : [])
   for (const t of open.filter((x) => x !== here)) {
     try {
@@ -1271,6 +1577,7 @@ async function continueTabs(app, saved) {
     }
   }
   tabs.show(tabOf.get(open.find((t) => t.i === saved?.at)) ?? tabs.list[0])
+  log('session', `${open.length} tab${open.length > 1 ? 's' : ''} open again in ${Date.now() - t0}ms`)
 }
 
 // A continued tab's own model, as it was (unless its provider is gone: then the current one).
@@ -1283,6 +1590,8 @@ function useModel(app, { session }) {
   app.cfg.session = ok
   app.s = null
 }
+
+const jobClock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 
 // The settings page (/settings): on while its dialog is (one at a time).
 let settingsPage = null
@@ -1314,7 +1623,7 @@ function applySettings(apps, cfg, what) {
     const { ui } = app
     const busy = Boolean(ui.busySince || app.working)
     const now = (fn) => (busy ? app.later.push(fn) : fn())
-    if (app.cfg !== cfg) for (const k of ['providers', 'provider', 'model', 'effort', 'theme', 'context', 'autoCompact', 'director', 'format', 'lsp', 'voice', 'rotation', 'statusBar', 'helpers', 'helpersAuto', 'replyStart', 'replyIdle', 'telegram', 'queue', 'mouse']) app.cfg[k] = cfg[k]
+    if (app.cfg !== cfg) for (const k of ['providers', 'provider', 'model', 'effort', 'theme', 'context', 'autoCompact', 'director', 'format', 'lsp', 'voice', 'rotation', 'statusBar', 'helpers', 'helpersAuto', 'replyStart', 'replyIdle', 'telegram', 'queue', 'mouse', 'permissionSwitches']) app.cfg[k] = cfg[k]
     // a model pinned in this CLI (/select_model) is a session choice: a model/order change on the
     // settings page leaves it alone (only /select_model auto here returns it to the list)
     if (what === 'model' && !app.cfg.session) {
@@ -1331,6 +1640,8 @@ function applySettings(apps, cfg, what) {
     }
     if (what === 'provider') app.lists = {} // its list switched on or off, a model added by name
     if (what === 'setting:permissions' && !ui.noUser) ui.setPermission(cfg.permissions) // -p and ACP keep the mode they were given (--permission-mode, the editor's)
+    if (what === 'setting:permissionSwitches' && !ui.noUser) ui.overrides = switchesFor(cfg, app.root)
+    if (what === 'setting:showThinking' && ui.toggleThinking) ui.toggleThinking(cfg.showThinking === false)
     if (what === 'setting:mouse') ui.setMouse(cfg.mouse !== false)
     if (what === 'setting:statusBar') ui.render?.() // the status bar's layout changed: redraw it now
     if (what === 'setting:effort' && app.s?.strat.thinking) app.s.client.effort = effortOf(cfg)
@@ -1528,7 +1839,7 @@ async function slash(app, line, working = false) {
       return ui.print(`${c.ok('✓')} ${c.muted(`reset: ${it.label.toLowerCase()}`)}${it.level === 'settings' ? '' : c.dim(' · add a provider on /settings')}`)
     }
     case 'settings': {
-      settingsPage ??= startSettings({ cfg, root: app.root, onLoginMcp: (name) => signInMcp(app, name, null), apply: (what) => applySettings(app.tabs ? app.tabs.list.map((t) => t.app) : [app], cfg, what) })
+      settingsPage ??= startSettings({ cfg, root: app.root, onLoginMcp: (name) => signInMcp(app, name, null), apply: (what) => applySettings(app.tabs ? app.tabs.list.map((t) => t.app) : [app], cfg, what), onFolder: (root) => (app.tabs ? app.tabs.list.map((t) => t.app) : [app]).filter((a) => a.root === root).forEach((a) => a.reloadFolder()) })
       const { url, local, close } = await settingsPage
       openBrowser(local)
       if (!ui.full) ui.print(`${c.info('↗')} ${c.bold('settings')} ${c.muted(overSsh ? 'open this link in a browser:' : 'opened in the browser:')}\n  ${c.faint(url)}`)
@@ -1600,6 +1911,7 @@ async function slash(app, line, working = false) {
       if (!app.chat.turns.length) return ui.print('Nothing to fork yet.')
       app.save()
       const was = app.chat.id
+      app.chat.log = ui.fullLog()
       app.setChat(forkChat(app.chat))
       app.save()
       return ui.print(c.dim(`forked: now in "${app.chat.name}"; the original (${was}) stays in /resume`))
@@ -1680,12 +1992,55 @@ async function slash(app, line, working = false) {
           ...r.parts.filter((p) => p.tokens).map((p) => row(p.name, p.tokens, p.note)),
           `  ${'room left'.padEnd(20)} ${kTokens(free).padStart(6)} ${c.faint(share(free).padStart(4))}  ${c.faint(`before it summarizes, at 85% (${kTokens(r.compactAt)}) — or moves to a model with more room`)}`,
           '',
+          c.bold('System prompt') + c.faint(`  ${kTokens(r.system.reduce((a, x) => a + x.tokens, 0))}`),
+          ...r.system.map((x) => row(x.name, x.tokens)),
+          '',
+          c.bold(`Tools (${r.tools.length})`) + c.faint(`  ${kTokens(r.tools.reduce((a, x) => a + x.tokens, 0))}`),
+          ...r.tools.slice(0, 8).map((x) => row(x.name, x.tokens)),
+          ...(r.tools.length > 8 ? [c.faint(`  ${r.tools.length - 8} more: ${kTokens(r.tools.slice(8).reduce((a, x) => a + x.tokens, 0))}`)] : []),
+          '',
           c.bold('Biggest pieces'),
           ...r.biggest.map((b) => `  ${kTokens(b.tokens).padStart(6)}  ${b.what} ${c.faint(b.ago ? `· ${b.ago} message${b.ago > 1 ? 's' : ''} ago` : '· the newest')}`),
           c.faint('  /compact summarizes it (add what to keep); older tool results become pointers to their files on their own'),
         ].join('\n'),
       )
       return
+    }
+    case 'permissions': {
+      // the level (a preset of the switches), or the switches one by one
+      const levels = PERMISSIONS.filter(([p]) => p !== 'plan').map(([p, d]) => ({ label: p === 'all' ? 'Everything' : p === 'commands' ? 'Edits only' : 'Ask first', desc: d, level: p, current: ui.permission === p }))
+      const top = await ui.pick('Permissions', [...levels, { label: 'Switches…', desc: 'ask or allow each kind of action on its own', switches: true }])
+      if (!top) return
+      if (top.level) {
+        ui.setPermission(top.level)
+        ui.overrides = {} // a level is the preset: its switches as they come
+        delete cfg.permissionSwitches
+        saveConfig(cfg)
+        fs.rmSync(switchesFile(app.root), { force: true })
+        return ui.print(`${c.ok('✓')} ${top.level}: ${c.faint('all switches as the level has them')}`)
+      }
+      const now = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, ui.overrides)
+      const items = SWITCHES.map(([k, d]) => ({ label: d, desc: k === 'outside' ? 'ticked: ask first (never written outside today)' : 'ticked: ask first; not ticked: just do it', key: k, checked: now[k] !== 'allow' && now[k] !== 'no' }))
+      const got = await ui.pick('Ask before…  (Space ticks, Enter saves)', items, { multi: true })
+      if (!got) return
+      const ticked = new Set(got.map((x) => x.key))
+      const next = {}
+      for (const [k] of SWITCHES) next[k] = k === 'outside' ? (ticked.has(k) ? (now.outside === 'allow' ? 'allow' : 'ask') : 'no') : ticked.has(k) ? 'ask' : 'allow'
+      const where = await ui.pick('Keep it…', [{ label: 'In this project', where: 'project' }, { label: 'Everywhere', where: 'global' }, { label: 'This session only', where: 'session' }])
+      if (!where) return
+      const base = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, {})
+      const changes = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== base[k])) // only what differs from the level
+      if (where.where === 'project') {
+        writeJson(switchesFile(app.root), { switches: changes })
+        outOfGit(path.dirname(switchesFile(app.root)), 'permissions.json') // your choice, not the project's
+      } else if (where.where === 'global') {
+        if (Object.keys(changes).length) cfg.permissionSwitches = changes
+        else delete cfg.permissionSwitches
+        saveConfig(cfg)
+        fs.rmSync(switchesFile(app.root), { force: true })
+      }
+      ui.overrides = where.where === 'session' ? changes : switchesFor(cfg, app.root)
+      return ui.print(`${c.ok('✓')} ${SWITCHES.map(([k]) => `${k} ${next[k] === 'allow' ? 'allowed' : next[k] === 'no' ? 'never' : 'asks'}`).join(' · ')} ${c.faint(`(${where.where === 'session' ? 'this session' : where.where === 'project' ? 'this project' : 'everywhere'})`)}`)
     }
     case 'cost': {
       const u = app.chat.usage
@@ -1794,6 +2149,8 @@ async function slash(app, line, working = false) {
         return ui.print(`${c.red('✗')} could not install: ${e.message}`)
       }
     }
+    case 'council':
+      return app.council(line.trim().replace(/^\/council\b/, '').trim())
     case 'btw':
       return app.btw(line.trim().replace(/^\/btw\b/, '').trim(), working)
     case 'voice': {
@@ -1806,6 +2163,26 @@ async function slash(app, line, working = false) {
       return ui.showPlan()
     case 'notifications':
       return askAlerts(app)
+    case 'workers':
+      return app.pickModel(args, working, 'workers')
+    case 'jobs':
+      return app.showJobs()
+    case 'mode': {
+      const was = app.orchestrating() ? 'orchestrator' : 'manual'
+      const v = await choose(ui, 'mode', args[0], 'How HeartCode works', was)
+      if (!v) return ui.print(c.dim('cancelled'))
+      app.mode = v
+      app.saveProjectModels()
+      app.s = null // the next message starts in this mode
+      return ui.print(c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message'))
+    }
+    case 'effort': {
+      const v = await choose(ui, 'effort', args[0], 'Thinking effort', app.cfg.effort ?? 'default')
+      if (!v) return ui.print(c.dim('cancelled'))
+      const said = app.applySetting('effort', v)
+      if (!app.s?.strat.thinking) return ui.print(c.dim(`${said} (${app.s?.client.model ?? 'this model'} doesn't think: it applies to the ones that do)`))
+      return ui.print(c.dim(said))
+    }
   }
   if (!['model_info', 'compact'].includes(cmd)) {
     app.skills = loadSkills(app.root) // edits to skill files apply right away
@@ -1923,6 +2300,9 @@ async function repl(app, f = {}) {
   ui.onEscape = stop
   // a command typed while it works: run now, beside the task, if it leaves the conversation alone
   ui.onPanel = () => app.toggleJobs() // Alt+B: the background commands' logs, side by side, live
+  ui.onJobs = () => app.showJobs() // Alt+O: the orchestrator's jobs
+  ui.sessionNumber = () => app.chat?.num // said when quitting a long session: how to get back to it
+  ui.jobNumbers = jobNumbers // a job's time · steps · tokens · cost, for its live line
   ui.onNow = (line) => {
     if (!RIGHT_AWAY.has(/^\/([\w-]+)/.exec(line)?.[1]) || !app.isCommand(line)) return false
     ownAsk
@@ -1934,6 +2314,7 @@ async function repl(app, f = {}) {
   ui.onWaiting = (question) => notify(cfg, 'waiting', `⏳ Waiting for an answer · ${path.basename(app.root)}\n${clip(question.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*›\s*$/, '').replace(/^\?\s*/, '').trim(), 1000)}`) // a question or a permission while it works (Telegram)
   ui.isCommand = (l) => app.isCommand(l)
   loadPrices().then(() => ui.render?.()) // models.dev: what each model can do, for the model lists
+  refreshInBackground() // the rankings, each a day old at most (what's kept is used meanwhile)
   ui.voiceConfig = () => ({ voice: cfg.voice, providers: cfg.providers })
   // Ctrl+C: stops what's running; clears the input if there's text; otherwise asks before quitting
   // (a second Ctrl+C within 2s quits, also when something is stuck).
@@ -2040,7 +2421,7 @@ async function repl(app, f = {}) {
       else rows.push([kd])
     }
     return [
-      `${c.brand('♥')} ${c.bright(c.bold('HeartCode'))} ${c.faint(VERSION)}  ${c.muted(width(where) > room ? '…' + where.slice(-(room - 1)) : where)}`,
+      `${c.brand('♥')} ${c.bright(c.bold('HeartCode'))} ${c.faint(VERSION)}  ${c.muted(width(where) > room - 12 ? '…' + where.slice(-(room - 13)) : where)}${app.chat?.num ? c.faint(`  · session #${app.chat.num}`) : ''}`,
       ...rows.map((row) => row.map(([k, d]) => `${c.muted(k)} ${c.faint(d)}`).join(c.ghost(' · '))),
       ...(rows.length ? [''] : []),
     ]
@@ -2055,11 +2436,12 @@ async function repl(app, f = {}) {
     if (last) await app.resume(last)
     else ui.notice('No earlier session in this folder to continue', 6000)
   }
-  if (f['resume-id']) await app.resume(loadChat(f['resume-id'], app.root))
+  if (f['resume-id']) await app.resume(chatInfo(f['resume-id'], app.root))
   else if (f.resume) await app.resume()
   if (f.model) useModel(app, f.model) // a continued tab's own model
   // models this folder picked earlier (/select_model): said, with the way back to your whole list
-  if (app.folderModels && cfg.session?.length) ui.notice(`This folder uses ${cfg.session.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the whole list again`, 10000) // not a message
+  if (app.orchestrating() && cfg.orchestrators?.length) ui.notice(`This folder's orchestrator: ${cfg.orchestrators.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the best of yours`, 10000)
+  else if (!app.orchestrating() && app.folderModels && cfg.session?.length) ui.notice(`This folder uses ${cfg.session.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the whole list again`, 10000) // not a message
   app.tabs?.onChange?.() // the conversation it opened with
   // a newer HeartCode: asked of npm in the background at every start and every hour after (one left
   // open for days still hears of it), said once per version and kept in the status bar
@@ -2126,7 +2508,7 @@ async function repl(app, f = {}) {
       if (mark) ui.unmark(mark, /^\S+/.exec(t)[0])
     } else {
       if (process.stdout.isTTY) process.stdout.write(`\x1b]0;● ${path.basename(app.root)} · HeartCode\x07`)
-      let ok = await runTask(app, t, ctl)
+      let ok = await runTask(app, ui.unpaste(t), ctl) // a paste goes to the model whole
       // plan mode: the plan is done; go ahead with it?
       while (ok && ui.permission === 'plan' && !ctl.signal.aborted) {
         const back = ui.beforePlan && ui.beforePlan !== 'plan' ? ui.beforePlan : 'all'
@@ -2161,10 +2543,12 @@ async function main() {
   // "--resume <id>" (as in Claude Code) vs a bare "--resume" (pick one): an id follows it
   const argv = process.argv.slice(2)
   const print = argv.includes('-p') || argv.includes('--print') // headless: an id after --resume is always an id
+  // --ask shell,web (the permission switches to ask about) is told from the older --ask (ask about everything) by what follows it
+  for (let i = 0; i < argv.length; i++) if (argv[i] === '--ask' && /^(edit|readonly|shell|web|mcp|outside)([,\s]+(edit|readonly|shell|web|mcp|outside))*$/.test(argv[i + 1] ?? '')) argv[i] = '--ask-for'
   for (let i = 0; i < argv.length; i++) if (argv[i] === '-w' || argv[i] === '--worktree') argv[i] = '--worktree=' // a name only as --worktree=name
   // an id: a saved session's, or (headless) shaped like one: HeartCode's (20261028091723-f44o) or a UUID
   const idShaped = (x) => /^\d{14}-[a-z0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)
-  for (let i = 0; i < argv.length; i++) if ((argv[i] === '--resume' || argv[i] === '-r') && /^[\w.-]{6,}$/.test(argv[i + 1] ?? '') && (loadChat(argv[i + 1]) || (print && idShaped(argv[i + 1])))) argv[i] = '--resume-id'
+  for (let i = 0; i < argv.length; i++) if ((argv[i] === '--resume' || argv[i] === '-r') && /^([\w.-]{6,}|#?\d{1,6})$/.test(argv[i + 1] ?? '') && (chatInfo(argv[i + 1]) || (print && idShaped(argv[i + 1])))) argv[i] = '--resume-id'
   const { values: f, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -2199,6 +2583,8 @@ async function main() {
       disallowedTools: { type: 'string', multiple: true },
       'disallowed-tools': { type: 'string', multiple: true },
       'permission-mode': { type: 'string' },
+      allow: { type: 'string' },
+      'ask-for': { type: 'string' }, // --ask shell: the permission switches to ask about (rewritten from --ask <list>)
       'dangerously-skip-permissions': { type: 'boolean' },
       'session-id': { type: 'string' },
       effort: { type: 'string' },
@@ -2207,6 +2593,8 @@ async function main() {
       logs: { type: 'string' },
       'max-retries': { type: 'string' },
       'max-turns': { type: 'string' },
+      orchestrate: { type: 'boolean' },
+      workflow: { type: 'boolean' }, // -p, --acp: HeartCode's own extras on (reviews, nudges, notes, checks…)
       all: { type: 'boolean' }, // heart models --all
       json: { type: 'boolean' }, // heart models --json
       'include-partial-messages': { type: 'boolean' }, // stream-json: the replies as they come (thinking too)
@@ -2217,6 +2605,12 @@ async function main() {
       version: { type: 'boolean', short: 'v' },
     },
   })
+  let runSwitches = {} // --allow edit,web --ask shell: for this run
+  try {
+    runSwitches = fromLists(f.allow, f['ask-for'])
+  } catch (e) {
+    throw new Error(`--allow/--ask: ${e.message}`)
+  }
   if (f.help) return console.log(HELP)
   if (f.version) return console.log(VERSION)
   if (f.context && !(Number(f.context) > 0)) throw new Error('--context must be a number of tokens')
@@ -2255,7 +2649,7 @@ async function main() {
     // the model given (-m, -u): saved as #1, not just for this run
     if (cfg.session?.length) [cfg.provider, cfg.model, cfg.session, cfg.pinned] = [cfg.session[0].provider, cfg.session[0].model, undefined, undefined]
     saveConfig(cfg)
-    console.log(c.dim(`saved to ${CONFIG_FILE}`))
+    ;(f.print ? console.error : console.log)(c.dim(`saved to ${CONFIG_FILE}`)) // -p: stdout is the answer only
   }
   const sub = ['models', 'providers', 'config', 'settings'].includes(positionals[0]) && positionals.length <= 2 ? positionals[0] : null
 
@@ -2279,12 +2673,13 @@ async function main() {
     const apps = []
     const makeApp = (root, ui, mcp) => {
       const app = new App({ ...structuredClone(cfg), ...(mcp && { mcp: { extra: [mcp] } }) }, ui, root)
+      if (!f.workflow) app.memory = null // an editor drives it: HeartCode's own notes are part of its workflow
       usePromptsFrom(app.root) // its .heartcode/prompts override the built-in sections (as newApp's)
       return apps[apps.push(app) - 1]
     }
     watchSettings(() => apps, cfg) // the settings page's changes, into every editor session
     trustAll.on = true // an editor: its own workspace trust decides
-    process.exit(await runAcp({ makeApp, version: VERSION, permission: f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : (cfg.permissions ?? 'ask') }))
+    process.exit(await runAcp({ makeApp, workflow: Boolean(f.workflow), version: VERSION, permission: f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : (cfg.permissions ?? 'ask') }))
   }
   const headless = f.print || f['output-format'] || f['input-format'] === 'stream-json'
   if (headless) trustAll.on = true // -p: the folder's own setup is used, as it is (whoever runs it chose the folder)
@@ -2297,6 +2692,11 @@ async function main() {
     ui.permission = f['dangerously-skip-permissions'] ? 'all' : f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : f.ask ? 'ask' : f.yes ? 'all' : (cfg.permissions ?? 'all')
     if (!headless) {
       ui.queueMode = cfg.queue ?? 'all'
+      ui.hideThinking = cfg.showThinking === false
+      ui.onThinking = (show) => {
+        cfg.showThinking = show
+        saveConfig(cfg)
+      }
       ui.onQueueMode = (mode) => {
         cfg.queue = mode
         saveConfig(cfg)
@@ -2307,6 +2707,7 @@ async function main() {
         saveConfig(cfg)
       }
     }
+    ui.overrides = { ...switchesFor(cfg, root), ...runSwitches }
     const app = new App(cfg, ui, root)
     usePromptsFrom(app.root) // its .heartcode/prompts override the built-in sections
     ui.suggest = (line, cursor) => app.suggest(line, cursor)
@@ -2319,7 +2720,7 @@ async function main() {
   let root = path.resolve(f.cwd ?? process.cwd())
   // a session of another folder (--resume <id> from anywhere): run in its project, where its files
   // are (what it changed is kept relative to it, and /rewind puts files back there)
-  const other = (f['resume-id'] || f['session-id']) && loadChat(f['resume-id'] || f['session-id'], root)
+  const other = (f['resume-id'] || f['session-id']) && chatInfo(f['resume-id'] || f['session-id'], root)
   if (other?.root && path.resolve(other.root) !== root) {
     if (!fs.existsSync(other.root)) throw new Error(`session ${other.id} was in ${other.root}, which is gone`)
     root = path.resolve(other.root)
@@ -2332,7 +2733,7 @@ async function main() {
   }
   // The full screen: in tabs (the first one is this folder; /tab and Alt+T open more).
   if (!headless && !sub && !positionals.length && process.stdin.isTTY && process.stdout.isTTY) {
-    if (f['resume-id'] && !loadChat(f['resume-id'], root)) throw new Error(`no session ${f['resume-id']}`)
+    if (f['resume-id'] && !chatInfo(f['resume-id'], root)) throw new Error(`no session ${f['resume-id']}`)
     const saved = readJson(TABS_FILE, {})[root] // before this run's first tab replaces it
     const asked = f.continue || f.resume || f['resume-id'] || f['session-id'] // a session was chosen already
     const tabs = new Tabs((tab, o) => {
@@ -2371,15 +2772,16 @@ async function main() {
   if (sub === 'models') return await app.listModels(positionals[1] ?? '', { all: f.all, json: f.json }), ui.close()
   if (f['no-memory']) app.memory = null
   const ownSystem = f['system-prompt'] ?? (f['system-prompt-file'] && fs.readFileSync(f['system-prompt-file'], 'utf8'))
-  if (ownSystem) app.memory = null // HeartCode's notes and lessons are its own workflow: off
-  const chat = f['resume-id'] ? loadChat(f['resume-id'], app.root) : f.continue && headless ? listChats(app.root)[0] : f['session-id'] ? (loadChat(f['session-id'], app.root) ?? { ...newChat(app.root), id: f['session-id'] }) : null
+  if (headless && !f.workflow) app.memory = null // HeartCode's notes and lessons are its own workflow: off for a program driving it
+  const chat = f['resume-id'] ? loadChat(f['resume-id'], app.root) : f.continue && headless ? loadChat(listChats(app.root)[0]?.id, app.root) : f['session-id'] ? (loadChat(f['session-id'], app.root) ?? { ...newChat(app.root), id: f['session-id'] }) : null
   if (f['resume-id'] && !chat) throw new Error(`no session ${f['resume-id']}`)
   if (chat && (headless || !f['resume-id'])) app.setChat(chat) // interactive: resumed below, with its transcript
   if (headless || positionals.length) watchSettings(() => [app], cfg) // an app's run takes the settings page's changes too
   if (headless) {
     app.allowTools = [...(f.allowedTools ?? []), ...(f['allowed-tools'] ?? [])]
     app.denyTools = [...(f.disallowedTools ?? []), ...(f['disallowed-tools'] ?? [])]
-    const code = await runHeadless(app, { prompt: positionals.join(' '), input: f['input-format'], output: f['output-format'], appendSystem: f['append-system-prompt'], ownSystem, partial: f['include-partial-messages'] })
+    app.orchestrate = Boolean(f.orchestrate)
+    const code = await runHeadless(app, { prompt: positionals.join(' '), input: f['input-format'], output: f['output-format'], appendSystem: f['append-system-prompt'], ownSystem, workflow: f.workflow, partial: f['include-partial-messages'] })
     if (wt && worktreeState(wt).empty) removeWorktree(wt) // else kept, for the caller to merge (its path is in the log)
     process.exit(code) // MCP servers are stopped by the exit hooks
   }
@@ -2410,11 +2812,12 @@ process.on('uncaughtException', (e) => {
   process.exit(1)
 })
 // Killed from outside (kill, closing the tab): give the terminal back as it was first.
-for (const sig of ['SIGTERM', 'SIGHUP']) {
+for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) {
   process.on(sig, () => {
+    if (ignoreSignal(sig)) return log('exit', `got ${sig} while a command runs: ignored (a second one within 5 seconds ends HeartCode)`)
     log('exit', `got ${sig}`)
     activeUI?.close()
-    process.exit(128 + (sig === 'SIGTERM' ? 15 : 1))
+    process.exit(128 + { SIGTERM: 15, SIGHUP: 1, SIGINT: 2 }[sig])
   })
 }
 process.on('unhandledRejection', (e) => log('crash', 'unhandled rejection:', e?.stack ?? e))

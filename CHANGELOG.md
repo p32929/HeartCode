@@ -2,6 +2,669 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.236 (2026-12-17)
+
+- **/rewind in a long session is quick again** (0.1.235 made it read the whole log first): from the pick to a working
+  input 14 s before on a real session of 604 MB (91 MB of screen lines, 127 MB of old conversations, 410 MB of branches),
+  now 0.2 s (a session of 142,000 screen lines: 0.5 s, now 0.2 s). What was slow: the whole log was read, the branch
+  kept for /tree was a full copy of everything (log and old conversations read and cloned), every earlier branch was
+  read to compare with it, and the old conversations were all read for the cut.
+  - The message list comes from the messages' marks, as before; the cut reads only the log part it ends in. The parts
+    before stay unread and keep the parts they were saved as.
+  - The branch shares the log and the old conversations with the session, not a copy: its log is kept as references to
+    the same parts. A new branch is added beside branches not read yet (/tree reads them); the save writes the new branch
+    only, no untouched part.
+  - Old conversations (for /rewind past a compaction) are read one at a time, when their fields are asked for.
+  - Restoring a snapshot no longer scans the folder a second time after the checkout.
+
+## 0.1.235 (2026-12-17)
+
+- **Resuming a long session no longer waits for the whole conversation.** The screen is up at once ("Opening the
+  session…") and the input answers about 100 ms after it: a real session of 91 MB of screen lines, 127 MB of compacted
+  conversations and 410 MB of branches took 18.5 s to its first screen and now 0.3 s to a typed key (142,000 screen
+  lines: 1.0 s before, 0.3 s now). What was slow: the session was read and parsed 4 times (checking the id, its folder,
+  the id again, then for real), all of it parts included (the screen's log, every compaction's old conversation, every
+  branch), every line of it wrapped for the screen, every message counted for the status bar, and every frame went over
+  all the rows again.
+  - The session file is read once. The older parts of the screen's log (they were already saved in parts of 2000 lines) are
+    read when the screen gets to them (PgUp, the wheel, Alt+Shift+Up, Alt+, Alt+.), the next one beside the work; the
+    snapshots kept for /rewind and the branches kept for /tree when one of them is asked for. A save writes none of them
+    again, and sweeps nothing while the branches are unread.
+  - Only the end of the conversation is wrapped and drawn; an unread part is one blank row a line, so the scroll keeps its
+    place. A frame wraps again only from the first line that changed on (a key typed in 100,000 lines costs what it does in
+    10), copying and Alt+H work as before.
+  - The status bar's `ctx` for a resumed conversation is counted in the background, a few milliseconds at a time.
+  - /resume, `--continue` and "Continue the last session?" list sessions from a small `meta.json` beside them (title, time,
+    messages; each entry checked against the file's size and time) instead of reading every session in the folder. They
+    also opened the session as listed, with its parts still unread: a session of more than 2000 screen lines crashed
+    `--continue`. They now read it first.
+
+## 0.1.234 (2026-12-17)
+
+- **The model declines to give out provider API keys** in the interactive CLI, even when asked: one line in its
+  rules (the keys were already hidden from everything it reads). Headless runs are unchanged.
+
+## 0.1.233 (2026-12-17)
+
+- **Headless is a tool layer** (`heart -p`, `--acp`): one switch on the session, `s.workflow` (true in the full screen,
+  false for a program driving HeartCode unless it passes the new `--workflow` flag). Off by default there: plan first,
+  every "not done" nudge, the reviewer, the type check and language-server errors after an edit, the UI look and dev
+  server, stuck notes and handover (model fallback on errors stays), the `council`, `brief`, `guide` and `memory` tools,
+  `more_tools` trimming, the project map, conventions, check commands, install and cutoff rules, the guides (working
+  example rule), docs lookup, memory notes, research saving, wrap-up, how-to skills, corrections, lessons, read-ahead.
+  On: the tools themselves (also `browser` and `handoff`, now with `--system-prompt` too), model fallback and rotation,
+  compaction, cache marks, tool-call repair, the kill guard, secrets, permissions, guided mode, cut-off continuation.
+- **Identity**: the model is never told "You are HeartCode" in a headless run. Without `--system-prompt`: a neutral base
+  ("You work through HeartCode, a tool layer…") then the caller's `--append-system-prompt`. With `--system-prompt`: the
+  caller's text, then one line that its tools come through HeartCode. `--workflow` gives HeartCode's own prompt back.
+  Guided mode (no tool calls) says the same.
+- Stream: the `retry` event names the model (`provider/model`). Nothing else changed.
+- SKILL.md: headless as a tool layer, the identity lines, a table of what `--workflow` adds, the stream additions.
+- Tests: the prompt never says "You are HeartCode" and has the tool-layer line; `--system-prompt` starts with the caller's
+  text plus the one line; an edit-and-done run sends no review, nudge or wrap-up request (with `--workflow` they happen);
+  the stream's old fields plus `provider/model`. Tests that relied on extras in headless now pass `--workflow`.
+
+## 0.1.232 (2026-12-17)
+
+- **SKILL.md brought up to date** (for other programs and AI agents that run `heart -p`): what changed since 0.1.130, each
+  statement checked against the code: failures only order models (no 12-hour skip), the image test's hour, compaction
+  and its `compact` event, permission switches (`--allow`, `--ask`, `set_permission_switches`), normal vs orchestrator
+  mode, the `job_*` events, `files_changed`, the model's tools, HeartCode's own checks, and a "What a caller can't do" section.
+- **Who did what in the stream**: the `init` line says the `mode` (`normal` or `orchestrator`). Every `assistant` and
+  tool-result line, and the `status`, `stuck`, `compact`, `model_switch`, `helper`, `review` and `job_*` events, carry
+  the `role` of the model they are from (`main`, `orchestrator`, `helper`, `worker`, `reviewer`). Every other request to
+  a model (review, council, handoff, plan comparison, compaction summaries, wrap-up, lessons, corrections, the watch on a
+  worker) is a `side_request` event with its `model`, `role` (`reviewer`, `council`, `handoff`, `judge`, `chore:<purpose>`),
+  `ok`, `ms` and tokens. `job_step` names the model as `provider/model`. The job the orchestrator does itself says
+  `role: "orchestrator"`.
+- **Fix**: HeartCode's own type check after an edit and the dev server it starts to look at a UI change ran whatever the
+  permission said. Headless they now run only where other commands are allowed (`--ask shell` declines them), and the
+  type check is off with `--system-prompt`.
+- Fix: the init line's `tools` no longer lists `ask_user` (not offered headless); `--save` with `-p` says "saved to"
+  on stderr, not stdout (stdout is the answer only).
+- Tests: who-did-what in both modes (init mode, roles, `side_request`, `modelUsage` covers every model the fake saw),
+  and the type check under `--ask shell`.
+
+## 0.1.231 (2026-12-17)
+
+- **No excuses: a failed test, a bad record or a rate limit never takes a model out**: they only put it later in
+  the order. The orchestrator's workers, the council, chores and the rotation (also after a failed request) use
+  such a model when it is the only one or the better ones failed too. The 12-hour window of a failed test is gone
+  (the settings page shows the result as information only).
+- **A real success clears a failed test** at once: the model counts as working again.
+- **The orchestrator never stops for lack of workers**: when none can take a job, or all failed it, it does the job
+  itself with its own tools (the card says "done by the orchestrator").
+- Prompt: never stop to ask the user to change settings, restart HeartCode or pick models; only a decision that is
+  really theirs is asked.
+
+## 0.1.230 (2026-12-17)
+
+- **Fix: scrolling no longer types `[<32;30;41M` or `[200~` into the input**: a key sequence cut anywhere between
+  reads (even just its ESC) waits for the rest; a mouse report or paste mark that lost its ESC is put right, and a
+  mouse report that never completes is dropped.
+
+## 0.1.229 (2026-12-17)
+
+- **A request refused as too long no longer fails the task**: HeartCode compacts the conversation for the limit the
+  provider names (or the model's window) and sends it again ("Conversation too long for <model>: compacted,
+  retrying"; headless: a `compact` event). Still too long: compacted harder, then trimmed without a model (old
+  tool output, old turns).
+- **A conversation too big for one summary request is summarized in parts**: cut at whole turns, the parts
+  summarized at the same time on your cheaper models, the part summaries merged (in rounds when they're still too
+  big). A part that fails goes to the next model, is split smaller, or is stood in for by the user's lines: compacting
+  never fails the task. The latest turns stay word for word when they fit.
+
+## 0.1.228 (2026-12-17)
+
+- **Fixed: a `pkill` or `killall` the model ran could close your terminal.** HeartCode's guard scripts (which
+  keep HeartCode and the programs it runs in out of a kill) reused one shell variable in two loops; the guard's
+  check overwrote the target with the last protected process (your terminal app), and that got the signal.
+- **HeartCode is never stopped by a command it runs**: a command that would stop HeartCode, a language or MCP
+  server it relies on, another HeartCode or the shell and terminal above them (`pkill node`, `killall node`,
+  `lsof -ti:PORT | xargs kill`, which lists a port's clients too, `kill 0`, `kill $PPID`, `fuser -k`,
+  taskkill, Stop-Process) isn't run, and the model is told the safe way (`lsof -ti:PORT -sTCP:LISTEN`, the
+  exact PID). A SIGTERM from a command's script while it runs is ignored once (twice in 5 seconds is meant).
+- Tests never send a real signal from a model's command (HEART_KILL_BIN: a recorder), and the kill tests can
+  only reach their own processes.
+
+## 0.1.227 (2026-12-17)
+
+- **Tests never call a real model**: a scripted fake AI server (`test/fake.mjs`, OpenAI-compatible: streaming with
+  thinking, tool calls, usage with cached tokens, errors of every kind, a hang, a cut stream, per-model scripts)
+  answers every model test, and records what HeartCode sent, so the tests check prompts, tools and system prompt
+  parts directly. The free providers are only a saved list now (`test/free_apis.txt`). The test files run at the
+  same time, each in its own sandbox: the whole suite takes about a minute (it took about an hour). New tests: the
+  error paths (429/5xx/401/402/403/404, unsupported parameters learned as quirks, a context limit, a hang, a reset,
+  cut and malformed streams, empty replies, chains of failing models, errors in helpers), the TUI during errors,
+  and "I can't" (sent back once; asked before installing; No means nothing ran).
+- Two test-only settings: `HEART_RETRY_SCALE` (the waits between retries times this) and `HEART_REPLY_START` /
+  `HEART_REPLY_IDLE` (the give-up and stalled times in seconds, fractions allowed).
+
+## 0.1.226 (2026-12-17)
+
+- **"I can't" is not an answer**: for a job there's no tool for (a desktop app, video, OCR, a file conversion),
+  the model searches how it's done on this OS, picks the tool by the install rules (uv, brew, winget…) and asks
+  you before installing it (what, the command, any permission like Accessibility). An answer that says it can't,
+  with no web search this message, is sent back once to look first. Headless: installs if commands are allowed,
+  else says what's needed. What it figured out can become a skill.
+
+## 0.1.225 (2026-12-17)
+
+- **Alt+H on a resumed session**: the thinking of a resumed session (`--continue`, `--resume`, `/resume`) collapses too (the marks are saved with the conversation); sessions saved before 0.1.224 have none.
+
+## 0.1.224 (2026-12-17)
+
+- **Alt+H shows or hides all the thinking**: one key collapses every thinking block, past and future, to one line (`✻ thinking (12 lines hidden · Alt+H)`) and shows them all again at once; the choice is saved (settings page, General: "Show the model's thinking"). Inline (not full screen) a hidden block is not printed any more, one line says so.
+
+## 0.1.223 (2026-12-17)
+
+- **Fixes**: the project map is there for the first message (a headless run or the first message of a session): the map build starts with the session, and the first request waits for it at most 0.6 s (it takes 100-250 ms; nothing waits when it is ready). And "your answer names files that aren't in the project" is said once a message: an answer like "I could not create made.txt" named the file again and again, so a declined command sent the model round 30 times.
+
+## 0.1.222 (2026-12-16)
+
+- **/council, and a model that marks itself unsure asks the council (46)**: `/council <question>` sends the question, with the conversation so far, to your best-ranked models at once (the two best of your other models, then the one in use; one that failed its test or most of its work, or is down, is left out; at most 2 tries each, so a model that is down isn't waited for). The requests go out in parallel, then the first that answered compares them in a few lines (where they agree, where they differ, which is likeliest right, what is uncertain), and the answers follow, under a `council` bar. Nothing goes into the conversation. The same is a `council` tool for the model: when it marks itself unsure about something that matters and can't settle it by looking (a real decision, a bug it can't explain, a claim it can't check) it calls it with the question, and gets the comparison and the answers back; the step shows who answered. The tool is there only for the main agent when you have other models (not in a helper, not when a single model is pinned), so it costs nothing otherwise. Logged as `[council]`; the requests are in the requests log with the purpose `council`.
+
+## 0.1.221 (2026-12-16)
+
+- **A task that took figuring out is saved as a skill (45)**: after the answer, when a task got done but needed real figuring out (it got stuck on a step and got out, was handed to another model, or fixed a failing command twice or more), a cheap model of your list (the chore model of 36) is asked whether there is a reusable how-to in it. If so it writes a skill: the steps that worked, in order, and the traps; HeartCode saves it as `.heartcode/skills/<name>.md` (this project) or `~/.heart/skills/<name>.md` (a tool or way of working anywhere), `use: both` (you type `/<name>`, or the model loads it when a task matches), and tells you in the conversation: `skill  saved /name (this project): when to use it`. The model may answer NONE (a one-off, or covered by a skill you have); a skill with that name is never overwritten, and the file says it can be edited or deleted. It runs in the wrap-up beside what you do next, so the answer comes at the same time as before; a task that went smoothly or failed asks for nothing. Logged as `[skillsave]`.
+
+## 0.1.220 (2026-12-16)
+
+- **Your design theme goes with UI tasks (33)**: put your theme (a CSS file, like a tweakcn theme: `:root`, `.dark`, `@theme inline`) in `~/.heart/design-theme.css` for every project, or `.heartcode/design-theme.css` in one (it wins), or edit the global one on the settings page (Files). When a message is about a UI (a page, screen, component, layout, button, form, Tailwind, React, Flutter, design, styling…), the theme is added to it, once a conversation (again when the file changes), with the rule to build with its variables: its colors, fonts, radius and shadows. Any other message gets nothing, and nothing is sent without a file. Not in helpers. Added time: a regex test per message (microseconds) and, for a UI message, reading the file once a conversation (about 0.1 ms); nothing waits on a request.
+
+## 0.1.219 (2026-12-16)
+
+- **A brief before building something new (32)**: when you ask for something new (an app, a site, a feature of some size) and don't say to just build it, the model calls the new `brief` tool with a short brief (what it is, what it does, how it looks or is used, the stack, what is left out). You see it in a picker: **Build it** (Enter) or **Change it** (type what to change; the model rewrites the brief and asks again). Esc, or no answer in 30 seconds, goes on as written. It is a tool call, so it adds no time before the first request, and nothing is sent when the task isn't something new. The tool exists only in a person's session: not headless (`-p`), not in a helper, not with `--system-prompt`; in headless mode the model decides as before. The orchestrator shows the brief before it starts its jobs. The first file change without a plan also reminds a model that forgot it. Logged as `[brief]`.
+
+## 0.1.218 (2026-12-16)
+
+- **Files are read ahead while the model thinks (35)**: when a message starts, beside the request (queued after it is on its way, never awaited), HeartCode picks the files it most likely needs: the files changed so far in the chat, and the files whose path words (3 points each) or declared names from the project map (2 points each) match the words of your request, 10 at most, up to 256 KB each. They are read (list, stat and read, with promises) into the session's file cache, the one the snapshot after a command uses too. `read_file` takes the text from there when the file is unchanged (same modified time and size), else from the disk as before. Measured on this repo: the call costs 2.6 ms on the event loop, the background work 25 ms for 9 files, and `read_file` of an 8 KB file takes 0.1 ms from the disk and 0.1 ms from the cache: on a local disk the gain is small (the operating system's cache already holds a file just read); it shows where reads are slow (a network drive, an antivirus scan on Windows) and in the snapshot after a command. Logged as `[ahead] N files read ahead`.
+
+## 0.1.217 (2026-12-16)
+
+- **Chores go to a cheap, fast model (36)**: the summary when the conversation is compacted (and a branch's summary), the lesson after a fixed mistake, the notes written after a task, tidying the memory, saving a correction (31) and learning the conventions (24) are sent to the cheapest, then fastest, of your other models, not the one doing your work. It must have room for the request (for a summary: the conversation to be summarized), call tools when the chore needs them, and not have failed its test or most of its work. It tries up to three in turn, then this model; one that fails is left out for the rest of the session, and a chore that fails everywhere is logged and skipped, never stopping your work. (The findings the working model writes down before a compaction stay on it: they come from its own reasoning. Session titles, commit messages and search queries don't use a model in HeartCode today, so there was nothing to move.) Added time per message: none; the compaction is shorter to wait for when the cheap model is the faster one. Real run: with the first candidate down, the compaction summary was written by the next one.
+- **Fixed: no lesson was ever saved after a fixed mistake**: since 0.1.72 a line that splits the model's two-line reply was missing, so every lesson ended in a swallowed error and nothing was written to memory. It is back, with a test.
+
+## 0.1.216 (2026-12-16)
+
+- **The project's conventions are learned, and you can edit them (24)**: a few seconds after a session's first message, in the background, a cheap model reads a sample of the project (the manifest and config files, up to 10 source files from different folders, a test or two; their first lines) and writes `.heartcode/conventions.md`: naming, errors, tests, layout, libraries, style (under 35 lines). A line says so (`conventions  wrote .heartcode/conventions.md from 41 code files; edit it freely`). From the next session on it is in the system prompt ("follow them in new code") and is read once per session. First sessions never wait for it, and a project with fewer than 5 code files, a program's run (`-p`), a helper or a folder in `--temp` learns nothing. The file is yours: its first line holds the number of code files and a fingerprint of what HeartCode wrote. Unedited, it is written again when the project changed a lot (30% or 10 files more or fewer); edited, it is never overwritten: the fresh version goes to `conventions.new.md` beside it, with a line saying so; with that first line removed it is your own file and left alone. The chore model: the cheapest, then fastest, of your other models in turn (up to 3, skipping ones that failed their test or most of their work), then this one, so one that is down does not stop it. Added time per message: none (the text is read once; the system prompt build stays 0.2 ms).
+
+## 0.1.215 (2026-12-16)
+
+- **Each model's strengths, from its real results (28)**: the track record (`records.json`) now keeps each model's results per kind of job the orchestrator gives (code, bugfix, ui, review, research, shell, data, writing, other), next to the category it kept before. When the orchestrator picks a model for a job, inside the level it is picking from, the models that have proven themselves at that kind (3 or more recent results, 60% or better) come first, best first; then the ones with no or little record, in the order of the rankings; then the ones that do badly at it (under 30%). Your own results come before the rankings, as the plan says, and the rankings still decide everything else. The settings page shows it on Your models: a small `★ ui` tag next to a model that is strong at a kind (3 or more results at 80% or better), and its hover text lists every kind with its percentage and number of results ("Strengths from its results: ui 100% (4) · code 97% (3)"). Merged with the other records on import. Added time: under 1 ms for a job's pick.
+
+## 0.1.214 (2026-12-16)
+
+- **Your corrections become memory (31)**: when you write a message after an answer and it holds a correction or a rule for working with you ("no, we use pnpm here", "always run the linter", "don't use tabs"), it is saved as a project memory (or a global one when it isn't about this project), and a line says so: `memory  saved: Use pnpm, not npm, in this project. (this project)`. Which messages are corrections is decided by a cheap model (the cheapest, then fastest, of your other models; this one if none), asked beside the work: it starts with your message and is never waited for (a headless run waits for it at the end, with the wrap-up). Only a message with a word like no, not, don't, never, always, instead, wrong, should, actually is asked about at all (so most messages cost no request). A request, a question or a one-off fix of the last answer is not saved; the same rule isn't saved twice. Added time: none per message; one small request in the background.
+- **A cheap model for chores (36, first part)**: the lesson after a fixed mistake, the memory notes after a task, tidying the memory, the summary of a branch, and the summary when the conversation is compacted now go to the cheapest, then fastest, of your other models that has room for them (free ones first; for the summary it must hold the conversation to be summarized), instead of the model doing the work. This model does it when none fits or the other can't be reached.
+
+## 0.1.213 (2026-12-16)
+
+- **Fewer tools for small models (30)**: a model whose level in the rankings is "small" for agentic work (the same levels the orchestrator uses; a model the rankings don't know is placed by its name) is sent the core tools only (read, search, list files, edit, write, run command, todo, ask) and a `more_tools` tool whose description lists the others in one line each; calling it with names (`["browser"]`) turns them on for the rest of the session. A bigger model gets everything as before. The level is asked once per model. Measured: the tool list is 6,300 characters instead of 10,900 (about 1,100 tokens saved on every request, more with MCP servers or skills). Added time: under 0.1 ms per step.
+
+## 0.1.212 (2026-12-16)
+
+- **Stuck is noticed: a note, a new approach, then the next model (29)**: the same error 3 times (paths and numbers ignored), the same lines of a file edited back and forth (an edit puts back text an earlier edit took out, 3 times), or 8 calls in a row that found nothing new (an answer already had, or a failure). The first sign adds a note to the tool result: write "Tried:" and "Know:" and change the approach completely. The next sign after it hands over to the next model in your list (the existing handover), with the model's own note in the message the next model gets (else a line of what was seen). The old limits (5 identical calls, 8 failed commands, 10 repeats) hand over as before. Added time: under 0.1 ms per tool result.
+
+## 0.1.211 (2026-12-16)
+
+- **The app is run and looked at after a UI change (22)**: when a UI file (`.jsx .tsx .vue .svelte .astro .html .css .scss`) is edited in a project whose package.json has a `dev`, `start` or `serve` script (run with the project's own package manager) and a Chrome, Chromium or Edge is found, the dev server starts right then, in the background (its own job, stopped when the message ends; the address it prints is used, no fixed port). Before "done", the browser tool opens the changed page (a route the request names, like `/shop`, else the root), reads the console, takes a screenshot, and a model that can see compares it with the request: your other models that can, the cheapest and fastest first, then this one. Only a problem goes back to the model (console errors, or what the screen shows wrong), once a message; a match says nothing. Not run without a dev script, without a browser or in plan mode. Added time: none until "done"; then about 3 s (the browser's start) plus one small vision request.
+- **A smoke test of the real flow after building a feature (34)**: a message that made new code files (a new function, or two files) and touched no test is asked once to add one end-to-end test of how the user will really use it, and keep it in the project: a command line run with real input and its output checked, or for a page a click-through (done once now with the browser tool, then kept as a test or script). Not for bug fixes; not when the tests nudge (27) already fired. Added time: none.
+
+## 0.1.210 (2026-12-16)
+
+- **The reviewer starts early, and only for real changes (20)**: a change under about 20 lines (added plus removed) is no longer sent to another model; its own checks do. A bigger one is reviewed by one of your other models, picked as: the ones ticked for Code & logic first, then a different family than the model that wrote the change (the name before its first `-`), then the cheapest, then the fastest, never one without tool calls; this model last if no other works. The review now starts while the model writes its final answer (its first words show that its changes are in), so it runs beside it instead of after it; if nothing changed since, its verdict is used and no second request is made. Findings still go back once. Added time per message: none (the early request runs beside the model; a model that goes on with more calls instead leaves it unused).
+- **A plan with acceptance criteria (19)**: the todo tool takes a `criteria` line per step ("how I'll know it's met"). A plan of 4 or more steps with criteria, and files changed: before "done" the model gets the list once and answers each criterion with met (and the proof) or not met, then does what is missing. Smaller plans and plans without criteria: nothing is asked. Added time: none.
+
+## 0.1.209 (2026-12-16)
+
+- **The model checks its own work (Batch C, part 1)**, each only when its condition is met:
+  - **Type errors after an edit (23)**: the project's own checker runs on the file just edited, found from its files: `tsc` with the project's tsconfig (incremental, its build info in the temp folder), `cargo check`, `go vet`, `pyright` or `mypy` when installed. Only the errors in the files edited this message come back, in the edit's result next to the parse check. Not waited for more than 1.5 s: a slower check comes with the next tool result, or before "done". Skipped when a language server already answered for that file. Measured: go vet 2.9 s cold, tsc 2.2 s the first time and 0.6 s after (incremental); nothing is added to an edit unless a checker is found.
+  - **A helper like it exists (25)**: a new top-level function whose name is close to one in another file (the same words, from the project map: `parseUserDates` and `parseUserDate`) gets a note in the edit's result. 1 ms.
+  - **A cleanup check before "done" (26)**: debug prints, commented-out code, a TODO or unused import the model added, and lock files or build output changed without the request naming them. Sent back once, only when something was found; 2 ms.
+  - **Tests for new code (27)**: in a project that has tests, a new function or a bug fix with no test file touched: asked once (it may say why none is needed).
+  - **Reproduce first (21)**: for a message that looks like a bug fix, the first edit before anything was run gets a note to run the failing command or test first (the code guide says it too). Once a message.
+  Added time per message: none; per edit: 7 ms for a big file's new-function scan, up to 1.5 s only when a type checker exists and is slow.
+
+## 0.1.208 (2026-12-16)
+
+- **Faster per message, nothing waits on git or the project map any more**: the system prompt's build took 150-630 ms
+  the first time and 33-57 ms for every message after that. The cost was git (the root folder list, the project
+  map's file list, the file lists before and after a message) and reading every file for the map. Now: the project map
+  is built beside the work (git runs in the background) and the last one is used, so a message never waits for it (a
+  first message that comes before the map is ready goes without it); the root list is kept while the folder and its
+  .gitignore are unchanged; the system prompt's parts are built 100 ms after the start, while you are still typing;
+  the files summary's "before" list and the /rewind snapshot are taken beside the first request (a tool call waits
+  for the snapshot, nothing changes before it); `@`-files are looked up only when the message looks like it names a
+  file; Hex's "can it transcribe" question no longer blocks the first screen. Per message after the first: 34 ms -> 0.1
+  ms; startup 380 -> 260-310 ms; HeartCode's own part of a headless run 400-1500 -> 250-270 ms. The speed test's
+  limits are tightened to match.
+
+## 0.1.207 (2026-12-16)
+
+- **A browser tool, no packages**: `browser` drives a real headless Chrome, Chromium or Edge over the DevTools
+  protocol (Node's own WebSocket, Node 22+), the code a page check already used, now kept open between calls.
+  Actions: open (a web address, localhost, or a file in the project, served from the project folder), click (by
+  its text or a selector), type (into a selector or the focused field, submit presses Enter), read (the page's
+  text), screenshot (saved; shown to a model that sees images, else described through your models that can, or
+  the handoff tool), console (errors the page logged, exceptions, failed requests), wait (for text or a
+  selector), close. Port 0, its own temp profile (deleted), killed by its PID when the task ends, after 5
+  minutes unused, or when HeartCode exits; never port 9333 and never your own browser. No Chrome found: the tool
+  says so and how to install one. Hidden in plan mode. Added time: none unless used (opening takes about 2 s);
+  the tool's description adds about 200 tokens to each request's tool list.
+
+## 0.1.206 (2026-12-16)
+
+- **Installing the tool a task needs**: the system prompt now has a short rule (about 170 tokens) for when a
+  command or tool is missing: check it isn't there, install it with the safe installer for this machine, say so,
+  carry on. It names the installers found on this machine's PATH (looked for once per run, about 3 ms), and says:
+  Python with uv (`uv add`, `uv pip install` in a venv, `uv tool install`), never a bare pip into the system
+  Python; Node with the project's own manager (from its lock file: pnpm, yarn, bun or npm); macOS brew; Linux the
+  distro's manager or a user-level install; Windows winget or scoop; look the exact command up; note each install
+  in memory so it isn't repeated. It runs under the existing "run any command" permission. The model picks the
+  tool; nothing is installed by HeartCode itself. Added time: none per message beyond building those lines
+  (the later prompt build stays about the same).
+
+## 0.1.205 (2026-12-16)
+
+- **A step this model can't do goes to one of your models that can**: the image-description handover now covers
+  every ability, from models.dev: seeing images, hearing audio, making images, thinking hard (a reasoning
+  model), and reading far more text than the model's window (a 1.5x bigger one). A new `handoff` tool is there
+  only when the answering model lacks an ability and one of your other models has it; the step goes to the
+  best-ranked of those (the next one when it fails), its answer comes back as the result, and the conversation
+  shows who did it ("reasoning: model thought it through"). Images the user attaches for a model that can't see
+  use the same path. Made images are saved to a new file in the project. models.dev's audio and image-output
+  data are read now (the list is fetched again once). Added time: none per message (the tool list check is
+  under 0.1 ms for a team of 20; nothing runs unless the tool is called).
+
+## 0.1.204 (2026-12-16)
+
+- **Speed baseline** (`npm test -- --only speed`, test/4-speed.test.mjs): times HeartCode's own work on this repo,
+  prints it, and fails only on a clear regression (limits 4 to 100 times today's numbers). Measured: the system
+  prompt (all parts, repo map included) 400 ms the first time in a session and 52 ms a later build; the checks
+  after an edit 0.2 ms (docs import scan) and 90 ms (parse check, mostly starting node); startup until the
+  header is drawn 550 ms; a headless "Reply with just OK": about 600 ms of HeartCode's own time (process start,
+  config, prompt, exit) next to the model's own (read from the request log). Tests only, nothing changes for
+  a user.
+
+## 0.1.203 (2026-12-16)
+
+- **Try it before writing it**: the code guide says that a call it isn't sure about is tried first in a scratch
+  file in a temp folder outside the project (run there, the folder deleted afterwards), then written into the
+  project. A prompt rule on run_command and the shell it already has, so nothing new runs. Added time: none
+  (about 40 tokens, once per conversation).
+
+## 0.1.202 (2026-12-16)
+
+- **Find a working example first**: the code guide (sent with the first plan or change) says that for a library
+  or API new to this project, real working usage comes before writing: the package's own examples or tests, the
+  docs' sample, or real code on GitHub. The docs note of a new package (0.1.200) also points to where its
+  examples are. Added time: none (about 55 tokens, once per conversation).
+
+## 0.1.201 (2026-12-16)
+
+- **The same error twice: search its exact message**: when a failed command prints the same error again (same
+  message, ignoring paths, line numbers and counts), its result says to web_search that exact message in quotes
+  and read the top issues and answers before another fix. Once per error. Added time: under 0.1 ms per failed
+  command (one line read and cleaned); a search happens only when stuck.
+
+## 0.1.200 (2026-12-16)
+
+- **Docs for the exact installed version, found by itself**: the first time code uses a package that's new to
+  the project (an import in a file it wrote or changed: npm, Python, Go or Rust), HeartCode reads the version the
+  project has (node_modules, the lock file or the manifest: package.json, uv.lock, poetry.lock,
+  requirements.txt, go.mod, Cargo.lock), then the package's own README, types, CHANGELOG and examples, and when
+  they aren't there, the registry (npm, PyPI, crates.io) and its GitHub changelog. A short summary, the changes
+  since the model's training cutoff first, is saved in research per project and version (looked up once), and
+  comes with a later tool result, with a pointer to a working example to find before writing more. It runs in
+  the background: nothing waits for it. Added time: about 1 ms per edit in the edit itself (reading the file,
+  finding its imports) and 4 ms per new package to find its version; the lookup itself runs beside the model:
+  6 ms from node_modules, 0.4 to 1.9 s through the registry.
+
+## 0.1.199 (2026-12-16)
+
+- **The model is told what it doesn't know**: the system prompt says when its training data ends (models.dev's
+  date for that model; left out for a model it doesn't list) next to today's date, with the rule that what may
+  have changed since (APIs, versions, flags, model names, prices) is looked up, never recalled. Added time:
+  under 1 ms (one memoized lookup when the prompt is built; about 60 tokens).
+
+## 0.1.198 (2026-12-16)
+
+- **A big paste goes to the model whole**: it still shows as one "[Pasted 985 lines]" label in the box and
+  the conversation, but the message carries the text itself; the model no longer has to read a file first.
+  Only a paste too big for a message (over 200,000 characters) is still saved to a file.
+
+## 0.1.197 (2026-12-16)
+
+- **Permission switches on top of the levels**: edit project files, read-only commands, other commands, web fetch
+  and search, MCP tools, and writing outside the project each ask or allow on their own. The levels (everything,
+  edits only, ask first) are presets of them, exactly today's behavior, so nothing changes until a switch is
+  flipped; plan mode still blocks edits and commands whatever a switch says. Set them in `/permissions` (a
+  level, or Switches…: Space ticks the ones to ask about, then in this project, everywhere, or this session
+  only), on the settings page (General, under Permissions), or per run: `--allow edit,web --ask shell`
+  (stream-json: a `set_permission_switches` control request). Writing outside the project stays refused unless
+  its switch says ask or allow.
+
+## 0.1.196 (2026-12-16)
+
+- **/context shows where the tokens go, and the prompts are shorter**: the system prompt by section (system rules,
+  instructions, project map, how to call, check commands, skills, team), each tool's definition, and the
+  conversation, as compact bars. Then trimmed with it, no rule's meaning removed: long tool descriptions (todo,
+  ask_user, lsp, run_command, memory, guide, web_fetch, changes…), the guide list, the orchestrator and helper texts.
+  Measured (estimated tokens, the main agent): system prompt 642 → 627 (orchestrator mode 930 → 894), tool
+  definitions 4328 → 4127.
+
+## 0.1.195 (2026-12-16)
+
+- **A batch tool for models that take one tool call per reply**: only offered when the model's provider has
+  refused parallel calls (the noParallel quirk). `batch` takes `{calls: [{tool, args}]}`, holds only the read-only
+  tools (read_file, list_files, search, changes, find_command, web_search, web_fetch), runs them at the same
+  time, and returns each result under its number. Each call goes through the same path as any (hooks, hidden
+  keys, mended names and arguments). One step on screen, with its lookups listed.
+
+## 0.1.194 (2026-12-16)
+
+- **/rewind puts back everything, shell commands included**: before each message the project is snapshotted
+  into a shadow git repo of its own (`~/.heart/snapshots/<project>`, git's `--git-dir` and `--work-tree`: the
+  project's own .git gets no commit, stash or index change). The project's .gitignore and .git/info/exclude are
+  respected; node_modules, .git, dist, build and HeartCode's folder are always left out. "Restore code" puts every
+  file back as it was: files made since are deleted, deleted ones come back. /rewind's list shows what each
+  message did (changed, created, deleted, how many by shell). The snapshots stay while the session does. No
+  git on the machine: /rewind works as before. About 0.45 s the first time on HeartCode's own folder, 0.13 s after.
+
+## 0.1.193 (2026-12-16)
+
+- **A files summary under each answer**: the files the message changed, created and deleted, with their line
+  counts (`changed a.js +3 −1 · b.js +12 −4`), under a thin rule, in the theme's colors; nothing when no file
+  changed. It covers the tool edits and what shell commands did (found by comparing the project's files from
+  before the message with after). Not sent to the model. Headless: a `files_changed` event in stream-json with
+  `{path, status, added, removed}` for each file.
+
+## 0.1.192 (2026-12-16)
+
+- **Checks before "done"**: the project's check commands (test, build, lint and type-check scripts, Makefile
+  test/check/build, cargo, go, pytest), found on disk, are listed in the system prompt. A model that changed
+  files and finishes without running any of them (or anything test-like) is sent back once: run it, or say in one
+  line why it isn't needed.
+
+## 0.1.191 (2026-12-16)
+
+- **Broken tool calls are mended, and a model that gets a tool wrong is shown how**: arguments in markdown fences,
+  with trailing commas, single quotes or raw line breaks, or as JSON inside a string; a tool name in the wrong
+  case, with `-` for `_` or a namespace (`functions.read_file`); argument names close to the schema's (`cmd` for
+  `command`, `filePath` for `file_path`) when exactly one fits. What can't be mended is said exactly (the JSON
+  error, the missing argument), with one correct example call made from the tool's schema. The model's record
+  (records.json) keeps which tools it got wrong; its later sessions get a short "how to call" example for those
+  tools only, fixed for the session so the provider's prompt cache stays warm.
+
+## 0.1.190 (2026-12-16)
+
+- **Smaller command output for the model**: what a command prints is cleaned before the model reads it: a
+  progress line (`\r`) only as it ended, runs of the same line (digits aside) as one with (×N), no blank lines.
+  Error lines are never dropped (only joined with an exactly equal one). A long output keeps its start, the error
+  lines of what's left out, and its end, with the file that has all of it.
+
+## 0.1.189 (2026-12-16)
+
+- **A map of the project in the system prompt**: its code files, the most used first, each with the names it
+  declares (exported ones first), within about an eighth of the model's context (1k to 4k tokens). The model
+  goes straight to the right file instead of searching first. No parser or package: line patterns, kept per file
+  by its modification time (about 20 ms a message on HeartCode itself).
+
+## 0.1.188 (2026-12-16)
+
+- **An edit that breaks a file is said at once**: after each write or edit, a quick parse check with what's on
+  the machine (Node for JS and JSON, python3, bash, ruby, php, gofmt); a file that no longer parses has its error
+  in the edit's result, to be fixed before anything else (a language server, when one runs, already says it).
+
+## 0.1.187 (2026-12-16)
+
+- **Read a file by what's in it**: read_file takes symbol (just that function, class or method: its lines,
+  found by name) or outline: true (what the file declares, with line numbers), for JS/TS, Python, Go, Rust,
+  Java/Kotlin/C#/Swift, Ruby, PHP and C/C++ (line patterns, no parser). A big file read whole comes with its
+  outline, so the model goes on by name instead of 400 lines at a time.
+
+## 0.1.186 (2026-12-16)
+
+- **Prompt caching asked of every provider**: each request marks where the part that stays the same ends
+  (the system prompt) and its latest message. Providers that cache by themselves ignore it; those that cache
+  only when asked (Anthropic's models, Gemini's explicit cache, through OpenRouter or a proxy) read the rest
+  from their cache, at about a tenth of the price. One that refuses the marks gets the request without them
+  (and is remembered). Tried on the free providers and 14 of yours: all took them but Mistral (learned).
+- **Cache hit in the status bar**: "cache 82%", what the provider read from its cache last time (when it says).
+- **Old tool output goes sooner**: a long result the model has moved on from (10 of its turns since) is cut to
+  a note, a few at a time (so the cache keeps a stable start); before, only once there were more than 8.
+
+## 0.1.185 (2026-12-16)
+
+- **The workers' thinking is shown** again in the conversation, as it comes (and kept in Alt+O too).
+- **No "✻ thinking" over nothing**: a server that sends blank thinking (some local ones) no longer leaves an
+  empty thinking line before the answer.
+
+## 0.1.184 (2026-12-16)
+
+- **A job runs on the model its card names**: with one orchestrator model picked, the job went to the
+  orchestrator's own model while the card named another (the workers weren't among the ones it looked in).
+- **A step stays on one row**: a long command is cut with … so its result and the model's name stay beside it
+  (the whole command is in Alt+O).
+- **The job's live line turns** with the spinner, and says "thinking" once its step is done, instead of the
+  finished command as if it still ran.
+
+## 0.1.183 (2026-12-16)
+
+- **Quitting a long session is instant**: the whole conversation was written into the terminal on the way out
+  (tens of thousands of lines: it kept scrolling for a while). Its last 300 lines are left there, with one line
+  saying how many came before and how to get back to them (heart --resume N).
+
+## 0.1.182 (2026-12-16)
+
+- **Clearer colors**: what's at work (the spinner, a step running, a job at work) is amber, no longer the
+  brand's pink, and a running step's name is no longer drawn in the error color (it looked failed); failed is a
+  clearer red, apart from the pink; the pink is yours (♥, your messages, the cursor); jobs are violet; thinking a
+  softer grey. Each color can be your own on the settings page (General → Terminal colors: a picker each, ↺ back
+  to the theme's), and HeartCode takes it at once.
+- **The status bar keeps the context**: when its line doesn't fit, it becomes two (the model, its context and
+  speed; then the mode, jobs, permissions…) before anything is dropped; never more than two rows below the input.
+  The context shows before the first message too (from models.dev when the model has no profile yet).
+- **Models with their provider**: "local/qwen4-35b-a3b…nvfp4" in the status bar, the job cards, the live lines
+  and the jobs dialog (a long name cut in the middle).
+
+## 0.1.181 (2026-12-16)
+
+- **You see who's doing what** (orchestrator mode):
+  - a card per job in the conversation: "▸ Job #2 · code · medium — glm-5.3-flash", why that model ("best
+    for coding at medium (73), free"), its steps, "↻ qwen takes over · glm hit its rate limit", the watch's
+    notes, its answer, and "✓ Job #2 done by qwen · 1:12 · 14 steps · 18k tok · $0.0012 · changed a, b"
+    (or ✗ stopped, with what each model ran into);
+  - two models at once: one card, a line for each, then which one was kept and why;
+  - "Jobs at work" above the input: a live line per running job (its model, what it's doing, time, steps,
+    tokens, cost);
+  - Alt+O or /jobs: every job of the message, each model tried and why and how it ended, its steps with
+    their times, the watch's notes, its thinking (kept there, not printed) and its answer;
+  - headless (stream-json): job_start (with why), job_step, job_switch, job_watch, job_end (with the numbers).
+
+## 0.1.180 (2026-12-15)
+
+- **The Models page's settings stay one line again** (with the filters: two rows), on a wide screen and a
+  laptop: with the folder's mode and picks there, the settings show their icons only below 2300 px (each says
+  what it is on hover), and the lists are a little tighter below 1400 px.
+
+## 0.1.179 (2026-12-15)
+
+- **Workers: "the orchestrator"**: only the orchestrator's model(s) do the jobs, so one model (or the few you
+  picked to orchestrate) does everything. On the settings page the workers setting is a list to click: all,
+  the orchestrator, or the ones you picked; in the CLI `/workers orchestrator` (and in /workers' picker). The
+  status bar says "workers: the orchestrator".
+
+## 0.1.178 (2026-12-15)
+
+- **The folder's mode and picks on the settings page** (Models, the first settings): orchestrator or manual;
+  orchestrating, the orchestrator ("auto" or N picked) and the workers ("all" or N picked), each with × to go
+  back; manual, the models that answer. Tick models in the table and press Orchestrator or Workers (manual:
+  Use these) to pick them. The HeartCode open in that folder takes it at once (after the task at work), every
+  tab of it. Orchestrating, the helper picks (manual mode's) are left out: the row stays one line.
+
+## 0.1.177 (2026-12-15)
+
+- **/workers**: which of your models take the orchestrator's jobs, per folder: all (the default) or the ones
+  you tick. Only uncensored ones for this folder: /workers, type "uncensored", Alt+A, Enter. `/workers all`
+  goes back. The same model ticked in /workers and /select_model: that one model does everything. The status
+  bar says "workers: N picked".
+- **Alt+A / Alt+N in a picker with a filter typed**: tick or untick only the ones it shows (was: all of them).
+- The orchestrator's and the workers' pickers start with nothing ticked (auto / all until you pick).
+
+## 0.1.176 (2026-12-15)
+
+- **Pick the orchestrator's model**: in orchestrator mode, /select_model now picks the orchestrator (one, or
+  several in order: the next takes over when one fails) and stays in orchestrator mode; workers still come
+  from all your models. "auto" goes back to HeartCode picking the best. Manual mode's pick is its own: each
+  folder keeps both, and switching /mode doesn't lose either. `-p --orchestrate -m <model>`: that model
+  orchestrates. The status bar says "orchestrator <model> (auto)" or "(N picked)".
+- **/select_model auto** means auto even when a provider has a model named "auto" (that one is listed with
+  its provider's name, "flm auto"); "auto" is the first suggestion.
+
+## 0.1.175 (2026-12-15)
+
+- **Alt+arrow keys work in macOS Terminal**: with "Use Option as Meta key", Option+Shift+↓ (to the bottom), Option+↓
+  (a page), Option+PgUp/PgDn arrive as ESC ESC[…; Node's readline dropped the Alt (Option+Shift+↓ scrolled 3
+  lines instead). They're read right now, and so is xterm's Meta modifier (ESC[1;10B, which split in two).
+- **/select_model**: folding the only provider that matches a filter no longer says "nothing matches".
+- **The orchestrator watches its workers** (as Nibedita does): every 30 s what each did is written down; every
+  minute a cheap model says whether it's on track (not: stopped, the next model takes the job with what was
+  done); no sign of life for 7 minutes: nudged; 10: stopped. HEART_WATCH shortens them, to try it out.
+- **A worker that stops without a final answer** counts as failed: the next model takes the job.
+- **A test suite, for real** (`npm test`): HeartCode is run headless and in full screen on a pseudo-terminal
+  (keys typed, the screen read), and real models answer: free providers that need no key, the ones that are
+  down today and two that always fail included. 36 tests: every slash command, the pickers, every scrolling key
+  in every form terminals send, tabs, pasting and dropping, the settings page, saving and resuming, model
+  failures and fallback, key hiding, the orchestrator (its own model failing over, research first, jobs).
+  It runs in a sandbox (its own HEART_HOME and HOME), checks your ~/.heart is untouched and fails on any crash
+  logged. `--ui` without models, `--only`/`--name` for some, `--model` to add one of yours.
+
+## 0.1.174 (2026-12-15)
+
+- **Orchestrator mode** (interactive's default; `/mode manual` for the old way, remembered per folder;
+  `heart -p --orchestrate`): one model plans, reads, searches and checks; every change, command and check is
+  a job for a worker. A job has a kind (code, bugfix, ui, review, research, shell, data, writing) and a size
+  (small, medium, big, hardest); HeartCode gives it to the best of your models for it (the new rankings: each
+  category's level, free first when nearly as good, the track record), like Nibedita's ladder:
+  - it fails: the next two of that level try at once, each in a copy of the project (you're asked first),
+    the better result brought over; those fail too: the best one level up; the top fails: stopped, with what
+    each model ran into;
+  - rate-limited, down or out of credit: no failure, the next of the level takes it, that model left out
+    for 30 minutes;
+  - a coding job waits for a research job first (docs, versions, known causes);
+  - several jobs at once: you're asked each time;
+  - the orchestrator's own model: the best of yours for planning and long work that calls tools; the next
+    takes over when it fails.
+- **The status bar** says "orchestrator <model>", and the jobs at work and their models.
+
+## 0.1.173 (2026-12-15)
+
+- **Model rankings from many sources**: besides LMArena, HeartCode now reads Terminal-Bench, Aider's polyglot
+  list, BigCodeBench, SWE-bench Verified, EQ-Bench (and its creative writing list) and Epoch AI's index, each
+  kept in `~/.heart/rankings/` and fetched again when a day old, in the background (what's kept is used
+  meanwhile; a failed fetch keeps the old data and says why). Names are matched more carefully (maker and
+  router prefixes, dates, quantization tags, effort and size suffixes; "gpt 5" is not "gpt 5.1").
+- **A score and a level per kind of work**: coding, web & UI, agentic, research and writing, 0 to 1, from the
+  rankings that measure it (a name guess for a model no ranking knows), small / medium / big / hardest at
+  40, 60 and 80 points; a model keeps its level unless it is more than 5 points past a boundary. A model's own
+  results blend in (weight jobs / (jobs + 5)): the track record now also keeps a quality for each result
+  (right first time 1, after retries 0.8, failed 0, you unhappy -0.5), per kind of work.
+- **Free or paid**: from the provider's own list (a price of zero, billing_mode "free", free: true), ":free" in
+  the id, then models.dev. On the settings page, a model's name tooltip shows its scores and levels and which
+  sources know it; Update model info's tooltip shows how each source went.
+
+## 0.1.172 (2026-12-15)
+
+- **Headless (-p) doesn't let its model set HeartCode up**: no manage tool there (providers, keys, models,
+  settings are the calling program's to set), and the HeartCode guide says not to change them by hand either.
+  An editor (ACP) keeps it: a person is there.
+
+## 0.1.171 (2026-12-15)
+
+- **Session numbers**: each folder's sessions are numbered 1, 2, 3… in the order they began. The header
+  shows "session #3", /resume lists them by number, and `heart --resume 3` opens one (ids still work).
+- **"Opening the session…" right after Continue? Yes**: drawn before the work starts, so the screen is
+  never blank while a session (or its tabs) opens; how long it took is in the log, to find what's slow.
+
+## 0.1.170 (2026-12-15)
+
+- **Providers and the model list, by asking**: "add a provider … with this key", "put X as #2", "take Y off
+  the list", "switch Z off": the manage tool does them through the settings page's own code (checked and saved
+  as there). Removing a provider asks first. A model given for one run (-m) no longer becomes #1 on disk.
+- **API keys go in, never out**: every tool result has the providers' keys, the Telegram token and
+  HEART_API_KEY / OPENAI_API_KEY replaced with "[an API key, hidden]" (a config file read, `env`, a grep),
+  so a model can't see one to tell. Asked for a key, it says it can't be shown and points to /settings.
+
+## 0.1.169 (2026-12-15)
+
+- **HeartCode knows itself**: a `heartcode` guide, built from what this HeartCode has (every slash command,
+  the keys as bound now, each setting with its value and what it takes, the settings page, `--help`). A
+  message that names HeartCode gets it at once, so "which key opens the logs?" is answered right, not guessed.
+- **…and changes itself when asked**: the manage tool now sets every setting of the settings page's
+  General (theme, context, Give up, Stalled, Tests wait, logs, effort, and each on/off feature), checked as the
+  page checks them, saved, and taken in at once in every tab. More permissions still ask first; keys,
+  providers and the model list stay on /settings.
+
+## 0.1.167 (2026-12-15)
+
+- **SKILL.md up to date**: the `set_effort` control request; models whose test failed in the last 12
+  hours are skipped; the tool and image tests; Test all's speed; replies that break off, come back empty
+  or are stopped by a filter go to the next model; the thinking effort dropped for a provider that refuses it.
+
+## 0.1.165 (2026-12-15)
+
+- **/effort**: changes the thinking effort right in the CLI: `/effort high` (or low, medium, default), or
+  `/effort` alone to pick. Saved like the settings page's, shown in the status bar.
+- **Headless**: `--effort` as before, and now a control request in stream-json input,
+  `{"type":"control_request","request_id":"1","request":{"subtype":"set_effort","effort":"high"}}`,
+  applied after the messages before it, for that run only (not saved).
+
+## 0.1.164 (2026-12-14)
+
+- **Import is safe to repeat, and carries Tests wait**: importing a track record takes the larger count of
+  each model instead of adding (the same file twice changes nothing); "Model list and helpers" now carries
+  the Tests wait setting, so the page matches after an import.
+
+## 0.1.163 (2026-12-14)
+
+- **Export and import carry what sorts and shows the models**: four more parts, each ticked on its own:
+  **Test results** (merged per model, the newer one stays; their times are kept, so the 12 hours still
+  count), **Model profiles** (what each model was tested or set to do, its quirks and measured window;
+  merged without wiping what's here), **Track record** (the counts added) and **Fetched model lists**
+  (taken when a provider has none here; the biggest part). Imported models get their models.dev profile
+  at once. Importing the lot into an empty home gives the same Models page: same order, tags, results.
+
+## 0.1.162 (2026-12-14)
+
+- **/select_model: Space folds a provider while you filter too**: with a filter typed, Space or Enter on a
+  provider's name shuts or opens its group (as without a filter); a new filter opens them all again.
+
+## 0.1.161 (2026-12-14)
+
+- **Import & export carry API keys when you choose**: Export's "Include API keys" (off) now says the file
+  holds your secrets. Import shows "Import API keys (n in the file)", on when the file has keys: ticked, the
+  providers' keys and the MCP servers' env and headers come in; unticked, they're left out and yours stay.
+  An empty or masked key never replaces one you have.
+
+## 0.1.160 (2026-12-14)
+
+- **No more frozen keys**: Space or Enter on a provider's name in /select_model with a filter typed froze
+  HeartCode (an error in the key handling stops Node's readline reading keys for good). Fixed, and any
+  error in handling a key is now logged and said, and the keys keep working.
+- **Saving a long chat no longer freezes the screen** (it's saved every few seconds while it works):
+  - a branch (/rewind, /tree) is written once, as a file of its own, not again at every save;
+  - the screen's log goes in parts of 2,000 lines, a full part written once (a 104,000-line chat: 19 MB
+    rewritten each time, now 5 ms);
+  - a branch no longer keeps binary files (APKs: one chat had grown to 581 MB and could no longer be
+    opened), nor a file it can't read as "not there" (going back to that branch would have deleted it).
+- **A chat with a lost part opens**: only that piece is missing (it used to be the whole chat), and a
+  chat moved into its project writes the parts it needs there.
+- **Commands in big folders don't freeze the screen**: the before/after look at the files a command
+  changed (20,000 files: about 5 seconds frozen per command) is read in the background now.
+- **Resuming a long chat is faster**: lines with no Markdown in them are left alone (1.1 s → 0.06 s).
+
 ## 0.1.159 (2026-12-12)
 
 - **A failed model test counts for 12 hours**: after that the model is treated as untested again (a failed
