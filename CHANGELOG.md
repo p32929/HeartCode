@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.234 (2026-12-17)
+
+- **The model declines to give out provider API keys** in the interactive CLI, even when asked: one line in its
+  rules (the keys were already hidden from everything it reads). Headless runs are unchanged.
+
 ## 0.1.233 (2026-12-17)
 
 - **Headless is a tool layer** (`heart -p`, `--acp`): one switch on the session, `s.workflow` (true in the full screen,
