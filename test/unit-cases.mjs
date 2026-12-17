@@ -347,7 +347,7 @@ test('write outside the project: refused as before, until the switch says ask or
   const target = path.join(other, 'out.txt')
   const asked = []
   const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm(q, kind) { asked.push(kind); return true } }
-  const s = { root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true }
+  const s = { workflow: true, root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true }
   assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /outside the project/)
   assert.ok(!fs.existsSync(target))
   ui.overrides = { outside: 'ask' }
@@ -372,7 +372,7 @@ test('the system prompt says when the model\'s training data ends (models.dev) a
   server.close()
   assert.equal(limitsOf('prov', '', 'm-1').knowledge, '2024-06')
   const { systemParts } = await import('../src/agent.js')
-  const s = { root: project(), strat: {}, ui: {}, client: { provider: 'prov', baseUrl: '', model: 'm-1' } }
+  const s = { workflow: true, root: project(), strat: {}, ui: {}, client: { provider: 'prov', baseUrl: '', model: 'm-1' } }
   const text = systemParts(s)[0][1]
   assert.match(text, /training data ends around 2024-06/)
   assert.match(text, /you look up, never recall/)
@@ -556,7 +556,7 @@ test('models.dev: hearing audio and making images are read from a model\'s modal
 
 test('installing what a task needs: the system prompt says which installers this machine has, uv for Python, the project\'s own Node manager; not under a program\'s own instructions', async () => {
   const { systemParts } = await import('../src/agent.js')
-  const mk = (files, extra = {}) => ({ root: project(files), strat: {}, ui: {}, client: {}, ...extra })
+  const mk = (files, extra = {}) => ({ workflow: true, root: project(files), strat: {}, ui: {}, client: {}, ...extra })
   const part = (s) => systemParts(s).find(([n]) => n === 'installing')?.[1]
   const text = part(mk({ 'pnpm-lock.yaml': '' }))
   assert.match(text, /Installers found here: [a-z0-9, ]*npm/) // npm is what runs these tests
@@ -707,7 +707,7 @@ test('an edit through the tools: the type check\'s note comes with a Go edit, an
   const dir = project(files)
   repoMap(dir, 4000)
   const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm() { return true } }
-  const s = { root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true, changed: new Set(['x.go']) }
+  const s = { workflow: true, root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true, changed: new Set(['x.go']) }
   const out = await runTool('write_file', { path: 'x.go', content: 'package main\n\nimport "fmt"\n\nfunc ParseUserDates(t string) {\n\tfmt.Printf("%d\\n", t)\n}\n' }, s)
   const note = out + (await typeLate(s, true)) // a slow first check comes with a later result
   assert.match(note, /go vet reports errors/)
@@ -811,7 +811,7 @@ test('the look after a UI change: the dev server starts at the edit, the page is
   assert.equal(devCommand(dir), 'pnpm run dev')
   fs.rmSync(path.join(dir, 'pnpm-lock.yaml'))
   assert.equal(devCommand(project({ 'package.json': '{"scripts":{"test":"x"}}' })), null)
-  const s = { root: dir, ran: [], ui: { permission: 'all', spinner() {}, stopSpin() {} } }
+  const s = { workflow: true, root: dir, ran: [], ui: { permission: 'all', spinner() {}, stopSpin() {} } }
   const sandboxHome = process.env.HOME // Chrome on macOS can't load http pages with the sandbox's made-up home folder (as the browser test above)
   process.env.HOME = (await import('node:os')).userInfo().homedir
   t.after(() => (process.env.HOME = sandboxHome))
@@ -839,7 +839,7 @@ test('the look after a UI change: the dev server starts at the edit, the page is
 
 test('a small model (by its level in the rankings) gets the core tools and more_tools; the others are turned on by name', async () => {
   const { toolsFor, runTool, smallModel } = await import('../src/tools.js')
-  const mk = (model) => ({ root: process.cwd(), client: { provider: 'p', model }, strat: { vision: false, thinking: false, context: 8000 }, chat: {}, ui: {} })
+  const mk = (model) => ({ workflow: true, root: process.cwd(), client: { provider: 'p', model }, strat: { vision: false, thinking: false, context: 8000 }, chat: {}, ui: {} })
   const small = mk('qwen3.5-0.8b')
   assert.equal(smallModel(small), true)
   const names = () => toolsFor(small).map((f) => f.name)
@@ -860,7 +860,7 @@ test('chores and corrections: the cheapest model with room does them, a correcti
   const replies = ['1. Use pnpm, not npm, in this project.\n2. scope: project', 'NONE']
   const engineFor = async (t) => ({ client: { model: t.model, chat: async ({ messages }) => (asked.push([t.model, messages[0].content]), { content: replies.shift() ?? 'NONE' }) } })
   const steps = []
-  const s = { root: dir, memory: new Memory(dir), client: { provider: 'p', model: 'big' }, ui: { step: (...a) => steps.push(a) }, engineFor, team: () => [{ provider: 'p', model: 'big', price: { input: 5, output: 15 }, context: 100000 }, { provider: 'p', model: 'pricey', price: { input: 2, output: 8 }, context: 100000 }, { provider: 'p', model: 'cheap', price: { input: 0.1, output: 0.3 }, context: 100000, ms: 500 }, { provider: 'p', model: 'tiny', price: { input: 0, output: 0 }, context: 4000 }] }
+  const s = { workflow: true, root: dir, memory: new Memory(dir), client: { provider: 'p', model: 'big' }, ui: { step: (...a) => steps.push(a) }, engineFor, team: () => [{ provider: 'p', model: 'big', price: { input: 5, output: 15 }, context: 100000 }, { provider: 'p', model: 'pricey', price: { input: 2, output: 8 }, context: 100000 }, { provider: 'p', model: 'cheap', price: { input: 0.1, output: 0.3 }, context: 100000, ms: 500 }, { provider: 'p', model: 'tiny', price: { input: 0, output: 0 }, context: 4000 }] }
   assert.equal((await choreClient(s)).model, 'tiny') // free
   assert.equal((await choreClient(s, 20000)).model, 'cheap') // tiny has no room
   assert.equal((await choreClient(s, 500000)).model, 'big') // none has: this model's own
@@ -903,7 +903,7 @@ test('conventions: learned once from a sample by a cheap model, in the system pr
   const asked = []
   const chore = async (s, purpose, messages) => (asked.push(messages[0].content), '## Naming\n- Functions are camelCase verbs, like doThing.\n## Tests\n- node --test, files in test/.')
   const said = []
-  const s = { root: dir, strat: {}, ui: {}, client: { provider: 'p', model: 'm' } }
+  const s = { workflow: true, root: dir, strat: {}, ui: {}, client: { provider: 'p', model: 'm' } }
   assert.equal((await learnConventions(s, chore, (m) => said.push(m))).action, 'write')
   assert.match(asked[0], /--- src\/mod\d\.js/)
   assert.match(asked[0], /--- package\.json/)
@@ -945,7 +945,7 @@ test('a lesson from a fixed mistake is saved as a global memory, written by the 
   const dir = project()
   const engineFor = async (t) => ({ client: { model: t.model, chat: async () => ({ content: '1. Run npm ci, not npm install, in CI builds of this repo.\n2. scope: project' }) } })
   const steps = []
-  const s = { root: dir, memory: new Memory(dir), client: { provider: 'p', model: 'big' }, ui: { step: (...a) => steps.push(a) }, engineFor, team: () => [{ provider: 'p', model: 'cheap', price: { input: 0, output: 0 }, context: 9e4 }] }
+  const s = { workflow: true, root: dir, memory: new Memory(dir), client: { provider: 'p', model: 'big' }, ui: { step: (...a) => steps.push(a) }, engineFor, team: () => [{ provider: 'p', model: 'cheap', price: { input: 0, output: 0 }, context: 9e4 }] }
   await learnFromFixes(s, [{ error: 'npm: ERR! code EUSAGE', context: 'npm install' }], undefined, { task: 'fix the CI' })
   const note = s.memory.list().find((n) => n.tags.includes('lesson'))
   assert.match(note.description, /npm ci/)
@@ -974,7 +974,7 @@ test('read ahead: the files a request most likely needs are read into the cache 
 test('the brief: shown to approve or change before building something new; the tool is there for a person, not headless or a helper', async () => {
   const { briefTool, extraTools } = await import('../src/tools.js')
   const ui = (pick, ask = async () => '') => { const u = { noUser: false, stopSpin() {}, ask, pick: async (title, items, o) => (u.shown = { title, items, o }, pick(items)) }; return u }
-  const names = (s) => extraTools(s).map((t) => t.name)
+  const names = (s) => extraTools({ workflow: true, ...s }).map((t) => t.name)
   assert.ok(names({ ui: ui(), client: {} }).includes('brief'))
   assert.ok(!names({ ui: { noUser: true }, client: {} }).includes('brief'), 'not headless')
   assert.ok(!names({ ui: ui(), client: {}, isSub: true }).includes('brief'), 'not a helper')
@@ -1037,7 +1037,7 @@ test('the wrap-up saves the skill for a solved task that got unstuck, and not fo
   const { Session: Agent } = await import('../src/agent.js')
   const dir = project()
   const reply = 'scope: project\n---\nname: fix-the-flaky-port\ndescription: Use when the dev server fails to start with EADDRINUSE\n---\n1. Find the process with lsof -i :3000 and stop it.\n2. Start the server on PORT=3001.\n\nTraps: the old process is a zombie of the watcher; kill it by PID, not by name.'
-  const mk = () => ({ isSub: false, ownSystem: false, memory: {}, ui: { permission: 'default', step() {} }, root: dir, client: { provider: 'p', model: 'me' }, skills: new Map(), engineFor: async () => ({ client: { chat: async () => ({ content: reply }) } }), team: () => [] })
+  const mk = () => ({ workflow: true, isSub: false, ownSystem: false, memory: {}, ui: { permission: 'default', step() {} }, root: dir, client: { provider: 'p', model: 'me' }, skills: new Map(), engineFor: async () => ({ client: { chat: async () => ({ content: reply }) } }), team: () => [] })
   const wrap = (s, at, answer = 'Done: the server runs on 3001.') => Agent.prototype.wrapUp.call(s, 'start the dev server', answer, undefined, { troubles: [], ran: [], research: [], ...at })
   await wrap(mk(), { fixes: 1 })
   assert.ok(!fs.existsSync(path.join(dir, '.heartcode', 'skills')), 'a smooth task: nothing saved')
@@ -1054,7 +1054,7 @@ test('the council: the best 2-3 models answer at once (not one after another), o
   const engineFor = async (t) => ({ client: { chat: async ({ messages }) => { sent.push([t.model, messages[0].content]); await new Promise((r) => setTimeout(r, 200)); if (t.model === 'down') throw new Error('refused'); return { content: messages[0].content.includes('answers') ? 'They agree on 51.' : `${t.model} says 51` } } } })
   const steps = []
   const team = [{ provider: 'p', model: 'best' }, { provider: 'p', model: 'down' }, { provider: 'p', model: 'third' }]
-  const s = { client: { provider: 'p', model: 'me' }, ui: { spinner() {}, stopSpin() {}, warn: (m) => steps.push(m), step: (...a) => steps.push(a) }, engineFor, team: () => team, chat: { history: [{ task: 'earlier ask', answer: 'earlier reply' }] } }
+  const s = { workflow: true, client: { provider: 'p', model: 'me' }, ui: { spinner() {}, stopSpin() {}, warn: (m) => steps.push(m), step: (...a) => steps.push(a) }, engineFor, team: () => team, chat: { history: [{ task: 'earlier ask', answer: 'earlier reply' }] } }
   assert.deepEqual(councilModels(s).map((t) => t.model), ['best', 'down', 'me'], 'the two best-ranked others, then this one')
   const t0 = Date.now()
   const out = await askCouncil(s, 'What is 17 times 3?', undefined, { history: true })

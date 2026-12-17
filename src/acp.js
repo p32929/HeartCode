@@ -80,7 +80,7 @@ function connection(input, output) {
 }
 
 // makeApp(root, ui, mcpServers) → an App (bin/heartcode.js) for a session's folder.
-export async function runAcp({ makeApp, version, permission = 'ask', input = process.stdin, output = process.stdout }) {
+export async function runAcp({ makeApp, workflow = false, version, permission = 'ask', input = process.stdin, output = process.stdout }) {
   const conn = connection(input, output)
   const sessions = new Map() // id → { app, ui, ctl }
   const modes = (current) => ({ currentModeId: current, availableModes: PERMISSIONS.map(([id, description]) => ({ id, name: id, description })) })
@@ -92,6 +92,7 @@ export async function runAcp({ makeApp, version, permission = 'ask', input = pro
     ui.sessionId = app.chat.id
     const s = await app.session()
     if (!s) throw Object.assign(new Error(app.allOff() ? 'the providers of all the models are switched off: switch one on in heart settings' : 'no model set up: run heart settings to add a provider and choose a model'), { code: -32000 })
+    s.workflow = workflow // an editor drives it: HeartCode's own extras are off unless --workflow
     s.onEvent = (e) => events(ui, s, e)
     sessions.set(ui.sessionId, { app, ui, ctl: null })
     return { app, ui }

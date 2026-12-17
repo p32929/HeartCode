@@ -2,6 +2,26 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.233 (2026-12-17)
+
+- **Headless is a tool layer** (`heart -p`, `--acp`): one switch on the session, `s.workflow` (true in the full screen,
+  false for a program driving HeartCode unless it passes the new `--workflow` flag). Off by default there: plan first,
+  every "not done" nudge, the reviewer, the type check and language-server errors after an edit, the UI look and dev
+  server, stuck notes and handover (model fallback on errors stays), the `council`, `brief`, `guide` and `memory` tools,
+  `more_tools` trimming, the project map, conventions, check commands, install and cutoff rules, the guides (working
+  example rule), docs lookup, memory notes, research saving, wrap-up, how-to skills, corrections, lessons, read-ahead.
+  On: the tools themselves (also `browser` and `handoff`, now with `--system-prompt` too), model fallback and rotation,
+  compaction, cache marks, tool-call repair, the kill guard, secrets, permissions, guided mode, cut-off continuation.
+- **Identity**: the model is never told "You are HeartCode" in a headless run. Without `--system-prompt`: a neutral base
+  ("You work through HeartCode, a tool layer…") then the caller's `--append-system-prompt`. With `--system-prompt`: the
+  caller's text, then one line that its tools come through HeartCode. `--workflow` gives HeartCode's own prompt back.
+  Guided mode (no tool calls) says the same.
+- Stream: the `retry` event names the model (`provider/model`). Nothing else changed.
+- SKILL.md: headless as a tool layer, the identity lines, a table of what `--workflow` adds, the stream additions.
+- Tests: the prompt never says "You are HeartCode" and has the tool-layer line; `--system-prompt` starts with the caller's
+  text plus the one line; an edit-and-done run sends no review, nudge or wrap-up request (with `--workflow` they happen);
+  the stream's old fields plus `provider/model`. Tests that relied on extras in headless now pass `--workflow`.
+
 ## 0.1.232 (2026-12-17)
 
 - **SKILL.md brought up to date** (for other programs and AI agents that run `heart -p`): what changed since 0.1.130, each

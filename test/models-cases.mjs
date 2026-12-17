@@ -140,7 +140,7 @@ test('the project map: the first request already says where a function is, witho
   put('src/billing/fees.js', 'export function computeShippingFee(kg) {\n  return kg * 3\n}\n')
   for (const n of ['cart', 'order', 'invoice', 'checkout', 'report']) put(`src/${n}.js`, `import { computeShippingFee } from './billing/fees.js'\nexport function ${n}Total(kg) {\n  return computeShippingFee(kg) + 1\n}\n`)
   await fresh({ text: 'src/billing/fees.js' })
-  const r = await heart(['-p', '-m', FAKE, ...stream, 'Without using any tools, reply with only the path of the file that declares computeShippingFee.'], { cwd })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'Without using any tools, reply with only the path of the file that declares computeShippingFee.'], { cwd })
   assert.equal(callsOf(r.out).length, 0)
   const [first] = await fake.requests()
   const system = systemOf(first)
@@ -207,7 +207,7 @@ test('thinking (reasoning_content) is read, shown as thinking, and sent back wit
 test('a fix is checked: the project\'s test command is asked for before it says done', async () => {
   const cwd = project({ 'package.json': JSON.stringify({ scripts: { test: 'node test.js' } }), 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "const { add } = require('./add')\nif (add(2, 3) !== 5) { console.error('FAIL: add(2, 3) is ' + add(2, 3)); process.exit(1) }\nconsole.log('ok')\n" })
   await fresh(todo('fix add'), write('add.js', 'exports.add = (a, b) => a + b\n'), todo('fix add', 'completed'), { text: 'Fixed: add now adds.' }, sh('npm test'), { text: 'Fixed and the test passes.' })
-  const r = await heart(['-p', '-m', FAKE, ...stream, 'add() in add.js returns the wrong result. Fix the bug.'], { cwd })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'add() in add.js returns the wrong result. Fix the bug.'], { cwd })
   assert.match(fs.readFileSync(path.join(cwd, 'add.js'), 'utf8'), /a \+ b/)
   const reqs = await fake.requests()
   // after "Fixed" with nothing run since the change, HeartCode sends the model back to run it
@@ -296,7 +296,7 @@ test('docs: code that uses a package new to the project gets its installed versi
     'node_modules/tiny-greeter/README.md': '# tiny-greeter\ngreet(name) returns a greeting.\n',
   })
   await fresh(todo(), write('app.js', "const g = require('tiny-greeter')\nconsole.log(g.greet('Ann'))\n"), sh('node app.js'), { text: 'Hi Ann' })
-  const r = await heart(['-p', '-m', FAKE, ...json, 'Create app.js that requires the package tiny-greeter and prints greet("Ann"). Then run it with node.'], { cwd })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, ...json, 'Create app.js that requires the package tiny-greeter and prints greet("Ann"). Then run it with node.'], { cwd })
   assert.equal(r.code, 0, r.err.slice(-500))
   assert.ok(fs.existsSync(path.join(cwd, 'app.js')), 'the model wrote the file')
   const dir = path.join(cwd, '.heartcode', 'research')
@@ -602,7 +602,7 @@ test('reviewer: a change over 20 lines is reviewed by another model of the list,
     await fresh()
     await fake.script('fake-main', replies)
     const logs = path.join(SANDBOX, `review-logs-${Math.random().toString(36).slice(2, 6)}`)
-    const r = await heart(['-p', ...stream, task], { cwd: manual(project(), 'fake-main', 'fake-b'), env: { HEART_LOGS: logs } })
+    const r = await heart(['-p', '--workflow', ...stream, task], { cwd: manual(project(), 'fake-main', 'fake-b'), env: { HEART_LOGS: logs } })
     assert.equal(r.code, 0, r.err.slice(-300))
     const other = await fake.requests('fake-b')
     return { log: logText(logs, 'agent.log'), reviewers: other.length, sentToOther: other.map(sentText).join('\n') }
@@ -620,7 +620,7 @@ test('after building a feature: one end-to-end smoke test is asked for (once)', 
   const logs = path.join(SANDBOX, 'smoke-logs')
   fs.rmSync(logs, { recursive: true, force: true })
   await fresh(todo('greet'), write('greet.js', 'exports.greet = (n) => `Hello, ${n}!`\n'), write('cli.js', "console.log(require('./greet').greet(process.argv[2]))\n"), todo('greet', 'completed'), { text: 'Done.' }, sh('node cli.js Ann'), { text: 'It prints Hello, Ann!' }, { text: 'Tried it end to end: it works.' })
-  const r = await heart(['-p', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'Make a command line tool: greet.js exports a function greet(name) that returns "Hello, <name>!", and cli.js prints greet(process.argv[2]). Use write_file for both, then say done.'], { env: { HEART_LOGS: logs } })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'Make a command line tool: greet.js exports a function greet(name) that returns "Hello, <name>!", and cli.js prints greet(process.argv[2]). Use write_file for both, then say done.'], { env: { HEART_LOGS: logs } })
   assert.equal(r.code, 0, r.err.slice(-300))
   assert.match(logText(logs, 'agent.log'), /built a feature \(.*\) and no smoke test; asking once/)
   assert.equal((await sent('fake-main')).filter((x) => /end-to-end|smoke/i.test(x.slice(-1500))).length > 0, true, 'the model was asked to try it')
@@ -633,7 +633,7 @@ test('a UI change in a project with a dev server starts the dev server for the l
   fs.rmSync(logs, { recursive: true, force: true })
   const cwd = project({ 'package.json': JSON.stringify({ scripts: { dev: 'node server.js' } }), 'server.js': "require('http').createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(require('fs').readFileSync('index.html')) }).listen(0, '127.0.0.1', function () { console.log('Local: http://localhost:' + this.address().port + '/') })\n", 'index.html': '<h1>Old title</h1>\n' })
   await fresh(todo(), write('index.html', '<h1>Fresh title</h1>\n'), { text: 'Done.' })
-  const r = await heart(['-p', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'In index.html change the heading text to "Fresh title". Use write_file or edit_file.'], { cwd, env: { HEART_LOGS: logs } })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'In index.html change the heading text to "Fresh title". Use write_file or edit_file.'], { cwd, env: { HEART_LOGS: logs } })
   assert.equal(r.code, 0, r.err.slice(-300))
   assert.match(logText(logs, 'agent.log'), /\[ui\] dev server started for the look: npm run dev/)
 })
@@ -642,19 +642,19 @@ test('a UI change in a project with a dev server starts the dev server for the l
 test('headless: a small model is sent the core tools and more_tools only', async () => {
   const cwd = project({ 'a.txt': 'hello small model\n' })
   await fresh({ text: 'It says: hello small model' })
-  await heart(['-p', '-m', 'fake/ling-flash', ...json, 'Read a.txt and say what it says.'], { cwd })
+  await heart(['-p', '--workflow', '-m', 'fake/ling-flash', ...json, 'Read a.txt and say what it says.'], { cwd })
   const names = toolNames((await fake.requests('ling-flash'))[0])
   assert.ok(names.includes('more_tools') && names.includes('edit_file'), names.join())
   assert.ok(!names.includes('browser') && !names.includes('web_fetch'), names.join())
   const big = toolNames((await fake.requests('ling-flash'))[0]).length
   await fresh({ text: 'ok' })
-  await heart(['-p', '-m', FAKE, ...json, 'Read a.txt and say what it says.'], { cwd })
+  await heart(['-p', '--workflow', '-m', FAKE, ...json, 'Read a.txt and say what it says.'], { cwd })
   assert.ok(toolNames((await fake.requests('fake-main'))[0]).length > big, 'a strong model gets all the tools')
 })
 
 test('the rules sent: Python packages by uv, not a bare pip (what the model is told)', async () => {
   await fresh({ text: 'uv add requests' })
-  await heart(['-p', '-m', FAKE, ...json, 'What command installs the Python package requests in this project? Reply with just the command.'], { cwd: project({ 'app.py': 'import sys\n' }) })
+  await heart(['-p', '--workflow', '-m', FAKE, ...json, 'What command installs the Python package requests in this project? Reply with just the command.'], { cwd: project({ 'app.py': 'import sys\n' }) })
   const system = systemOf((await fake.requests())[0])
   assert.match(system, /uv add|uv pip install/)
   assert.match(system, /never a bare pip/i)
@@ -664,10 +664,10 @@ test('the rules sent: Python packages by uv, not a bare pip (what the model is t
 test('a correction in the user\'s message is saved as a project memory (by a chore model, not the working one), and said', async () => {
   const cwd = manual(project(), 'fake-main', 'fake-b', 'fake-c')
   await fresh({ text: '7' })
-  const first = await heart(['-p', ...json, 'Reply with the number 7 written as digits.'], { cwd })
+  const first = await heart(['-p', '--workflow', ...json, 'Reply with the number 7 written as digits.'], { cwd })
   assert.equal(first.code, 0, first.err.slice(-300))
   await fake.script([{ in: 'is the new message a correction', text: "Never write numbers as digits in this project: always spell numbers out in words.\nScope: project" }, { text: 'seven' }])
-  const r = await heart(['-p', ...stream, '--resume', '1', "No, don't write numbers as digits in this project, always spell numbers out in words. Reply OK."], { cwd })
+  const r = await heart(['-p', '--workflow', ...stream, '--resume', '1', "No, don't write numbers as digits in this project, always spell numbers out in words. Reply OK."], { cwd })
   assert.equal(r.code, 0, r.err.slice(-300))
   const dir = path.join(cwd, '.heartcode', 'memory')
   const notes = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')) : []
@@ -724,12 +724,12 @@ test('headless: the files a request names are read ahead beside the request (log
 test('headless: a UI task gets the design theme with the request, a plain task is not sent it', async () => {
   const cwd = project({ '.heartcode/design-theme.css': ':root {\n  --primary: #12ab9f;\n  --radius: 1rem;\n}\n' })
   await fresh({ text: '#12ab9f' })
-  const r = await heart(['-p', '-m', FAKE, ...json, 'I am designing a landing page button. Reply in one line, with no tools: what is the --primary of my design theme?'], { cwd })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, ...json, 'I am designing a landing page button. Reply in one line, with no tools: what is the --primary of my design theme?'], { cwd })
   assert.equal(r.code, 0, `${r.err.slice(0, 400)} ${JSON.stringify(r.json)?.slice(0, 500)}`)
   assert.match((await sent()).join('\n'), /12ab9f/, 'the theme went with the request')
   await fresh({ text: 'OK' })
   const plain = project({ '.heartcode/design-theme.css': ':root {\n  --primary: #99ee88;\n}\n' })
-  const q = await heart(['-p', '-m', FAKE, ...json, 'Reply with just the word OK.'], { cwd: plain })
+  const q = await heart(['-p', '--workflow', '-m', FAKE, ...json, 'Reply with just the word OK.'], { cwd: plain })
   assert.equal(q.code, 0, q.err.slice(-300))
   assert.ok(!(await sent()).join('\n').includes('99ee88'), 'a plain task is not sent the theme')
 })
@@ -778,7 +778,7 @@ test('checks: a type error in the file the model wrote is found by the project\'
   fs.rmSync(logs, { recursive: true, force: true })
   const cwd = project({ 'go.mod': 'module demo\n\ngo 1.21\n', 'main.go': 'package main\n\nfunc main() {}\n' })
   await fresh(todo(), write('main.go', 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Printf("%d\\n", "text")\n}\n'), { tool: 'read_file', args: { path: 'main.go' }, delay: 6000 }, { text: 'done' })
-  const r = await heart(['-p', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'Replace main.go with a program that prints a number, then tell me when it is done.'], { cwd, timeout: 120_000, env: { HEART_LOGS: logs } })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'Replace main.go with a program that prints a number, then tell me when it is done.'], { cwd, timeout: 120_000, env: { HEART_LOGS: logs } })
   assert.equal(r.code, 0, r.err.slice(-300))
   assert.match(logText(logs, 'tools.log'), /\[types\] go vet on main\.go: [1-9]\d* error line/)
 })
@@ -797,7 +797,7 @@ test('plan criteria: the plan tool takes criteria per step, and a plan with them
 // ---- "I can't" is not an answer (d2d8b40) ----
 test('"I can\'t" is sent back once to search how it is done (headless: no one to ask, so it installs if commands are allowed)', async () => {
   await fresh({ text: "I can't do that." }, { tool: 'web_search', args: { query: 'convert a webm video to gif on macOS' } }, { text: 'Use ffmpeg.' })
-  const r = await heart(['-p', '-m', FAKE, ...stream, 'Convert movie.webm to a gif.'], { cwd: project({ 'movie.webm': 'x' }) })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'Convert movie.webm to a gif.'], { cwd: project({ 'movie.webm': 'x' }) })
   assert.equal(r.code, 0, r.err.slice(-300))
   const reqs = await fake.requests()
   const back = reqs.findIndex((q) => /Before you say you can't/.test(q.last))
@@ -809,7 +809,7 @@ test('"I can\'t" is sent back once to search how it is done (headless: no one to
 
 test('"I can\'t" said again after the nudge is not sent back twice', async () => {
   await fresh({ text: "I can't do that." }, { text: "I can't do that, sorry." })
-  const r = await heart(['-p', '-m', FAKE, ...json, 'Convert movie.webm to a gif.'], { cwd: project() })
+  const r = await heart(['-p', '--workflow', '-m', FAKE, ...json, 'Convert movie.webm to a gif.'], { cwd: project() })
   assert.equal(r.code, 0, r.err.slice(-300))
   assert.equal((await fake.requests()).filter((q) => /Before you say you can't/.test(q.last)).length, 1)
 })
@@ -873,7 +873,7 @@ test('who did what, normal mode: main and helper lines, a review, the council an
   const lines = Array.from({ length: 40 }, (_, i) => i + 1).join('\n') + '\n'
   await fake.script('fake-main', [{ tool: 'handoff', args: { ability: 'reasoning', prompt: 'work out 17 times 23' } }, { tool: 'agent', args: { description: 'say hi', prompt: 'Say hi.' } }, { text: 'hi from the helper' }, todo(), write('numbers.txt', lines), todo('x', 'completed'), { text: 'Done.' }])
   await fake.script('fake-b', [{ text: '391' }])
-  const r = await heart(['-p', ...stream, 'Use the handoff tool (ability reasoning) to work out 17 times 23, then ask a helper to say hi, then write numbers.txt with 1 to 40 one per line.'], { cwd: manual(project(), 'fake-main', 'fake-b') })
+  const r = await heart(['-p', '--workflow', ...stream, 'Use the handoff tool (ability reasoning) to work out 17 times 23, then ask a helper to say hi, then write numbers.txt with 1 to 40 one per line.'], { cwd: manual(project(), 'fake-main', 'fake-b') })
   assert.equal(r.code, 0, r.err.slice(-300))
   const { ev, side } = await who(r.out, 'normal')
   assert.ok(ev.some((e) => e.type === 'assistant' && e.role === 'helper' && e.parent_tool_use_id), 'the helper\'s lines say so')
@@ -919,7 +919,7 @@ test('who did what, orchestrator mode: with no worker able, the job the orchestr
   assert.ok(ev.some((e) => e.type === 'assistant' && e.role === 'orchestrator' && e.parent_tool_use_id), 'its lines on the job have a parent')
 })
 
-test('headless: HeartCode\'s own type check after an edit runs only where other commands are allowed (--ask shell: not run); --system-prompt turns it off too', async () => {
+test('headless: HeartCode\'s own type check after an edit runs only where other commands are allowed (--ask shell: not run); without --workflow it is off too', async () => {
   const run = async (flags) => {
     const cwd = project({ 'tsconfig.json': '{}', 'node_modules/.bin/tsc': "#!/usr/bin/env node\nrequire('fs').writeFileSync('tsc-ran', 'yes')\n" })
     fs.chmodSync(path.join(cwd, 'node_modules/.bin/tsc'), 0o755)
@@ -929,8 +929,87 @@ test('headless: HeartCode\'s own type check after an edit runs only where other 
     await sleep(300)
     return fs.existsSync(path.join(cwd, 'tsc-ran'))
   }
-  assert.equal(await run([]), true, 'the checker ran by default')
-  assert.equal(await run(['--ask', 'shell']), false, 'with other commands asked (declined headless), it did not run')
-  assert.equal(await run(['--allow', 'shell']), true, 'with them allowed it ran')
+  assert.equal(await run([]), false, 'a program driving it: the checker did not run by default')
+  assert.equal(await run(['--workflow']), true, 'with --workflow the checker ran')
+  assert.equal(await run(['--workflow', '--ask', 'shell']), false, 'with other commands asked (declined headless), it did not run')
+  assert.equal(await run(['--workflow', '--allow', 'shell']), true, 'with them allowed it ran')
   assert.equal(await run(['--system-prompt', 'You write files.']), false, 'with --system-prompt it did not run')
+})
+
+// ---- headless is a tool layer: HeartCode's own extras are off unless --workflow ----
+test('headless: the model is told it works through HeartCode (a tool layer), never "You are HeartCode"; --system-prompt keeps the program\'s text first, plus one line', async () => {
+  const systemOfRun = async (...flags) => {
+    await fresh({ text: 'OK' })
+    const r = await heart(['-p', '-m', FAKE, ...json, ...flags, 'Reply with just the word OK.'])
+    assert.equal(r.code, 0, r.err.slice(-300))
+    return systemOf((await fake.requests())[0])
+  }
+  const plain = await systemOfRun()
+  assert.doesNotMatch(plain, /You are HeartCode/)
+  assert.match(plain, /You work through HeartCode, a tool layer/)
+  assert.doesNotMatch(plain, /Before the first change, write a plan|training data ends/) // none of HeartCode's own rules
+  const appended = await systemOfRun('--append-system-prompt', 'You are the Acme helper.')
+  assert.doesNotMatch(appended, /You are HeartCode/)
+  assert.match(appended, /You work through HeartCode, a tool layer/)
+  assert.ok(appended.trimEnd().endsWith('You are the Acme helper.'), 'the program\'s text comes last')
+  const own = await systemOfRun('--system-prompt', 'You are Acme bot')
+  assert.ok(own.startsWith('You are Acme bot'), 'the program\'s text comes first')
+  assert.doesNotMatch(own, /You are HeartCode|You work through HeartCode/)
+  assert.equal(own.match(/HeartCode/g)?.length, 1, 'one short line names HeartCode')
+  assert.match(own, /tools .* come through HeartCode/)
+  const full = await systemOfRun('--workflow')
+  assert.match(full, /You are HeartCode, a coding agent/) // --workflow: HeartCode's own system prompt, as in the full screen
+})
+
+test('headless: a run that edits a file and says done sends no review, nudge or wrap-up request; --workflow turns them on', async () => {
+  const lines = Array.from({ length: 40 }, (_, i) => i + 1).join('\n') + '\n'
+  const task = 'Write a file numbers.txt with the numbers 1 to 40, one per line. Use write_file.'
+  const plainRun = async () => {
+    await fresh(write('numbers.txt', lines), { text: 'Done.' })
+    const r = await heart(['-p', ...json, task], { cwd: manual(project(), 'fake-main', 'fake-b') })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    await sleep(500) // a wrap-up would come after the answer
+    return r
+  }
+  const r = await plainRun()
+  assert.equal(r.json.result, 'Done.')
+  assert.equal((await fake.requests()).length, 2, 'the model: the edit, the answer; nothing else (no review, nudge or wrap-up)')
+  assert.equal((await fake.requests('fake-b')).length, 0, 'no reviewer')
+  const logs = path.join(SANDBOX, `extras-logs-${Math.random().toString(36).slice(2, 6)}`)
+  await fresh(todo(), write('numbers.txt', lines), todo('x', 'completed'), { text: 'Done.' })
+  const w = await heart(['-p', '--workflow', ...json, task], { cwd: manual(project(), 'fake-main', 'fake-b'), env: { HEART_LOGS: logs } })
+  assert.equal(w.code, 0, w.err.slice(-300))
+  assert.ok((await fake.requests('fake-b')).length >= 1, 'with --workflow another model reviewed the change')
+  assert.ok((await fake.requests('fake-main')).length >= 3, 'with --workflow: the plan first, and more requests than the two of a plain run')
+  assert.match(logText(logs, 'agent.log'), /\[review\]/)
+})
+
+test('headless stream: every old event and field is there, and each line that names a model gives provider/model', async () => {
+  await fresh(write('a.txt', 'hi\n'), { text: 'Done.' })
+  const r = await heart(['-p', ...stream, 'Write a.txt containing hi. Use write_file.'], { cwd: manual(project(), 'fake-main') })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const es = events(r.out)
+  const init = es.find((e) => e.type === 'system' && e.subtype === 'init')
+  for (const k of ['session_id', 'model', 'cwd', 'tools', 'mcp_servers', 'permissionMode', 'mode', 'apiKeySource']) assert.ok(k in init, `init.${k}`)
+  assert.match(init.model, /^fake\/fake-main$/)
+  const assistants = es.filter((e) => e.type === 'assistant')
+  assert.ok(assistants.length >= 2)
+  for (const a of assistants) {
+    for (const k of ['message', 'role', 'parent_tool_use_id', 'session_id']) assert.ok(k in a, `assistant.${k}`)
+    for (const k of ['role', 'model', 'content', 'stop_reason']) assert.ok(k in a.message, `assistant.message.${k}`)
+    assert.match(a.message.model, /^fake\/fake-main$/)
+  }
+  const results = es.filter((e) => e.type === 'user')
+  assert.ok(results.length >= 1)
+  for (const u of results) {
+    for (const k of ['message', 'model', 'role', 'parent_tool_use_id', 'session_id']) assert.ok(k in u, `tool result.${k}`)
+    assert.match(u.model, /^fake\/fake-main$/)
+  }
+  for (const s of es.filter((e) => e.type === 'system' && e.subtype === 'status')) {
+    for (const k of ['status', 'role', 'session_id']) assert.ok(k in s, `status.${k}`)
+    assert.match(s.model, /^fake\//)
+  }
+  const res = es.find((e) => e.type === 'result')
+  for (const k of ['subtype', 'is_error', 'result', 'stop_reason', 'num_turns', 'duration_ms', 'total_cost_usd', 'usage', 'modelUsage', 'session_id']) assert.ok(k in res, `result.${k}`)
+  for (const m of Object.keys(res.modelUsage)) assert.match(m, /^fake\/fake-/)
 })

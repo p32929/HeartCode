@@ -99,12 +99,12 @@ export function extractImages(task, root) {
 // One model working on one chat. The chat (sessions.js) outlives it: switching models keeps it.
 export class Session {
   constructor({ client, profile, strat, root, ui, chat }) {
-    Object.assign(this, { client, profile, strat, root, ui, chat: chat ?? newChat(root) })
+    Object.assign(this, { client, profile, strat, root, ui, chat: chat ?? newChat(root), workflow: true }) // workflow: HeartCode's own extras (reviews, nudges, notes, checks…); a program driving it (-p, --acp) turns them off unless --workflow
     // the system prompt's parts are built (and the project map started) a moment after the start, while the user is
     // still typing, so the first message doesn't wait for them
     setTimeout(() => { try { if (!this.mapAt) SYSTEM(this) } catch {} }, 100).unref()
     // the project's conventions are learned beside the work, a few seconds after the session starts, with the first message (a person's session; not a program's run, a helper's or a one-off folder's)
-    setTimeout(() => { if (!this.isSub && !this.ownSystem && !this.ui?.noUser && this.root && !this.client?.cli && !this.maxTurns) learnConventions(this, chore, (m) => this.ui.step('conventions', m, '', { note: true })).catch((e) => log('conventions', `failed: ${e.message}`)) }, 4000).unref()
+    setTimeout(() => { if (!this.isSub && this.workflow && !this.ui?.noUser && this.root && !this.client?.cli && !this.maxTurns) learnConventions(this, chore, (m) => this.ui.step('conventions', m, '', { note: true })).catch((e) => log('conventions', `failed: ${e.message}`)) }, 4000).unref()
   }
 
   // A conversation with messages already (resumed, forked, another tab's): its size estimated until
@@ -468,7 +468,7 @@ export class Session {
     }
     helper.chat.turns = this.chat.turns.slice(-1) // this message's turn: its file changes go there (track), the changes tool reads them
     if (ownFiles?.length) helper.ownFiles = ownFiles.map((f) => path.resolve(root, f)) // a part of the plan: changes only its own files
-    Object.assign(helper, { isSub: true, research: this.research, ran: this.ran, noResearch: this.noResearch, mcp: this.mcp, skills: this.skills, hooks: this.hooks, allowTools: this.allowTools, denyTools: this.userDeny ?? this.denyTools, maxTurns: this.maxTurns, autoCompact: this.autoCompact, appendSystem: this.appendSystem, ownSystem: this.ownSystem, fileCache: this.fileCache, noFormat: this.noFormat, noLsp: this.noLsp })
+    Object.assign(helper, { isSub: true, research: this.research, ran: this.ran, noResearch: this.noResearch, mcp: this.mcp, skills: this.skills, hooks: this.hooks, allowTools: this.allowTools, denyTools: this.userDeny ?? this.denyTools, maxTurns: this.maxTurns, autoCompact: this.autoCompact, appendSystem: this.appendSystem, ownSystem: this.ownSystem, workflow: this.workflow, fileCache: this.fileCache, noFormat: this.noFormat, noLsp: this.noLsp })
     helper.track = own ? (rel, before) => this.track(rel, before) : () => {}
     // a helper that can't see, given screenshots by a tool (a browser): one of your models that can
     // describes them for its job (it has no helpers of its own to ask)
@@ -700,7 +700,7 @@ export class Session {
 
   // at: the task's own state (wrapUpLater), else this message's
   async wrapUp(task, answer, signal, at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs }) {
-    if (this.isSub || !this.memory || this.ui.permission === 'plan') return
+    if (this.isSub || !this.workflow || !this.memory || this.ui.permission === 'plan') return
     // it struggled (said it was stuck, gave up, was handed over): what blocked it is learned, so the
     // next task like this starts knowing it. Solved: what got it out; not: what to know or try first
     // What it learns from: how it ended (the answer, the review's points), not the excuses given on the
@@ -713,7 +713,7 @@ export class Session {
       await learnFromFixes(this, [{ error: what, context: 'general' }], signal, { unsolved, task }).catch((e) => log('learn', `troubles: ${e.message}`))
     }
     // a task that took real figuring out and got done: its how-to is kept as a skill (howto.js), by a cheap model, and the user told
-    if (!unsolved && !this.ownSystem && tookFiguring({ ...at, troubles: at.troubles ?? [] })) await saveHowTo(this, { task, answer, ran: at.ran, troubles: at.troubles ?? [] }, (purpose, messages, sig, need) => chore(this, purpose, messages, sig, need)).catch((e) => log('skillsave', `failed: ${e.message}`))
+    if (!unsolved && this.workflow && tookFiguring({ ...at, troubles: at.troubles ?? [] })) await saveHowTo(this, { task, answer, ran: at.ran, troubles: at.troubles ?? [] }, (purpose, messages, sig, need) => chore(this, purpose, messages, sig, need)).catch((e) => log('skillsave', `failed: ${e.message}`))
     const pages = at.research ?? []
     const turn = at.turn
     const made = Object.entries(turn?.files ?? {}).filter(([rel, before]) => before === null && fs.existsSync(path.join(this.root, rel))).map(([rel]) => rel)
@@ -813,7 +813,7 @@ const INSTALLERS = ['brew', 'apt', 'dnf', 'yum', 'pacman', 'zypper', 'apk', 'nix
 let installersFound
 const NODE_LOCKS = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['package-lock.json', 'npm']]
 const installOf = (s) => {
-  if (s.ownSystem || s.appendSystem) return ''
+  if (!s.workflow || s.ownSystem || s.appendSystem) return ''
   installersFound ??= INSTALLERS.filter((m) => onPath(m))
   s.nodeManager ??= NODE_LOCKS.find(([f]) => fs.existsSync(path.join(s.root, f)))?.[1] ?? ''
   return prompt('agent/install', { managers: installersFound.join(', ') || 'none found', node: s.nodeManager, mac: process.platform === 'darwin', linux: process.platform === 'linux', win: process.platform === 'win32', memory: Boolean(s.memory) && !s.isSub, noUser: Boolean(s.ui.noUser) })
@@ -844,7 +844,7 @@ const alwaysSkill = (k) => {
 // Built beside the work, never in front of it: the text from the last build is used (none the first time, if the
 // first message comes before the build is done), and a newer build starts for the next message. s.mapText
 const mapOf = (s) => {
-  if (s.isSub) return ''
+  if (s.isSub || !s.workflow) return ''
   if (!s.mapBusy && !(Date.now() - s.mapAt < 5000)) { // not more often than every 5 s: starting git costs a few ms
     s.mapBusy = true
     s.mapAt = Date.now()
@@ -859,14 +859,14 @@ const mapOf = (s) => {
 
 // The project's conventions (conventions.js), read once a session: the file written in an earlier one, or edited by the user
 const conventionsOf = (s) => {
-  if (s.isSub || s.ownSystem) return ''
+  if (s.isSub || !s.workflow) return ''
   s.conventions ??= conventionsText(s.root)
   return s.conventions && prompt('agent/conventions-rules', { conventions: s.conventions })
 }
 
 // The project's check commands, once a session (main agent only)
 const checksOf = (s) => {
-  if (s.isSub || s.ownSystem) return ''
+  if (s.isSub || !s.workflow) return ''
   s.checkList ??= checkCommands(s.root)
   return s.checkList.length ? prompt('agent/check-commands', { commands: s.checkList.map((x) => `\`${x}\``).join(', ') }) : ''
 }
@@ -884,10 +884,10 @@ const howToCall = (s) => {
 const cutoffOf = (s) => limitsOf(s.client?.provider, s.client?.baseUrl, s.client?.model)?.knowledge ?? '' // when its training data ends (models.dev)
 // The system prompt in its parts: [name, text] (/context shows each one's size)
 export const systemParts = (s) => {
-  if (s.ownSystem) return [['program', [s.ownSystem, s.appendSystem].filter(Boolean).join('\n\n')]] // --system-prompt: only the program's
+  if (s.ownSystem) return [['program', [s.ownSystem, prompt('agent/through'), s.appendSystem].filter(Boolean).join('\n\n')]] // --system-prompt: the program's, and one line on where the tools come from
   const instructions = userInstructions(s.root)
   return [
-    ['system rules', prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: cutoffOf(s), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
+    ['system rules', !s.workflow ? prompt('agent/system-lean', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub) }) : prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: cutoffOf(s), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), see: Boolean(s.strat.vision), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone) // models that can see often say they can't: told they can
     ['instructions', instructions && prompt('agent/instructions', { instructions })],
     ['conventions', conventionsOf(s)],
     ['project map', mapOf(s)],
@@ -1246,18 +1246,18 @@ async function runNative(s, task, images, signal) {
   s.chat.sentNotes = [...sent, ...notes.map(key), ...pages.map((r) => `research:${r.name}:${r.fetched}`)]
   const known = notes.length || pages.length ? prompt('agent/known', { notes: notes.map((n) => `[[${n.name}]] — ${n.description}`).join('\n'), pages: pages.map((r) => `- ${r.title} — ${r.url} (read ${r.fetched}) → ${r.file}`).join('\n') }).trim() : ''
   // the user's design theme, once a conversation (again when the file changes), only for a message about a UI (design.js)
-  const theme = !s.isSub && !s.ownSystem && UI_TASK.test(task) ? designTheme(s.root) : null
+  const theme = !s.isSub && s.workflow && UI_TASK.test(task) ? designTheme(s.root) : null
   const themed = theme && !(s.chat.sentNotes ??= []).includes(theme.key) ? (s.chat.sentNotes.push(theme.key), prompt('agent/design-theme', { file: theme.file, theme: theme.text })) : ''
   const text = [task, known, themed].filter(Boolean).join('\n\n')
   if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersOf(s.root), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
   // HeartCode named: its own guide with the message, once a conversation (a question about it starts no work, so it can't wait for that)
-  const own = !s.isSub && !s.ownSystem && !(s.chat.sentNotes ??= []).includes('domain:heartcode') && detect(s.root, task).includes('heartcode') ? (s.chat.sentNotes.push('domain:heartcode'), `\n\n${guideText(s, 'heartcode')}`) : ''
+  const own = !s.isSub && s.workflow && !s.ownSystem && !(s.chat.sentNotes ??= []).includes('domain:heartcode') && detect(s.root, task).includes('heartcode') ? (s.chat.sentNotes.push('domain:heartcode'), `\n\n${guideText(s, 'heartcode')}`) : ''
   const said = (ui.permission === 'plan' && !s.isSub ? `${text}\n\n${prompt('agent/plan-mode')}` : text) + own
   const content = images.length ? [{ type: 'text', text: said }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] : said
   s.messages.push({ role: 'user', content })
   const askedAt = s.messages.length // this message's steps start here (what it tried: effortOf)
   s.domainGuides = detect(s.root, task) // the guides for this kind of work, added once it starts on it (guidesFor)
-  if (!s.isSub && !s.client.cli && !s.ownSystem) setImmediate(() => readAhead(s, task).then((n) => n && log('ahead', `${n} file${n === 1 ? '' : 's'} read ahead`)).catch(() => {})) // (after the request is on its way: starting git costs 2 ms) beside the request: the likely files into the cache, nothing waits for it
+  if (!s.isSub && !s.client.cli && s.workflow) setImmediate(() => readAhead(s, task).then((n) => n && log('ahead', `${n} file${n === 1 ? '' : 's'} read ahead`)).catch(() => {})) // (after the request is on its way: starting git costs 2 ms) beside the request: the likely files into the cache, nothing waits for it
   if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
   // one that can't call tools; plan mode may be left mid-message)
@@ -1265,9 +1265,9 @@ async function runNative(s, task, images, signal) {
   // finished, said by the model: its answer ends with the Result block (result.js). The interactive CLI's
   // main conversation only, not -p (its caller checks), a helper (it reports), plan mode (the plan's
   // approval ends it) or another program's system prompt
-  const askDone = () => !s.isSub && !ui.noUser && !s.ownSystem && ui.permission !== 'plan'
+  const askDone = () => !s.isSub && !ui.noUser && s.workflow && !s.ownSystem && ui.permission !== 'plan'
   s.saidDone = null // this message's last answer's Result block: { items, waiting, failed, partly }
-  const guard = newGuard() // calls made again with nothing changed: the earlier result instead
+  const guard = newGuard(!s.workflow) // calls made again with nothing changed: the earlier result instead
   let lastCall = '' // the last call (tool and arguments), and how many times in a row
   let inRow = 0
   // A todo list left done from an earlier message is cleared; an unfinished one stays.
@@ -1386,7 +1386,7 @@ async function runNative(s, task, images, signal) {
       // a coding CLI (clis.js) works on the message itself: its steps shown as they come, each after the words before it
       // a coding CLI's step (clis.js): on the screen, and to a program reading the output (headless)
       const cliStep = (name, detail) => (live && (live.end(), (live = null)), ui.step(name, detail, '', {}), ui.cliStep?.(name, detail))
-      res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: (t) => ((sinceNudge || s.undeclaredSent) && startReview(s, task, signal), out.text(t)), onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => (ui.result('failed', { ok: false }), ui.cliStepFailed?.()) })
+      res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: (t) => ((sinceNudge || s.undeclaredSent) && s.workflow && startReview(s, task, signal), out.text(t)), onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => (ui.result('failed', { ok: false }), ui.cliStepFailed?.()) })
     } catch (e) {
       // The provider refused the request as too long: compacted for the limit it names (or a bit under
       // what was sent), then sent again. Still too long: compacted harder (no latest turns word for
@@ -1555,8 +1555,8 @@ async function runNative(s, task, images, signal) {
     empty = 0
     // "I can't browse / run / see…" with no tool tried this message: it has tools for that. Told what
     // it has, once; said again without trying, the next of your models takes the task
-    // --system-prompt: HeartCode's own workflow is off: an answer is the answer (no checks, reviews or handovers)
-    if (!res.toolCalls.length && s.ownSystem) {
+    // HeartCode's own workflow is off (a program drives it, no --workflow): an answer is the answer (no checks, reviews or handovers)
+    if (!res.toolCalls.length && !s.workflow) {
       showHeld(res.content)
       return res.content
     }
@@ -1731,13 +1731,14 @@ async function runNative(s, task, images, signal) {
       // the first changes to the files with no plan yet (this message, or still open from an earlier one):
       // not made — the plan first, then the changes again. Every change in that reply (one made beside a
       // refused one is easily taken for refused too), once a message; not a helper's (its job is its plan)
-      const planFirst = !s.isSub && !s.ownSystem && (!s.planAsked || s.planHeldIn === res) && EDITS.has(name) && args && allowed(s, name) && ui.permission !== 'plan' && !s.todoTouched && !(s.chat.todos ?? []).some((t) => t.status !== 'completed')
+      const planFirst = !s.isSub && s.workflow && (!s.planAsked || s.planHeldIn === res) && EDITS.has(name) && args && allowed(s, name) && ui.permission !== 'plan' && !s.todoTouched && !(s.chat.todos ?? []).some((t) => t.status !== 'completed')
       if (planFirst) Object.assign(s, { planAsked: true, planHeldIn: res })
       const refused = planFirst ? prompt('agent/plan-first', { file: String(args.path ?? args.file ?? 'the file'), brief: !ui.noUser }) : pre ? (pre.refused ?? null) : !together.has(call.id) && args && allowed(s, name) ? guard.before(name, args) : null
       let out = refused ?? (askedWith.has(call.id) ? 'Asked together with the first ask_user call of this reply: its result has this answer too.' : pre ? await pre.running : together.has(call.id) ? await together.get(call.id) : !allowed(s, name) ? `error: the tool ${name} is not allowed here` : args ? await runTool(name, args, s, signal, call.id) : (s.badCalls?.get(call.id) ?? 'error: the tool arguments were not valid JSON'))
       if (s.mended?.has(call.id) && !failed(out)) out += `\n(HeartCode mended this call: ${s.mended.get(call.id).join('; ')}. Call it that way next time.)`
       if (!refused && args) out += guard.after(name, args, out)
-      if (guard.stuck) stuck ??= guard.stuck
+      if (guard.stuck && s.workflow) stuck ??= guard.stuck
+      if (s.stuckSelf && !s.workflow) s.stuckSelf = null
       if (s.stuckSelf) (stuck ??= s.stuckSelf), (s.stuckSelf = null), s.stuckHandovers++ // it said so itself (todo stuck, a third time)
       if (args && !refused) {
         s.seq++
@@ -1751,21 +1752,21 @@ async function runNative(s, task, images, signal) {
           if (args.path && at) {
             const spot = `${args.path}:${Math.round(at / 10)}`
             const n = (s.spots ??= new Map()).set(spot, (s.spots.get(spot) ?? 0) + 1).get(spot)
-            if (n === 3) out += `\n\n${prompt('agent/same-spot', { file: String(args.path), line: at })}`
+            if (n === 3 && s.workflow) out += `\n\n${prompt('agent/same-spot', { file: String(args.path), line: at })}`
           }
           // a bug fix edited without anything run that shows the bug: asked once to reproduce it first (it may say why it can't)
-          if (args.path && !s.reproNudged && !s.isSub && !isTestFile(String(args.path)) && !DOC_FILE.test(String(args.path)) && looksLikeBugFix(s.task) && !(s.ran ?? []).slice(s.ranAt ?? 0).some((r) => !r.look)) {
+          if (args.path && s.workflow && !s.reproNudged && !s.isSub && !isTestFile(String(args.path)) && !DOC_FILE.test(String(args.path)) && looksLikeBugFix(s.task) && !(s.ran ?? []).slice(s.ranAt ?? 0).some((r) => !r.look)) {
             s.reproNudged = true
             out += `\n\n${prompt('agent/reproduce-first')}`
           }
           if (args.path) s.changed.add(String(args.path))
-          if (args.path) startServer(s, String(args.path)) // a UI file: the dev server starts now, in the background, for the look before "done" (uilook.js)
+          if (args.path && s.workflow) startServer(s, String(args.path)) // a UI file: the dev server starts now, in the background, for the look before "done" (uilook.js)
           docsStart(s, args)
         } else if (CHECKS.has(name)) {
           s.lastCheckAt = s.seq // ran something: a check of what changed (the model judges its result)
           // checking on and on with nothing changed (sleeps, screenshots, play-throughs): told once per
           // change that it's proven or not by now — stop, or fix what's broken
-          if (++s.checksSince === 5 && (s.changed.size || s.isSub)) out += `\n\n${prompt('agent/enough-checks', { n: s.checksSince, choices: (s.chat?.choices ?? []).join('; ') })}`
+          if (++s.checksSince === 5 && s.workflow && (s.changed.size || s.isSub)) out += `\n\n${prompt('agent/enough-checks', { n: s.checksSince, choices: (s.chat?.choices ?? []).join('; ') })}`
         }
       }
       // what was run or checked, for the review and the wrap-up: commands, MCP tools (a browser), helpers, the language server
@@ -1783,8 +1784,8 @@ async function runNative(s, task, images, signal) {
       const sig = `${name} ${call.function.arguments}`
       inRow = sig === lastCall ? inRow + 1 : 1
       lastCall = sig
-      if (inRow >= 3) out += `\n\n${prompt('agent/repeating', { n: inRow, failed: false })}`
-      if (inRow >= 5) stuck = `made the same ${name} call five times in a row`
+      if (inRow >= 3 && s.workflow) out += `\n\n${prompt('agent/repeating', { n: inRow, failed: false })}`
+      if (inRow >= 5 && s.workflow) stuck = `made the same ${name} call five times in a row`
       const no = refusal(out) // refused, held, declined: said so, not left looking done
       if (no) {
         if (name === 'run_command' && refused) ui.step('run', clip(String(args.command ?? ''), 80)) // a command shows itself where it runs, which this one never reached
@@ -1849,7 +1850,7 @@ const GUIDES = { list_files: ['find'], search: ['find'], lsp: ['find'], find_com
 // Docs for the exact installed version of a package the code just used for the first time in this project
 // (docs.js), looked up in the background: the notes come with a later tool result, whenever they're ready.
 function docsStart(s, args) {
-  if (s.ownSystem || !args?.path || !/\.(m?[jt]sx?|cjs|cts|vue|svelte|py|go|rs)$/.test(String(args.path))) return
+  if (!s.workflow || !args?.path || !/\.(m?[jt]sx?|cjs|cts|vue|svelte|py|go|rs)$/.test(String(args.path))) return
   const text = (() => {
     try {
       return fs.readFileSync(path.resolve(s.root, String(args.path)), 'utf8')
@@ -1882,7 +1883,7 @@ function docsReady(s) {
 }
 const STARTS_WORK = new Set(['todo', 'edit_file', 'write_file', 'append_file', 'apply_patch'])
 function guidesFor(s, name) {
-  if (s.ownSystem) return ''
+  if (!s.workflow) return ''
   const sent = (s.chat.sentNotes ??= [])
   const due = (GUIDES[name] ?? []).filter((k) => !sent.includes(`guide:${k}`) && (k !== 'parts' || (!s.isSub && s.subagent && s.team?.().length))) // parts: only with other models to give them to
   sent.push(...due.map((k) => `guide:${k}`))
@@ -1908,7 +1909,7 @@ export function errorOf(out) {
   const key = shown.toLowerCase().replace(/\d+/g, '#')
   return key.length > 5 ? { shown, key } : null
 }
-export function newGuard() {
+export function newGuard(quiet = false) { // quiet: no stuck notes or handover (no workflow); a repeated call still gets the earlier result
   const seen = new Map() // what a call is → { out, at }
   let epoch = 0 // goes up with each change (an edit, a command that can change things)
   let failing = 0
@@ -1956,7 +1957,7 @@ export function newGuard() {
     repeats++
     if (repeats >= 10) g.stuck = 'kept making calls it had already made (10 repeats)' // going round, not finding anything new
     const note = ++idle >= 8 ? signal('made 8 calls in a row that found nothing new') ?? '' : ''
-    return prompt('agent/already-done', { result: was.out, circling: repeats >= 3 }) + note
+    return prompt('agent/already-done', { result: was.out, circling: repeats >= 3 && !quiet }) + (quiet ? '' : note)
   }
   let sameTool = null // the tool (an MCP server's own tool by name) whose calls failed in a row
   let sameFails = 0
@@ -1992,7 +1993,7 @@ export function newGuard() {
     if (EDITS.has(name) && !failed(out)) epoch++
     const k = keyOf(name, a) // after the command's own change: the same again right away is the same
     if (k) seen.set(k, { out: clip(String(out), 6000), at: Date.now() })
-    return note
+    return quiet ? '' : note
   }
   return g
 }
@@ -2428,7 +2429,7 @@ export async function chore(s, purpose, messages, signal, need = 0) {
 // message and the answer before it: a cheap model decides (NONE when it isn't one), beside the work, never in front of it.
 const CORRECTION = /\b(no|not|don'?t|do not|doesn'?t|didn'?t|stop|never|always|instead|wrong|rather|prefer|shouldn'?t|should|i said|i asked|i meant|again|actually|must)\b/i // only to skip a request for a message that can't be one
 export async function learnCorrection(s, task, before) {
-  if (!s.memory || s.isSub || s.ownSystem || s.ui.permission === 'plan' || task.length > 1500 || !CORRECTION.test(task) || !before) return
+  if (!s.memory || s.isSub || !s.workflow || s.ui.permission === 'plan' || task.length > 1500 || !CORRECTION.test(task) || !before) return
   const said = await chore(s, 'correction', [{ role: 'user', content: prompt('agent/correction', { earlier: clip(String(before.answer ?? ''), 1200), request: clip(String(before.task ?? ''), 600), message: clip(task, 1500) }) }], undefined, 1500)
   if (!said || /^\W*none\b/i.test(said)) return
   const lines = said.split('\n').map((l) => l.trim()).filter(Boolean)

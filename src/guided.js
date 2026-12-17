@@ -243,7 +243,7 @@ class Guided {
     const user = `${this.context(est(question) + room + think + tries * 600, skipKey)}\n\n${question}`
     this.instructions ??= userInstructions(this.s.root)
     // --system-prompt: the program's after the step format only (that format is how this mode works at all)
-    const system = (this.s.ownSystem ? [prompt('guided/system'), this.s.ownSystem] : [prompt('guided/system'), this.instructions && prompt('agent/instructions', { instructions: this.instructions }), this.s.appendSystem]).filter(Boolean).join('\n\n')
+    const system = (this.s.ownSystem ? [prompt('guided/system', { lean: !this.s.workflow }), this.s.ownSystem, prompt('agent/through')] : [prompt('guided/system', { lean: !this.s.workflow }), this.instructions && prompt('agent/instructions', { instructions: this.instructions }), this.s.appendSystem]).filter(Boolean).join('\n\n')
     const messages = [
       { role: 'system', content: system },
       { role: 'user', content: user },
@@ -291,7 +291,7 @@ class Guided {
         // not done, as native mode's checks: it said the task needs a change (or tried one) and changed nothing, or it
         // changed files and ran nothing since. Told twice; then the next of your models; with none
         // left, the answer says what's missing (it isn't claimed done)
-        const missing = this.s.ownSystem ? null : (this.st.wantsChange || this.st.editTries) && !this.st.edits ? 'nothing' : this.st.edits && this.st.editsSinceRun ? 'unchecked' : null
+        const missing = !this.s.workflow ? null : (this.st.wantsChange || this.st.editTries) && !this.st.edits ? 'nothing' : this.st.edits && this.st.editsSinceRun ? 'unchecked' : null
         if (missing && (this.held = (this.held ?? 0) + 1) <= 3) {
           if (this.held === 3) {
             const was = this.s.client.model

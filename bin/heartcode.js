@@ -87,9 +87,10 @@ ${c.bold('headless')} (for other programs; flags and output as in Claude Code's 
       --output-format <f>            text (default), json, or stream-json (one JSON event per line)
       --input-format <f>             text (default; the prompt, or stdin) or stream-json (messages on stdin)
       --append-system-prompt <text>  added to HeartCode's system prompt
-      --system-prompt <text>         instead of HeartCode's: the model is only what this says, and HeartCode's
-                                     own workflow is off (plan first, "not done" checks, reviews, memory);
-                                     its tools, permissions and model fallback stay. --system-prompt-file <file>: from a file
+      --system-prompt <text>         instead of HeartCode's: the model is what this says, plus one line that its
+                                     tools come through HeartCode. --system-prompt-file <file>: from a file
+      --workflow                     turn HeartCode's own extras on (plan first, "not done" checks, reviews, memory,
+                                     project map…); off in -p and --acp, where the program decides
       --mcp-config <file|json>       more MCP servers (repeatable); --strict-mcp-config: only those
       --skills-dir <dir>             more skills (repeatable)
       --allowedTools <list>          only these tools (HeartCode's or Claude Code's names: Read, Edit, Bash…)
@@ -2567,6 +2568,7 @@ async function main() {
       'max-retries': { type: 'string' },
       'max-turns': { type: 'string' },
       orchestrate: { type: 'boolean' },
+      workflow: { type: 'boolean' }, // -p, --acp: HeartCode's own extras on (reviews, nudges, notes, checks…)
       all: { type: 'boolean' }, // heart models --all
       json: { type: 'boolean' }, // heart models --json
       'include-partial-messages': { type: 'boolean' }, // stream-json: the replies as they come (thinking too)
@@ -2645,12 +2647,13 @@ async function main() {
     const apps = []
     const makeApp = (root, ui, mcp) => {
       const app = new App({ ...structuredClone(cfg), ...(mcp && { mcp: { extra: [mcp] } }) }, ui, root)
+      if (!f.workflow) app.memory = null // an editor drives it: HeartCode's own notes are part of its workflow
       usePromptsFrom(app.root) // its .heartcode/prompts override the built-in sections (as newApp's)
       return apps[apps.push(app) - 1]
     }
     watchSettings(() => apps, cfg) // the settings page's changes, into every editor session
     trustAll.on = true // an editor: its own workspace trust decides
-    process.exit(await runAcp({ makeApp, version: VERSION, permission: f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : (cfg.permissions ?? 'ask') }))
+    process.exit(await runAcp({ makeApp, workflow: Boolean(f.workflow), version: VERSION, permission: f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : (cfg.permissions ?? 'ask') }))
   }
   const headless = f.print || f['output-format'] || f['input-format'] === 'stream-json'
   if (headless) trustAll.on = true // -p: the folder's own setup is used, as it is (whoever runs it chose the folder)
@@ -2743,7 +2746,7 @@ async function main() {
   if (sub === 'models') return await app.listModels(positionals[1] ?? '', { all: f.all, json: f.json }), ui.close()
   if (f['no-memory']) app.memory = null
   const ownSystem = f['system-prompt'] ?? (f['system-prompt-file'] && fs.readFileSync(f['system-prompt-file'], 'utf8'))
-  if (ownSystem) app.memory = null // HeartCode's notes and lessons are its own workflow: off
+  if (headless && !f.workflow) app.memory = null // HeartCode's notes and lessons are its own workflow: off for a program driving it
   const chat = f['resume-id'] ? loadChat(f['resume-id'], app.root) : f.continue && headless ? listChats(app.root)[0] : f['session-id'] ? (loadChat(f['session-id'], app.root) ?? { ...newChat(app.root), id: f['session-id'] }) : null
   if (f['resume-id'] && !chat) throw new Error(`no session ${f['resume-id']}`)
   if (chat && (headless || !f['resume-id'])) app.setChat(chat) // interactive: resumed below, with its transcript
@@ -2752,7 +2755,7 @@ async function main() {
     app.allowTools = [...(f.allowedTools ?? []), ...(f['allowed-tools'] ?? [])]
     app.denyTools = [...(f.disallowedTools ?? []), ...(f['disallowed-tools'] ?? [])]
     app.orchestrate = Boolean(f.orchestrate)
-    const code = await runHeadless(app, { prompt: positionals.join(' '), input: f['input-format'], output: f['output-format'], appendSystem: f['append-system-prompt'], ownSystem, partial: f['include-partial-messages'] })
+    const code = await runHeadless(app, { prompt: positionals.join(' '), input: f['input-format'], output: f['output-format'], appendSystem: f['append-system-prompt'], ownSystem, workflow: f.workflow, partial: f['include-partial-messages'] })
     if (wt && worktreeState(wt).empty) removeWorktree(wt) // else kept, for the caller to merge (its path is in the log)
     process.exit(code) // MCP servers are stopped by the exit hooks
   }

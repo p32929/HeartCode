@@ -67,7 +67,7 @@ export class HeadlessUI {
   }
   retrying(err, ms, attempt) {
     if (err) this.#err(`heartcode: retrying in ${Math.ceil(ms / 1000)}s (attempt ${attempt}): ${err.message}`)
-    if (err) this.event?.({ subtype: 'retry', attempt, delay_ms: ms, error: plain(err.message) })
+    if (err) this.event?.({ subtype: 'retry', attempt, delay_ms: ms, error: plain(err.message), model: this.waitingFor?.() ?? null })
   }
   // What it's doing now, as the spinner would say it: sent when it changes (a label that's a function,
   // a running command's latest line: read once a second)
@@ -148,7 +148,7 @@ export class HeadlessUI {
 }
 
 // Runs the messages (prompt, or stdin) and writes the output. Returns the exit code.
-// app: the App (bin/heartcode.js); opts: { prompt, input, output, appendSystem, ownSystem }
+// app: the App (bin/heartcode.js); opts: { prompt, input, output, appendSystem, ownSystem, workflow }
 export async function runHeadless(app, opts) {
   const out = opts.output ?? 'text'
   const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\n')
@@ -161,6 +161,7 @@ export async function runHeadless(app, opts) {
   }
   s.appendSystem = opts.appendSystem || undefined
   s.ownSystem = opts.ownSystem || undefined // --system-prompt: the program's, instead of HeartCode's (agent.js)
+  s.workflow = Boolean(opts.workflow) // HeartCode's own extras: off for a program driving it, unless --workflow
   const session_id = app.chat.id
   const model = `${s.client.provider ?? app.cfg.provider}/${s.client.model}`
 

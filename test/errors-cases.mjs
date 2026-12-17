@@ -300,7 +300,7 @@ test('the same error again and again: the search nudge (2nd time), the stuck not
   await fresh()
   await fake.script('fake-main', [1, 2, 3, 4, 5, 6].map(cmd).concat({ text: 'gave up' }))
   await fake.script('fake-b', [{ text: 'The other model took over and says: fixed.' }])
-  const r = await heart(['-p', ...stream, 'make node run without that TypeError'], { cwd: manual(project(), 'fake-main', 'fake-b') })
+  const r = await heart(['-p', '--workflow', ...stream, 'make node run without that TypeError'], { cwd: manual(project(), 'fake-main', 'fake-b') })
   const lasts = (await fake.requests('fake-main')).map((q) => q.last)
   assert.ok(lasts.some((t) => /This error came back: .*web_search that exact message in quotes/.test(t)), 'the search nudge')
   assert.ok(lasts.some((t) => /You look stuck: you got the same error 3 times.*"Tried:"/s.test(t)), 'the stuck note')
@@ -391,7 +391,7 @@ test('the reviewer fails (500): the main task still finishes, exit 0, the change
   const cwd = manual(project(), 'fake-main', 'fake-b')
   await fresh(todo(), write('numbers.txt', Array.from({ length: 40 }, (_, i) => i + 1).join('\n') + '\n'), todo('x', 'completed'), { text: 'Done.' })
   await fake.down('fake-b', 500)
-  const r = await heart(['-p', ...stream, 'Write numbers.txt with 1 to 40, one per line. Use write_file.'], { cwd })
+  const r = await heart(['-p', '--workflow', ...stream, 'Write numbers.txt with 1 to 40, one per line. Use write_file.'], { cwd })
   assert.equal(r.code, 0, r.err.slice(-300))
   assert.equal(fs.readFileSync(path.join(cwd, 'numbers.txt'), 'utf8').split('\n').length, 41)
   assert.match(answerOf(r.out), /Done/)
@@ -424,12 +424,12 @@ test('a handoff whose helper is down: the main model gets the failure as the res
 test('a chore (a correction saved) when every other model is down: it falls back to the working model, and the memory is saved', async () => {
   const cwd = manual(project(), 'fake-main', 'fake-b', 'fake-c')
   await fresh({ text: '7' })
-  await heart(['-p', ...json, 'Reply with the number 7 written as digits.'], { cwd })
+  await heart(['-p', '--workflow', ...json, 'Reply with the number 7 written as digits.'], { cwd })
   await fresh()
   await fake.down('fake-b', 500)
   await fake.down('fake-c', 429)
   await fake.script('fake-main', [{ in: 'is the new message a correction|correction of how the work was done', text: 'Never write numbers as digits here: spell numbers out in words.\nscope: project' }, { text: 'seven' }])
-  const r = await heart(['-p', ...stream, '--resume', '1', "No, don't write numbers as digits in this project, always spell numbers out in words. Reply OK."], { cwd })
+  const r = await heart(['-p', '--workflow', ...stream, '--resume', '1', "No, don't write numbers as digits in this project, always spell numbers out in words. Reply OK."], { cwd })
   assert.equal(r.code, 0, r.err.slice(-300))
   const dir = path.join(cwd, '.heartcode', 'memory')
   const notes = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')) : []
@@ -451,7 +451,7 @@ test('tools in sequence and in parallel: two reads in one reply both come back; 
 
 test('web_search and web_fetch (against the fake\'s own pages: no internet) and more_tools for a small model', async () => {
   await fresh({ tool: 'more_tools', args: { names: ['web_fetch'] } }, { tool: 'web_search', args: { query: 'kumquat secret word' } }, { tool: 'web_fetch', args: { url: `${fake.root}/__page/one`, look_for: 'secret word' } }, { text: 'KUMQUAT-5521' })
-  const r = await heart(['-p', '-m', 'fake/ling-flash', ...stream, 'Find the secret word on the page.'])
+  const r = await heart(['-p', '--workflow', '-m', 'fake/ling-flash', ...stream, 'Find the secret word on the page.'])
   const res = resultsOf(r.out)
   assert.ok(res.some((t) => /fake guide|fake search result/i.test(t)), `web_search: ${res.join('\n---\n').slice(0, 500)}`)
   assert.ok(res.some((t) => /KUMQUAT-5521/.test(t)), `web_fetch: ${res.join('\n---\n').slice(0, 500)}`)

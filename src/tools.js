@@ -625,7 +625,7 @@ async function afterWrite(s, rel, old, res) {
     }
   }
   let lspSaid = false // a language server answered for this file: it already says the type errors
-  if (!s.noLsp) {
+  if (!s.noLsp && s.workflow) {
     s.ui.spinner(`checking ${rel}`)
     const problems = await diagnose(s, rel, res.text)
     s.ui.stopSpin()
@@ -643,7 +643,7 @@ async function afterWrite(s, rel, old, res) {
     if (broken) {
       s.ui.result(`it doesn't parse now`, { ok: false })
       notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
-    } else if (!lspSaid && !s.noTypes && !s.ownSystem && mayRunOwn(s.ui)) {
+    } else if (!lspSaid && !s.noTypes && s.workflow && mayRunOwn(s.ui)) {
       // the project's type checker (checks.js), for the files edited: waited for 1.5 s, later it comes with a later result
       const types = await typeNote(s, rel).catch(() => null)
       if (types) {
@@ -954,7 +954,7 @@ export const handoffAbilities = (me, team) => Object.keys(ABILITIES).filter((a) 
 const CORE = new Set(['read_file', 'search', 'list_files', 'edit_file', 'write_file', 'run_command', 'todo', 'ask_user', 'more_tools'])
 export function smallModel(s) {
   const c = s.client
-  if (!c?.model || s.ownSystem) return false
+  if (!c?.model || !s.workflow) return false
   const key = `${c.provider}/${c.model}`
   if (s.smallKey !== key) (s.smallKey = key), (s.small = levelOf({ provider: c.provider, model: c.model }, 'agentic') === 'small') // asked once per model
   return s.small
@@ -987,16 +987,16 @@ export function extraTools(s) {
   }
   // a step this model can't do (see an image, hear audio, make an image, think hard, read a huge text) that another of
   // yours can: only then is the tool there
-  if (!s.isSub && !s.ownSystem && s.team && s.myAbilities) {
+  if (!s.isSub && s.team && s.myAbilities) {
     const can = handoffAbilities(s.myAbilities(), s.team())
     if (can.length) out.push({ name: 'handoff', get description() { return prompt('agent/tool-handoff', { abilities: can.map((a) => `- ${a}: ${ABILITIES[a].can}`).join('\n') }) }, parameters: obj({ ability: { type: 'string', enum: can }, prompt: str, files: { type: 'array', items: str }, save_as: str }, ['ability', 'prompt']) })
   }
   // the council: the question to the best few models at once (council.js), when this model marks itself unsure
-  if (!s.isSub && !s.ownSystem && s.engineFor && s.team?.().length) out.push({ name: 'council', get description() { return prompt('agent/tool-council') }, parameters: obj({ question: str }, ['question']) })
+  if (!s.isSub && s.workflow && s.engineFor && s.team?.().length) out.push({ name: 'council', get description() { return prompt('agent/tool-council') }, parameters: obj({ question: str }, ['question']) })
   // a short brief of what's about to be built, for the user to approve or change first (a person's session only)
-  if (!s.isSub && !s.ownSystem && !s.ui?.noUser) out.push({ name: 'brief', get description() { return prompt('agent/tool-brief') }, parameters: obj({ brief: str }, ['brief']) })
+  if (!s.isSub && s.workflow && !s.ui?.noUser) out.push({ name: 'brief', get description() { return prompt('agent/tool-brief') }, parameters: obj({ brief: str }, ['brief']) })
   // a real browser, no packages (browser.js); the tool is always there, and says so when there's no Chrome
-  if (!s.ownSystem) out.push({ name: 'browser', get description() { return prompt('agent/tool-browser') }, parameters: obj({ action: { type: 'string', enum: ['open', 'click', 'type', 'read', 'screenshot', 'console', 'wait', 'close'] }, url: str, text: str, selector: str, submit: { type: 'boolean' }, seconds: { type: 'number' } }, ['action']) })
+  out.push({ name: 'browser', get description() { return prompt('agent/tool-browser') }, parameters: obj({ action: { type: 'string', enum: ['open', 'click', 'type', 'read', 'screenshot', 'console', 'wait', 'close'] }, url: str, text: str, selector: str, submit: { type: 'boolean' }, seconds: { type: 'number' } }, ['action']) })
   // several lookups in one call, for a model whose provider takes one tool call per reply (the noParallel quirk)
   if (s.client?.quirks?.noParallel) out.push({ name: 'batch', get description() { return prompt('agent/tool-batch', { tools: [...READ_TOOLS].join(', ') }) }, parameters: obj({ calls: { type: 'array', items: obj({ tool: str, args: { type: 'object' } }, ['tool']) } }, ['calls']) })
   if (s.memory) {
@@ -1007,7 +1007,7 @@ export function extraTools(s) {
     })
   }
   // guides for kinds of work (guides.js): always there, so the model can look one up whenever it needs it
-  if (!s.ownSystem) out.push({ name: 'guide', description: prompt('agent/tool-guide', { guides: guideList() }), parameters: obj({ name: { type: 'string', enum: GUIDE_NAMES } }, ['name']) })
+  if (s.workflow) out.push({ name: 'guide', description: prompt('agent/tool-guide', { guides: guideList() }), parameters: obj({ name: { type: 'string', enum: GUIDE_NAMES } }, ['name']) })
   const forModel = [...(s.skills?.values() ?? [])].filter((k) => k.use !== 'me') // "use: me" skills cost nothing here; "always" ones are in the system prompt, and listed so their files can be read
   if (forModel.length) {
     const skills = forModel.map((k) => `${k.name}: ${k.description}`).join('\n')
@@ -1024,7 +1024,7 @@ export function extraTools(s) {
       out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['small', 'medium', 'big', 'hardest'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
     } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
-  return [...out, ...(s.director && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
+  return [...out, ...(s.director && s.workflow && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
 }
 
 // todo: the model's checklist for this message, shown to the user each time it changes.

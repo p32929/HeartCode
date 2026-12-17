@@ -34,7 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // Started once a message, at the first UI edit: s.ui_server = { job, url (a promise: the address it printed, or null) }
 export function startServer(s, rel) {
-  if (s.isSub || s.ownSystem || s.uiServer || !UI_FILE.test(rel) || s.ui.permission === 'plan' || !mayRunOwn(s.ui) || !findChrome()) return
+  if (s.isSub || !s.workflow || s.uiServer || !UI_FILE.test(rel) || s.ui.permission === 'plan' || !mayRunOwn(s.ui) || !findChrome()) return
   const command = devCommand(s.root)
   if (!command) return
   const job = startJob(s.root, command)

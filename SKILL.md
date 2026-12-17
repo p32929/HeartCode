@@ -8,7 +8,12 @@ description: Run a coding task with HeartCode, a coding agent for any OpenAI-com
 HeartCode is a coding agent in the terminal. Interactively it takes the whole screen, which an
 agent can't drive. Use it **headless**: `heart -p` runs one task without the screen, prints the
 answer (or JSON) and exits. Its flags and output match Claude Code's `claude -p`, plus HeartCode's own
-(permission switches, `--orchestrate`, the `mode`, `role` and `side_request` fields below).
+(permission switches, `--orchestrate`, `--workflow`, the `mode`, `role` and `side_request` fields below).
+
+**Headless is a tool layer.** Your model gets HeartCode's tools (read, edit, write, run commands, search, web, background
+commands, browser) and the plumbing that keeps them working (model fallback, compaction, tool-call repair, permissions,
+the kill guard, secrets hidden). HeartCode's own workflow around the model (plan first, reviews, "not done" checks,
+notes…) is **off** unless you pass `--workflow`. The same for `--acp`.
 
 ## Check it's there
 
@@ -342,66 +347,56 @@ key or an unknown model: ask the user to test it there.
 
 | Flag | |
 |---|---|
-| `--append-system-prompt "<text>"` | your instructions for this run, at the end of the system prompt. HeartCode's own part then says less (no role of its own, no "stay in the project folder", no way of finishing of its own, no install rule) and tells the model to follow yours where they differ; its memory still works (`--no-memory` turns that off) |
-| `--system-prompt "<text>"` / `--system-prompt-file <file>` | instead of HeartCode's system prompt: the model is only what yours says. HeartCode's own workflow is off too (see "What HeartCode does by itself"): an answer is the answer. Its permissions, the safety above and model fallback stay; its `browser`, `handoff`, `council` and `guide` tools are not offered. With `--append-system-prompt` as well, that text follows yours |
+| `--append-system-prompt "<text>"` | your instructions for this run, after a neutral base: "You work through HeartCode, a tool layer that gives you these tools…", the environment and the project folder. No HeartCode persona, rules or guides |
+| `--system-prompt "<text>"` / `--system-prompt-file <file>` | instead of HeartCode's system prompt: the model is what yours says, plus one short line that its tools come through HeartCode. With `--append-system-prompt` as well, that text follows |
+| `--workflow` | HeartCode's own extras on (table below), and its own system prompt ("You are HeartCode…") unless you gave one |
 | `--logs <kinds>` | this run's logs, whatever the user's settings say: `none`, `all`, or some of `tools`, `models`, `agent`, `errors`, `conversation`, `debug`, `requests` (comma-separated). Logs go to files under `~/.heart/logs` (or `HEART_LOGS`), never stdout. `HEART_LOG=<file>` puts every text log in one file |
 | `--mcp-config <file or JSON>` | more MCP servers (repeatable); `--strict-mcp-config`: only those. The model sees every server's tools by name, one line each, and gets a tool's arguments when it uses it (a call that doesn't fit them comes back with what's wrong, not run). What a server says about using its tools comes once, with the first result of one of them |
 | `--skills-dir <folder>` | more skills (repeatable) |
-| `--no-memory` | nothing read or kept: no memory notes, no web pages saved in the project, no wrap-up at the end (see "What a run leaves") |
+| `--no-memory` | with `--workflow`: nothing read or kept (no memory notes, no web pages saved in the project, no wrap-up) |
 
 A project's own `HEARTCODE.md` (or `AGENTS.md`, `CLAUDE.md`) is read like instructions.
 
 ## Tools the model has
 
-Besides reading, searching, editing, writing, running commands, the web, memory and MCP tools:
+Besides reading, searching, editing, writing, running commands, the web and MCP tools (and, with `--workflow`, memory):
 
 | Tool | When it's there, and what it does |
 |---|---|
 | `agent` | another of the user's models (or the same one) does a job; several at once. In orchestrator mode: a job with a kind and size, HeartCode picks the worker |
-| `browser` | a real headless Chrome, Chromium or Edge, kept open between calls: open (a web address, localhost or a project file), click, type, read, screenshot, console, wait, close. No Chrome installed: the tool says so. Hidden in plan mode; not with `--system-prompt` |
+| `browser` | a real headless Chrome, Chromium or Edge, kept open between calls: open (a web address, localhost or a project file), click, type, read, screenshot, console, wait, close. No Chrome installed: the tool says so. Hidden in plan mode |
 | `handoff` | only when the model lacks an ability (seeing images, hearing audio, making images, thinking hard, reading far more text than its window) and one of the user's other models has it: the step goes to the best of those (the next when it fails) and its answer comes back |
-| `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list |
+| `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list; only with `--workflow` |
 | `batch` | only for a model whose provider takes one tool call per reply: several read-only lookups in one call |
-| `more_tools` | only for small models (by the rankings): they get the core tools and call this to turn the others on |
+| `more_tools` | only for small models (by the rankings): they get the core tools and call this to turn the others on; only with `--workflow` |
 | `todo` | the plan; a step can carry `criteria` |
-| `guide`, `skill`, `background`, `lsp` | guides for kinds of work, the user's skills, long-running commands, language-server answers |
+| `skill`, `background`, `lsp` | the user's skills, long-running commands, language-server answers |
+| `guide`, `memory` | guides for kinds of work, notes; only with `--workflow` |
 
 Not in a headless run: `ask_user` (the model decides, and says what it assumed), `brief` (the full screen's "Build it?"
 picker), and `manage` (see "What a caller can't do"). If the model has no tool for a job (a desktop app, video, OCR, a
 file conversion) it doesn't answer "I can't": it searches how the job is done on this OS, and installs the tool only
-when the permission allows other commands (else it says what is needed). That rule is left out with `--system-prompt`
-or `--append-system-prompt`.
+when the permission allows other commands (else it says what is needed). That rule is part of `--workflow`.
 
 ## What HeartCode does by itself
 
-HeartCode's own workflow around the model (a caller gets it for free; `--system-prompt` turns it off, below):
+| | default (`-p`, `--acp`) | with `--workflow` |
+|---|---|---|
+| Tools: read, edit, write, run, search, list, web, background, browser; `batch`, `handoff` (an ability the model lacks, e.g. seeing images), `agent`, `mcp`, `todo`, `lsp`, skills | on | on |
+| Model fallback and rotation, compaction (also on a "too long" refusal), cache marks, tool-call repair, the kill guard, secrets hidden, permissions, guided mode for models without tools, cut-off continuation | on | on |
+| Plan first; "not done" nudges (check commands, cleanup, tests, smoke test, repro, criteria, "I can't", missing files, unchecked changes); the reviewer model | off | on |
+| Type check, language server errors and the UI look (dev server, browser) after edits | off | on |
+| Stuck notes and handover to another model (not only on errors) | off | on |
+| `council`, `brief`, `guide` tools; `more_tools` trimming for small models | off | on |
+| Project map, conventions, check commands, install and "find a working example" rules, training-cutoff note, docs lookup for new packages | off | on |
+| Memory: notes, research saved, wrap-up, how-to skills, corrections, lessons; read-ahead | off | on |
 
-- **Plan first**: the first file change of each message waits for the model's plan (its todo list).
-- **Checks before "done"**: the project's check commands (test, build, lint, type-check scripts, `cargo`, `go`, `pytest`)
-  are listed for the model, and a model that changed files and finishes without running any is sent back once. Also
-  sent back once: debug prints, commented-out code, unused imports or lock files it changed unasked (the cleanup
-  check); new code with no test in a project that has tests; a plan with criteria it didn't meet. A page or game it
-  changed is opened in a headless browser first, and a UI change in a project with a `dev`/`start`/`serve` script is run
-  and looked at (a Chrome is needed).
-- **Type check after an edit**: the project's own checker (`tsc`, `cargo check`, `go vet`, `pyright` or `mypy`) on the
-  file, the errors in the edit's result.
-- **Reviewer**: a change of more than about 20 lines (added plus removed) is reviewed by another of the user's models
-  (the same one when only one is used) before the answer; a NO sends the work back to fix. Smaller changes rely on the
-  checks above.
-- **Stuck detection and handover**: the same error three times, the same lines edited back and forth, or many calls
-  that find nothing new: a note to change approach, then the work goes to the next model in the list.
-- **Docs lookup**: the first time code uses a package that is new to the project, the docs for the exact installed
-  version are read (node_modules, the manifest, the registry) in the background.
-- **Repo map**: a map of the project's code files and the names they declare is in the system prompt.
-- **Memory**: notes and web pages are kept in the project (below).
-
-With `--system-prompt`, none of this runs: no plan, no checks, no review, no handovers, no map, no docs lookup, no UI
-look, no notes, research or wrap-up, and no type check after an edit. The model's first answer without tool calls is the
-answer, and your program does its own checking.
+Without `--workflow` the model's first answer without tool calls is the answer, and your program does its own checking.
+`--workflow` also gives the model HeartCode's own system prompt (unless you pass `--system-prompt`).
 
 ## What a run leaves, and the extra requests
 
-Unless you pass `--no-memory`, a run keeps what it learns in the project it works in:
+With `--workflow` (and no `--no-memory`), a run keeps what it learns in the project it works in:
 `.heartcode/research/` (every web page it read, whole, as Markdown; that folder ignores itself in
 git) and `.heartcode/memory/` (notes). Notes and pages that match a task come with it next time,
 so later runs research less. After a task that read the web, ran commands or made files, a
@@ -495,7 +490,11 @@ Where it is:
 ```
 
 `ok: false` comes with an `error`. `modelUsage` in the `result` has every model that answered before it, whatever its
-role; `side_request` lines after the `result` (the wrap-up) are the only requests it doesn't have.
+role; `side_request` lines after the `result` (the wrap-up) are the only requests it doesn't have. Without `--workflow`
+most side requests (reviews, wrap-up, notes) don't happen, so the stream has few or none.
+
+Additions only, never changes: every `assistant`, `tool_result`, `status`, `retry`, `compact` and `model_switch` line
+that names a model gives it as `provider/model`, and so do the keys of the `result`'s `modelUsage`.
 
 **What the full screen shows, as `system` lines** (`{"type":"system","subtype":…,"session_id":…}`;
 a program that doesn't know a subtype can skip it, as for Claude Code):
@@ -526,8 +525,8 @@ Not in the stream: HeartCode's own prompts (the system prompt, its nudges). Thei
 - Don't run `heart` without `-p` from an agent: it's a full-screen app and waits for a person.
 - Don't put API keys on the command line where other processes can see them; use `HEART_API_KEY`.
 - Don't run `heart settings` unless the user asked: it starts a web page and runs until stopped.
-- Don't use `--system-prompt` only to add instructions or a role: use `--append-system-prompt`, which
-  keeps HeartCode's checks (plan, tests, review). Replace it only when your program brings its own
-  workflow and checks the work itself.
+- Don't use `--system-prompt` only to add instructions: use `--append-system-prompt`. Replace the prompt only when
+  your program brings its own role and workflow. Pass `--workflow` only when you want HeartCode to plan, check and
+  review the work itself.
 - Don't parse logs for results: read `result` (JSON) or the stream. Logs are files, for people
   debugging, and may be off (`--logs none`).

@@ -17,7 +17,7 @@ const show = (what, n, limit) => console.log(`  SPEED ${what}: ${n.toFixed(1)} m
 
 test('speed: the system prompt on this repo (repo map, check commands, docs rules, all parts)', async () => {
   const { systemParts } = await import('../src/agent.js')
-  const s = { root: REPO.replace(/[\\/]+$/, ''), strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
+  const s = { workflow: true, root: REPO.replace(/[\\/]+$/, ''), strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
   const cold = ms(() => systemParts(s)) // the first build of a session: the repo map is built beside it, not waited for
   await sleep(500) // the map is ready
   assert.ok(systemParts(s).some(([name]) => name === 'project map'), 'the project map was built in the background')
@@ -77,7 +77,7 @@ test('speed: Batch D, the stuck watch on a tool result (a guard step, with edits
 
 test('speed: Batch D, the tool list for a small model (more_tools) and a big one, built every step', async () => {
   const { toolsFor } = await import('../src/tools.js')
-  const mk = (model) => ({ root: REPO, client: { provider: 'p', baseUrl: '', model }, strat: { vision: false, thinking: false, context: 8000 }, chat: {}, ui: {} })
+  const mk = (model) => ({ workflow: true, root: REPO, client: { provider: 'p', baseUrl: '', model }, strat: { vision: false, thinking: false, context: 8000 }, chat: {}, ui: {} })
   const small = mk('qwen3.5-0.8b')
   const big = mk('claude-opus-4-1')
   const a = []
@@ -121,7 +121,7 @@ test('speed: Batch D, the conventions sample of this repo (background; not in fr
   assert.ok(took < LIMIT.conv)
   // the part of a session that every message passes: the cached text
   const { systemParts } = await import('../src/agent.js')
-  const s = { root: home, strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
+  const s = { workflow: true, root: home, strat: { context: 131072 }, ui: {}, client: { provider: 'p', baseUrl: '', model: 'm' } }
   systemParts(s)
   const runs = []
   for (let i = 0; i < 20; i++) runs.push(ms(() => systemParts(s)))
