@@ -154,7 +154,7 @@ export const keyId = (key, s = '') => CONTROL_KEYS[key.sequence ?? s] ?? [key.ct
 // (Alt+[ ] would be Esc [ and Esc ], the start of the terminal's own sequences); Alt+O: all of the model's thinking, or its last lines;
 // Alt+L: the whole plan.
 // keybindings.json can move any of them.
-export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+o': 'show_jobs', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
+export const DEFAULT_KEYS = { 'alt+l': 'show_plan', 'alt+o': 'show_jobs', 'alt+h': 'toggle_thinking', 'alt+h': 'toggle_thinking', 'alt+b': 'background_log', 'alt+s': 'send_first', 'alt+a': 'send_all', 'alt+m': 'queue_mode', 'shift+up': 'scroll_line_up', 'shift+down': 'scroll_line_down', 'alt+up': 'scroll_up', 'alt+down': 'scroll_down', 'alt+shift+up': 'scroll_top', 'alt+shift+down': 'scroll_bottom', 'alt+,': 'prev_message', 'alt+.': 'next_message', 'alt+x': 'clear_queue', 'alt+j': 'join_queue', 'alt+t': 'new_tab', 'alt+w': 'close_tab', 'alt+n': 'next_tab', 'alt+p': 'prev_tab', ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`alt+${n}`, `tab_${n}`])) }
 export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
   let raw = {}
   try {
@@ -167,6 +167,8 @@ export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
 }
 
 // mouse reports (SGR), with moves while a button is down (for selecting text)
+const TH = '\u2064' // in front of the first line of the model's thinking, TB in front of the others (thinkBlock)
+const TB = '\u2063'
 const MOUSE_ON = '\x1b[?1000h\x1b[?1002h\x1b[?1006h'
 const MOUSE_OFF = '\x1b[?1006l\x1b[?1002l\x1b[?1000l'
 
@@ -1143,9 +1145,9 @@ export class UI {
     let used = 0
     let cut = false
     for (let i = this.log.length - 1; i >= from; i--) {
-      const t = flat(this.log[i]).replace(/^[^\w\s]{1,2} /, '')
+      const t = flat(this.log[i].replace(/^[\u2063\u2064]/, '')).replace(/^[^\w\s]{1,2} /, '')
       if (t.length >= 8 && said.includes(t)) continue // already in the question
-      const rows = wrapHang(this.log[i], w)
+      const rows = wrapHang(this.log[i].replace(/^[\u2063\u2064]/, ''), w)
       if (used + rows.length > n) {
         cut = true
         break
@@ -1166,6 +1168,7 @@ export class UI {
   response(who) {
     const write = (x) => this.write(x)
     let think = null
+    let skipped = false
     let text = null
     let was = null // the conversation before this reply's first line (discard)
     const mark = () => (was ??= this.full ? { n: this.log.length, open: this.log.at(-1), after: this.afterBlock } : null)
@@ -1174,18 +1177,29 @@ export class UI {
         if (!t || text) return
         this.tokenAt = Date.now() // it answers: no longer "waiting for" it
         if (!think && !String(t).trim()) return // blank thinking (some servers send it): no "✻ thinking" over nothing
+        if (!this.full && this.hideThinking) {
+          // inline, what's printed stays: hidden, thinking isn't printed any more (one line says so, once)
+          if (!think && !skipped) {
+            skipped = true
+            this.replying = true
+            this.label = 'thinking'
+            this.gap()
+            this.print(c.faint(c.italic(`✻ ${who ? `${who} thinking` : 'thinking'} (hidden · ${this.keyFor('toggle_thinking') || 'alt+h'} shows it)`)))
+          }
+          if (!think) return
+        }
         if (!think) {
           mark()
           this.replying = true // its own text shows it's at work: no spinner line after it
           this.liveStep = null
           this.label = 'thinking'
           this.gap()
-          this.print(c.faint(c.italic(`✻ ${who ? `${who} thinking` : 'thinking'}`)))
+          this.thinkBlock(() => this.print(c.faint(c.italic(`✻ ${who ? `${who} thinking` : 'thinking'}`))))
           const style = (x) => c.think(c.italic(x))
           think = new Block(write, { style })
           if (color) think = new Markdown(think, style)
         }
-        think.push(t)
+        this.thinkBlock(() => think.push(t), false)
       },
       text: (t) => {
         if (!t) return
@@ -1195,7 +1209,7 @@ export class UI {
           this.replying = true
           this.liveStep = null
           if (this.label === 'thinking') this.label = 'answering'
-          think?.end()
+          if (think) this.thinkBlock(() => think.end(), false)
           this.gap()
           text = new Block(write, { marker: '● ', markerStyle: (x) => c.bright(c.bold(x)), style: c.text })
           if (color) text = new Markdown(text, c.text) // plain text (piped, NO_COLOR) stays as the model wrote it
@@ -1204,7 +1218,7 @@ export class UI {
       },
       end: () => {
         if (text) text.end()
-        else if (think) think.end()
+        else if (think) this.thinkBlock(() => think.end(), false)
         this.replying = false
         this.afterBlock = Boolean(text || think)
       },
@@ -1475,7 +1489,7 @@ export class UI {
     if (!this.full) return
     this.full = false
     const keep = 300
-    const lines = this.log.join('\n').replace(/\n+$/, '').split('\n')
+    const lines = this.log.join('\n').replace(/[\u2063\u2064]/g, '').replace(/\n+$/, '').split('\n')
     const left = lines.length > keep ? `${c.faint(`… ${lines.length - keep} earlier lines in the session${this.sessionNumber?.() ? ` (heart --resume ${this.sessionNumber()})` : ''}`)}\n` : ''
     this.out.write(MOUSE_OFF + '\x1b[?2004l\x1b[<u\x1b[?1049l' + left + lines.slice(-keep).join('\n') + '\n')
   }
@@ -1514,6 +1528,26 @@ export class UI {
     this.render()
   }
 
+  // Everything written inside fn is the model's thinking: its first line (the header) and the rest are
+  // marked (a character in front of the line, TH and TB), so Alt+H can collapse them (#rows).
+  // head: fn starts the block (writes its header); else it goes on with one
+  thinkBlock(fn, head = true) {
+    const was = this.thinkMark
+    this.thinkMark = head ? TH : TB
+    try {
+      return fn()
+    } finally {
+      this.thinkMark = was
+    }
+  }
+
+  // Alt+H: all the thinking, shown or collapsed to a line each (past and future); remembered
+  toggleThinking(hide = !this.hideThinking) {
+    this.hideThinking = hide
+    this.onThinking?.(!hide)
+    this.render()
+  }
+
   // The conversation as screen rows (wrapped to the width; cached per line).
   // While it works, the step running spins its ● until its result; what it waits on between steps is
   // said once, by the spinner under the conversation.
@@ -1522,16 +1556,40 @@ export class UI {
     const spin = this.timer && !this.asking ? c.running(FRAMES[this.frame % FRAMES.length]) : null
     let last = this.log.length - 1
     while (last >= 0 && !this.log[last]) last--
-    const live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
+    let live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
     const out = []
     this.sentRows = [] // the rows your messages start on (Alt+, and Alt+.)
-    this.log.forEach((line, i) => {
-      if (i === live) return out.push(...wrapHang(line.replace('●', spin), cols), ...(this.liveOut ?? []).flatMap((l) => wrapHang(l, cols))) // not kept: it changes every frame (and its output so far under it)
+    const hide = this.full && this.hideThinking
+    for (let i = 0; i < this.log.length; i++) {
+      const line = this.log[i]
+      const ch = line.charCodeAt(0)
+      const marked = ch === 0x2063 || ch === 0x2064
+      if (hide && ch === 0x2064) {
+        // a thinking block: its marked lines and the blank ones between, one line in their place
+        let j = i + 1
+        let n = 0
+        let end = i
+        while (j < this.log.length && (this.log[j].charCodeAt(0) === 0x2063 || !plainOf(this.log[j]).trim())) {
+          if (this.log[j].charCodeAt(0) === 0x2063) (n++, (end = j))
+          j++
+        }
+        const head = plainOf(line).slice(1).replace(/^\s*/, '')
+        const said = n ? `${n} line${n > 1 ? 's' : ''} hidden` : 'hidden'
+        if (i <= live && live <= end) live = -1
+        out.push(...wrapHang(c.faint(c.italic(`${head.replace(/ thinking.*$/, ' thinking')} (${said} · ${this.keyFor('toggle_thinking') || 'alt+h'})`)), cols))
+        i = end
+        continue
+      }
+      if (hide && ch === 0x2063) continue // (a block's body whose header is gone)
+      if (i === live) {
+        out.push(...wrapHang(line.replace('●', spin), cols), ...(this.liveOut ?? []).flatMap((l) => wrapHang(l, cols))) // not kept: it changes every frame (and its output so far under it)
+        continue
+      }
       const w = this.wrapped[i]
-      if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(line, cols), sent: /^♥ \S/.test(plainOf(line)) } // at spaces, wrapped rows under the text
+      if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(marked ? line.slice(1) : line, cols), sent: /^♥ \S/.test(plainOf(line)) } // at spaces, wrapped rows under the text
       if (this.wrapped[i].sent) this.sentRows.push(out.length)
       out.push(...this.wrapped[i].rows)
-    })
+    }
     return out
   }
 
@@ -2184,6 +2242,9 @@ export class UI {
         return this.onPanel?.()
       case 'show_plan':
         return this.showPlan()
+      case 'toggle_thinking':
+        this.toggleThinking()
+        return this.notice(this.hideThinking ? `Thinking hidden · ${this.keyFor('toggle_thinking') || 'alt+h'} shows it` : 'Thinking shown', 2500)
       case 'show_jobs':
         return this.onJobs?.() ?? this.notice('No jobs: the orchestrator gives them out', 2500)
       case 'stop':
@@ -2766,6 +2827,10 @@ export class UI {
     const parts = s.replace(/\r/g, '').split('\n')
     parts.forEach((part, k) => {
       if (k) this.log.push(sgrPrefix(this.sgr))
+      if (this.thinkMark && part.trim() && !plainOf(this.log.at(-1)).trim()) {
+        this.log[this.log.length - 1] = this.thinkMark + this.log.at(-1)
+        this.thinkMark = TB
+      }
       this.log[this.log.length - 1] += part
       this.sgr = sgrState(this.sgr, part)
     })
@@ -2785,7 +2850,7 @@ export class UI {
   }
   unmark(m, title) {
     if (this.log !== m.log || this.log.length <= m.at || !this.log[m.at].startsWith(m.base)) return this.render()
-    const text = [this.log[m.at].slice(m.base.length), ...this.log.slice(m.at + 1)].join('\n').replace(/^(\s*\n)+|\s+$/g, '')
+    const text = [this.log[m.at].slice(m.base.length), ...this.log.slice(m.at + 1)].join('\n').replace(/[\u2063\u2064]/g, '').replace(/^(\s*\n)+|\s+$/g, '')
     this.log.length = m.at + 1
     this.log[m.at] = m.base
     Object.assign(this, { tail: m.tail, sgr: m.sgr })

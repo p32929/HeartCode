@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import http from 'node:http'
 import { started, KEY, sleep, config, canPty, REPO, project } from './lib.mjs'
 
 const skip = !canPty && 'needs a pseudo-terminal (python3, macOS or Linux)'
@@ -421,4 +422,58 @@ test('the settings page sets permission switches (config.json); a bad one is ref
   await t.type(KEY.esc, { quiet: 600 })
   await t.alive()
   await t.close()
+})
+
+// a server that thinks out loud (reasoning_content) and then answers, whatever it's asked
+function thinkingServer() {
+  const server = http.createServer((q, r) => {
+    let body = ''
+    q.on('data', (d) => (body += d))
+    q.on('end', () => {
+      if (!q.url.endsWith('/chat/completions')) return r.writeHead(404).end('{}')
+      const stream = JSON.parse(body || '{}').stream
+      if (!stream) return r.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 2 } }))
+      r.writeHead(200, { 'content-type': 'text/event-stream' })
+      const send = (delta, fin) => r.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: fin ?? null }] })}\n\n`)
+      send({ role: 'assistant', reasoning_content: 'PONDERING-ONE first thought\nPONDERING-TWO second thought\n' })
+      send({ content: 'The answer is 42.' })
+      send({}, 'stop')
+      r.end('data: [DONE]\n\n')
+    })
+  })
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server)))
+}
+
+test('Alt+H hides all the thinking (one line each) and shows it again; remembered after a restart', { skip, timeout: 120_000 }, async () => {
+  const server = await thinkingServer()
+  const args = ['--base-url', `http://127.0.0.1:${server.address().port}/v1`, '--api-key', 'test-key-1234', '--model', 'think-1']
+  try {
+    let t = await started(args)
+    await t.type('hello' + KEY.enter, { quiet: 1500, max: 40_000 })
+    await t.waitFor('The answer is 42', 30_000)
+    await t.settle({ quiet: 800 })
+    assert.match(t.since(), /PONDERING-TWO/, 'the thinking shows')
+    let shown = await t.type(KEY.alt('h'), { quiet: 600 })
+    assert.match(shown, /Thinking hidden/)
+    assert.match(shown, /thinking \(\d+ lines? hidden/, 'one line says where it was')
+    assert.ok(!shown.includes('PONDERING-TWO'), 'the thinking is gone')
+    assert.match(shown, /The answer is 42/, 'the answer stays')
+    assert.equal(config().showThinking, false)
+    shown = await t.type(KEY.alt('h'), { quiet: 600 })
+    assert.match(shown, /PONDERING-TWO/, 'back again')
+    assert.equal(config().showThinking, true)
+    await t.type(KEY.alt('h'), { quiet: 600 })
+    await t.close()
+    // hidden, remembered: a new message's thinking is one line from the start
+    t = await started(args)
+    await t.type('again' + KEY.enter, { quiet: 1500, max: 40_000 })
+    await t.waitFor('The answer is 42', 30_000)
+    await t.settle({ quiet: 800 })
+    assert.ok(!t.since().includes('PONDERING-TWO'), 'still hidden after a restart')
+    assert.match(t.since(), /thinking \(\d+ lines? hidden/)
+    await t.type(KEY.alt('h'), { quiet: 600 }) // leave it shown
+    await t.close()
+  } finally {
+    server.close()
+  }
 })

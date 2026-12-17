@@ -2456,7 +2456,7 @@ function helperUI(ui, label, model, job) {
       end() {
         streaming.set(ui, streaming.get(ui) - 1)
         if (live) live.end()
-        else if (thought.trim()) ui.print(c.faint(c.italic(`  ✻ ${label} thinking`)) + `\n${c.think(c.italic(thought.trim().replace(/^/gm, '    ')))}`)
+        else if (thought.trim()) (ui.thinkBlock ?? ((f) => f()))(() => ui.print(c.faint(c.italic(`  ✻ ${label} thinking`)) + `\n${c.think(c.italic(thought.trim().replace(/^/gm, '    ')))}`))
         if (!said.trim()) return
         if (job) job.answer = said.trim()
         ui.print(`  ${c.bright(c.bold('●'))} ${c.bold(label)}`)

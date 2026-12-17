@@ -187,6 +187,7 @@ function keysHelp(keys = {}, mouse = false, voice = false) {
     ['Shift+Tab', 'change what runs without asking (permissions)'],
     [forAct('show_plan'), 'the whole plan in a box (only three of its steps show while it works)'],
     [forAct('show_jobs'), "the orchestrator's jobs: each model tried and why, its steps with times, the watch's notes, its thinking and answer"],
+    [forAct('toggle_thinking'), 'show or hide all of the model\'s thinking (a hidden block is one line)'],
     [forAct('background_log'), "the background commands' logs in a dialog, a tab each (←/→ switch, ↑/↓ scroll, K twice stops one, Esc closes); with text in the box it moves back a word instead"],
     [forAct('new_tab'), 'new tab'],
     [forAct('close_tab'), 'close this tab'],
@@ -1613,6 +1614,7 @@ function applySettings(apps, cfg, what) {
     if (what === 'provider') app.lists = {} // its list switched on or off, a model added by name
     if (what === 'setting:permissions' && !ui.noUser) ui.setPermission(cfg.permissions) // -p and ACP keep the mode they were given (--permission-mode, the editor's)
     if (what === 'setting:permissionSwitches' && !ui.noUser) ui.overrides = switchesFor(cfg, app.root)
+    if (what === 'setting:showThinking' && ui.toggleThinking) ui.toggleThinking(cfg.showThinking === false)
     if (what === 'setting:mouse') ui.setMouse(cfg.mouse !== false)
     if (what === 'setting:statusBar') ui.render?.() // the status bar's layout changed: redraw it now
     if (what === 'setting:effort' && app.s?.strat.thinking) app.s.client.effort = effortOf(cfg)
@@ -2660,6 +2662,11 @@ async function main() {
     ui.permission = f['dangerously-skip-permissions'] ? 'all' : f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : f.ask ? 'ask' : f.yes ? 'all' : (cfg.permissions ?? 'all')
     if (!headless) {
       ui.queueMode = cfg.queue ?? 'all'
+      ui.hideThinking = cfg.showThinking === false
+      ui.onThinking = (show) => {
+        cfg.showThinking = show
+        saveConfig(cfg)
+      }
       ui.onQueueMode = (mode) => {
         cfg.queue = mode
         saveConfig(cfg)

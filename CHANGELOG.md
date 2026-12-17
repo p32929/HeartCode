@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.224 (2026-12-17)
+
+- **Alt+H shows or hides all the thinking**: one key collapses every thinking block, past and future, to one line (`✻ thinking (12 lines hidden · Alt+H)`) and shows them all again at once; the choice is saved (settings page, General: "Show the model's thinking"). Inline (not full screen) a hidden block is not printed any more, one line says so.
+
 ## 0.1.223 (2026-12-17)
 
 - **Fixes**: the project map is there for the first message (a headless run or the first message of a session): the map build starts with the session, and the first request waits for it at most 0.6 s (it takes 100-250 ms; nothing waits when it is ready). And "your answer names files that aren't in the project" is said once a message: an answer like "I could not create made.txt" named the file again and again, so a declined command sent the model round 30 times.

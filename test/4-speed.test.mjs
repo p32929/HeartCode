@@ -235,3 +235,21 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
 const LIMIT = { aheadBlock: 10, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10 }
+
+test('speed: Alt+H on a long conversation (400 thinking blocks, 5000 lines) hides and shows it at once', async () => {
+  const { UI } = await import('../src/ui.js')
+  const ui = new UI({ input: { isTTY: true, on() {}, off() {} }, output: { isTTY: true, columns: 120, rows: 40, write() {}, on() {}, off() {} } })
+  ui.full = true
+  for (let b = 0; b < 400; b++) {
+    const r = ui.response('')
+    r.think(`thought ${b} line one\nthought ${b} line two\nline three\n`)
+    r.text(`answer ${b}\n${Array.from({ length: 6 }, (_, i) => `result line ${i}`).join('\n')}`)
+    r.end()
+  }
+  ui.render()
+  const both = []
+  for (let i = 0; i < 9; i++) both.push(ms(() => (ui.toggleThinking(true), ui.toggleThinking(false))))
+  const one = median(both) / 2
+  console.log(`  SPEED Alt+H toggle on ${ui.log.length} lines: ${one.toFixed(1)} ms`)
+  assert.ok(one < 100, `toggling took ${one} ms`)
+})
