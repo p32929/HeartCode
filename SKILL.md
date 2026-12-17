@@ -1,13 +1,14 @@
 ---
 name: heartcode
-description: Run a coding task with HeartCode, a coding agent for any OpenAI-compatible model (OpenRouter, Groq, Ollama, LM Studio, your own server…), from a script or another AI agent. Use it to hand a task to a different or cheaper model, get a second opinion on code, or run work in an isolated git worktree. Headless: `heart -p`, JSON out, exit code 0 or 1.
+description: Run a coding task with HeartCode, a coding agent for any OpenAI-compatible model (OpenRouter, Groq, Ollama, LM Studio, your own server…), from a script or another AI agent. Use it to hand a task to a different or cheaper model, to have one model plan and several others do the jobs (--orchestrate), to get a second opinion on code, or to work in an isolated git worktree. Headless: `heart -p`, text, JSON or a stream of events (every line says which model and role made it), permission switches per run, exit code 0 or 1.
 ---
 
 # HeartCode, for AI agents
 
 HeartCode is a coding agent in the terminal. Interactively it takes the whole screen, which an
 agent can't drive. Use it **headless**: `heart -p` runs one task without the screen, prints the
-answer (or JSON) and exits. Its flags and output match Claude Code's `claude -p`.
+answer (or JSON) and exits. Its flags and output match Claude Code's `claude -p`, plus HeartCode's own
+(permission switches, `--orchestrate`, the `mode`, `role` and `side_request` fields below).
 
 ## Check it's there
 
@@ -64,22 +65,23 @@ skipped; the command still exits `0`.
 | `provider/model` (`-m groq/openai/gpt-oss-120b`), or a model of #1's provider alone | that model alone: never another one, also when it fails (a rate limit or an outage is tried again, up to `--max-retries`) |
 | that, plus `--fallback-model provider/model` (repeatable) | that model, then the fallbacks in order when it fails (as `claude -p --fallback-model`) |
 
+`--provider <name>` and `-u <url>` (a server for this run) also mean one model, alone.
+
 **Failures:** with `auto` (the list), any failure (an error status of any kind, a timeout, a reply
 that stops coming or breaks off, a lost connection, an error page from a proxy, an empty reply, a
 reply the provider's filter stopped) makes way for the next model, from another provider first; that provider's other models
-are tried only after every provider has had a go. A model whose test on the settings page failed
-in the last 12 hours is skipped too (unless every model's did). None of it shows: the run goes on with the model
-that answers. It stops with exit code `1` only when every model in the list fails: at once if they
-all refused the request outright, else after `--max-retries` (10) whole rounds of them. A single
+are tried only after every provider has had a go. None of it shows in the answer: the run goes on with the model
+that answers (the stream says so: `model_switch`). It stops with exit code `1` only when every model in the list fails:
+at once if they all refused the request outright, else after `--max-retries` (10) whole rounds of them. A single
 model (`-m <model>`) waits out rate limits and outages, up to `--max-retries` tries, and stops at
 any other error. A provider that refuses a part of the request HeartCode can do without (the
 model's thinking sent back, the thinking effort, keys in the tools' schemas, images) gets it again without that part,
-and that is remembered for the model for a day. When a conversation takes 85% of the window of the
-model answering (room is kept for the reply), a model of the list with room for all of it takes
-over (the first such one in the list's order); only when none has room is it summarized. When the
-list moves on to a model with a smaller window, it's summarized for that model before it's sent.
-Each request is fitted to the model it goes to: one that can't see gets a note in place of each
-image, one that can't call tools gets the tool calls as text.
+and that is remembered for the model for a day.
+
+A model is never taken out of the list for failing: a failed test on the settings page, a poor track record
+or a rate limit only puts it later in the order, and it is used when it is the only one or the better ones failed too
+(a real success clears a failed test at once). A model that can't see images because its image test failed gets its
+images described by a model that can, for an hour.
 
 **Track record:** HeartCode remembers how each model does in real work (`~/.heart/records.json`:
 tasks finished, handovers, reviews that said no, broken replies), unless the user turned it off on
@@ -87,8 +89,6 @@ the settings page. With `auto`, the next model after a failure is picked by the 
 that record, and a #1 that failed most of its recent work doesn't start the run while another model
 can (the `init` line's `model` says which one did). A run's record counts for the next ones (`--temp`:
 not kept).
-
-`--provider <name>` and `-u <url>` (a server for this run) also mean one model, alone.
 
 `heartcode page <file|url>` checks a web page in a headless browser (errors, a blank page, a click
 that breaks it, text too faint to read, content hidden at load, icons that don't draw: exit 0 when it
@@ -109,7 +109,9 @@ heart -p --output-format json -C /path/to/project "fix the failing test in math.
 ```
 
 - `-C <folder>`: the project to work in (default: the current folder). A folder, not a file.
-- The prompt is the last argument, or stdin: `echo "explain src/agent.js" | heart -p`.
+- The prompt is the last argument, or stdin: `echo "explain src/agent.js" | heart -p`. It goes to the
+  model whole, however long (only the full screen turns a big paste into a file or a label). A prompt that
+  starts with `/name` runs the user's skill `name`.
 - An image goes with the task as `@path/to/shot.png` or a full path (`/Users/me/shot.png`) in the
   prompt, or as an image block in stream-json. A file name only mentioned ("rename logo.png") isn't
   attached. A model that can't see gets it looked at by one of the user's models that can.
@@ -121,14 +123,17 @@ heart -p --output-format json -C /path/to/project "fix the failing test in math.
 ```json
 { "type": "result", "subtype": "success", "is_error": false, "result": "Fixed it: …",
   "stop_reason": "end_turn", "num_turns": 6, "duration_ms": 41200, "total_cost_usd": 0.0031,
-  "usage": { "input_tokens": 18000, "output_tokens": 900 }, "session_id": "20261027-…" }
+  "usage": { "input_tokens": 18000, "output_tokens": 900 },
+  "modelUsage": { "groq/openai/gpt-oss-120b": { "inputTokens": 18000, "outputTokens": 900 } },
+  "session_id": "20261027-…" }
 ```
 
 Read `is_error` and `result`. `subtype` is `success`, `error_during_execution` or
 `error_max_turns`. `stop_reason` is why the answer ended, in Claude's words: `end_turn`, or
 `max_tokens` when it was still cut off (see "Cut-off replies" below), `refusal` when the
-provider's filter stopped it. Without `--output-format`, stdout is just the answer text, and an error
-goes to stderr. Logs never go to stdout.
+provider's filter stopped it. `usage` and `modelUsage` (per `provider/model`) cover every request the message
+made, helpers' and side requests' too, except the wrap-up after the result (see "What a run leaves"). Without
+`--output-format`, stdout is just the answer text, and an error goes to stderr. Logs never go to stdout.
 
 ## Continue the same conversation
 
@@ -141,24 +146,94 @@ heart -p --output-format json --resume 20261027-… "now add a test for the empt
 heart -p --continue "…"          # or: the last session in this folder
 ```
 
+A session doesn't remember its mode: `--resume` of one made in the other mode works, and the run is in the mode its
+own flags say (below).
+
+## Normal mode vs orchestrator mode
+
+A run is in one of two modes, chosen by the caller and fixed for the run:
+
+| | Normal (the default) | Orchestrator (`--orchestrate`) |
+|---|---|---|
+| Who works | one model reads, edits and runs commands; it can hand a job to a helper (`agent` tool: one of the user's models, or itself) | one model (the orchestrator) plans, reads, searches and checks; it can't edit or run commands; each change, command or check is a **job** for a **worker** |
+| Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder, else any of the user's models |
+| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and size (`small` to `hardest`), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. Research jobs go before coding jobs |
+| No worker can take the job, or all failed it | (n/a) | the orchestrator does the job itself with its own tools (`job_end` says `role: "orchestrator"`) |
+| Stream | `init.mode` is `normal` | `init.mode` is `orchestrator`, plus the `job_*` events below |
+
+Headless is **always normal unless `--orchestrate` is given**, whatever the user set in the full screen
+(the full screen orchestrates by default; its `/mode manual` is the other way). The mode can't change during a run,
+and there is no control request to change it (an unknown one is answered with an error). The user's picks for the
+folder (`.heartcode/models.json`: the orchestrator, the workers, a set of models) are used by a headless run too, in
+either mode.
+
+Two runs at once in different modes on one project don't share a mode, a conversation or a plan: each has its own
+session, and the user's full screen being in the other mode changes nothing for them. They do share the project's
+files (as two people would), `~/.heart/records.json` (the track record, written without a lock: two runs finishing
+together can lose one result) and `.heartcode/`'s notes. Give each its own `--worktree=<name>` to keep their changes apart.
+
+Orchestrator events (`system` lines, in stream-json, besides the ones below):
+
+| `subtype` | Fields | When |
+|---|---|---|
+| `job_start` | `job` (number), `kind`, `size`, `role`, `model`, `why` (why that model), `task` | a job begins on its first model |
+| `job_step` | `job`, `role`, `model`, `tool`, `detail` | a step the worker took (read, edit, run…) |
+| `job_switch` | `job`, `role`, `from`, `to` (a model, or a list when two at once), `why`, `chose` | the job moved to another model |
+| `job_watch` | `job`, `note` | the watch on a worker (every 30 s): quiet too long (nudged, then stopped), or a cheap model's "off track" |
+| `job_end` | `job`, `ok`, `role`, `model`, `secs`, `steps`, `tokens`, `cost`, `files`; on failure `tries: [{ model, why }]` instead of `role` and `model` | the job is done, or every model failed it |
+
+`role` is `worker`, or `orchestrator` when the orchestrator did the job itself. The orchestrator's `agent` calls
+(`kind`, `size`, `prompt`) are ordinary `tool_use` lines; a job's result is the `agent` call's `tool_result`.
+With `--orchestrate`, `-m` picks the orchestrator, not the worker. `--max-turns` applies to the workers too.
+
 ## Keep it safe
 
 Headless never asks anyone. What the permission mode would ask about is declined, and the
 model is told why. A question the model would ask the user (what to build, how it should look,
-what testing) it decides itself, and says in its reply what it assumed: put the choices that
-matter in the prompt. An MCP tool its server marks read-only is never asked about. The model can't
-give itself a freer permission mode (its `manage` tool asks the user, so headless refuses it), and
-can't switch the model you chose.
+what testing) it decides itself (it has no `ask_user` tool), and says in its reply what it assumed: put the choices
+that matter in the prompt. An MCP tool its server marks read-only is never asked about.
 
 | You want | Flags |
 |---|---|
 | Answers only, no changes (review, explain, find) | `--allowedTools Read,Grep,Glob` |
-| Edits, but no shell commands | `--permission-mode commands` |
+| Edits, but nothing else: no commands, no web, no MCP tools | `--permission-mode commands` |
 | Everything (edits and commands) | `--permission-mode all` (the default unless the user set another) |
+| Nothing changed or run | `--permission-mode ask` (every edit and command is declined) |
+| Only reading (plan mode): no edits, read-only commands still run | `--permission-mode plan` |
 | Changes kept apart from the user's files | `--worktree=<name>` (in a git repo): it works in `.heartcode/worktrees/<name>` on the branch `heartcode/<name>`; kept if anything changed (merge it from there), removed if nothing did |
 | A cap on how long it works | `--max-turns 30` (model steps), `--max-retries 3` (a failing provider) |
 | No logs, or only some | `--logs none`, or e.g. `--logs errors,requests` (the user's settings stay as they are) |
 | Nothing kept: no session, logs, settings or notes in `~/.heart`, nothing in the project's `.heartcode/` | `--temp` (a throwaway copy, shared by the `--temp` runs going on at once, deleted after the last; the project's notes and research are read, and what the run adds goes with the copy)  With `--worktree` too, the worktree itself is made in the project's `.heartcode/worktrees/` (git needs it in the repository) |
+
+**Permission switches** set each kind of action on top of the level, for this run:
+
+```sh
+heart -p --allow edit,web --ask shell "…"
+```
+
+| Switch | What it covers |
+|---|---|
+| `edit` | edit project files |
+| `readonly` | run read-only commands |
+| `shell` | run other commands |
+| `web` | web fetch and search |
+| `mcp` | MCP tools |
+| `outside` | write outside the project (off at every level: only `--allow outside` lets a write go there) |
+
+`--allow` lists the switches that are never asked, `--ask` the ones that are. Headless nobody can answer, so **ask
+means declined** (the model is told, and says what it would have done). An unknown name is an error (exit 1). The
+level (`--permission-mode`) is the starting point and the switches are changes on top of it; plan mode blocks edits and
+commands whatever a switch says. (`--ask` with no list is the old meaning: ask about everything.) The user's own
+switches (saved for the folder or everywhere) apply too, under yours.
+
+Stream-json input can change them during the run, from the next request on (it adds to the switches in force):
+
+```json
+{"type":"control_request","request_id":"3","request":{"subtype":"set_permission_switches","allow":"edit,web","ask":"shell"}}
+```
+
+It is answered with a `control_response` (`success`, or `error` with the reason for a bad name). `allow` and `ask` are
+comma-separated strings, either may be left out.
 
 Tool names: HeartCode's own (`read_file`, `edit_file`, `write_file`, `run_command`, `search`,
 `list_files`, `changes`, `web_fetch`, `web_search`…) or Claude Code's (`Read`, `Edit`, `Write`, `Bash`,
@@ -166,6 +241,42 @@ Tool names: HeartCode's own (`read_file`, `edit_file`, `write_file`, `run_comman
 tools are named as in Claude Code: `mcp__<server>__<tool>`; `mcp__<server>` means all of one
 server's tools, `mcp` all of them. (The model itself reaches them through one `mcp` tool that lists
 each by name; in the output they keep their own names, below.)
+
+HeartCode's own checks that run a project's tool (the type checker after an edit, the project's dev server for looking
+at a UI change) run only where the permission allows other commands: with `--ask shell` (or a level that asks) and
+headless they don't run.
+
+## What a caller can't do
+
+Whatever flags a program passes, HeartCode keeps these true. They are the user's, not the caller's:
+
+- **Read the user's API keys.** No tool result shows one: the providers' keys, the Telegram token and `HEART_API_KEY` /
+  `OPENAI_API_KEY` are replaced by `[an API key, hidden]` in every tool result, also in a file the model reads or an
+  environment it prints. `heart providers` and `heart config` show them masked (`sk-a…z9`). The model's instructions
+  say a key can't be shown, so a model asked for one refuses. `heart models --json` has no keys. The hiding is of the
+  exact text: a model allowed to run any command is not sandboxed from `~/.heart`, and could read a key in another form
+  (encoded, reversed) or send it somewhere. For a task you don't trust, don't give it commands (`--ask shell`).
+- **Change the user's saved setup through the model.** A headless run has no `manage` tool at all (providers, keys, the
+  model list, settings, skills, MCP servers are the calling program's to set), and the model is told not to change
+  `~/.heart` or `.heartcode` settings by hand. A caller can still pass `--save` itself, on purpose, with its own
+  `-u`/`-m`/`--api-key`: that writes `~/.heart/config.json` (the line saying so goes to stderr under `-p`).
+- **Give the model freer permissions than the caller chose**, or have it switch the caller's model. The model has no
+  tool for either (headless has no `manage`); its permission level and switches are the ones the run started with,
+  or the ones the caller's own control requests set.
+- **Stop HeartCode with a command it runs.** A command that would stop HeartCode, a language or MCP server it relies
+  on, another HeartCode or the terminal above them (`pkill node`, `killall`, `kill 0`, `kill $PPID`, `fuser -k`,
+  `taskkill`, `lsof -ti:PORT | xargs kill`…) isn't run, and the model is told the safe way (the exact PID, or the
+  listener of a port).
+- **Write HeartCode's own records.** The model can't write `.heartcode/sessions`, `outputs`, `worktrees` or
+  `models.json` with its file tools, and its file lists leave them out. Files that set up HeartCode or git for the
+  project (`.heartcode/hooks.json`, `mcp.json`, `format.json`, `prompts/`, `skills/`, `.git/`: they can run commands) are
+  asked about at every level but `all`, so headless they are declined there.
+- **Run the full-screen app or the settings page on the user's behalf.** `heart settings` starts a web page and runs
+  until stopped: run it only when the user asked. Without `-p`, `heart` is a full-screen app that waits for a person.
+
+What a caller can ask for, on purpose: `--permission-mode all` or `--allow shell` lets the model run any command the
+user's account can run; that is the caller's decision, and the guard above still holds. Keep the tool list small
+(`--allowedTools`) when the task doesn't need commands.
 
 ## Choose the model
 
@@ -175,37 +286,38 @@ heart -p -m groq/openai/gpt-oss-120b "…"       # that provider and model alone
 heart -p -m groq/openai/gpt-oss-120b --fallback-model openrouter/qwen/qwen3-coder "…"   # and that one when it fails
 heart -p --provider ollama -m qwen3-coder "…"   # the same, written apart
 heart -p --effort high "…"                      # how hard a thinking model thinks (low unless set)
-heart -p --orchestrate "…"                      # one model plans and checks; each job (by kind and size) goes to the
-                                                # best of the user's models for it, and on to others when one fails
+heart -p --orchestrate "…"                      # orchestrator mode: see "Normal mode vs orchestrator mode"
 ```
 
 What a model can do (tool calls, context size, thinking, images) comes from models.dev, at once;
 nothing is sent to the model to find out. The settings page's test checks two of these for real: a
 small job with a tool, and the colour of two pictures for a model said to see images; one that got
-the colours wrong (in the last 12 hours) gets its images described by a model that passed instead. A model models.dev doesn't know works with plain
-assumptions, and the user can set it up on the settings page. Models that can't call tools still
-work, in a slower guided mode.
+the colours wrong (in the last hour) gets its images described by a model that passed instead. A model models.dev
+doesn't know works with plain assumptions, and the user can set it up on the settings page. Models that can't call
+tools still work, in a slower guided mode.
 
-The model in use knows the user's other models and works with them through its `agent` tool.
+In normal mode the model in use knows the user's other models and works with them through its `agent` tool.
 When the user picked helpers (on *Your models*: a switch per model and what it's good at: UI &
 visuals, Code & logic, Big & hard, Quick & cheap), it knows only those, and a job goes to the
 helper good at it (no model named: the best-ranked helper good at it; with helpers picked
 automatically, the fastest in its test that's good at the job, and the best-ranked of the others if
 it fails); else it knows all of them, best-ranked first. For each model it's told what it can do (context, tools, images,
 thinking), its places in LMArena's rankings, how fast it answered its test, its price and its track
-record in HeartCode, and picks with that. It
-asks a model that can for what it
-can't do itself (a model that can't see asks one that can about a screenshot: "which tiles show a
-chair?"), several at once when there are many images or parts, and a helper that fails is handed to
-the best-ranked capable model not tried yet (rankings and track record; with helpers picked: the
-next helper, then the model in use) until one does the job; the next one is told what the one before it found, did and changed,
-and goes on from there. A helper works until its job is done (no step
-limit; `--max-turns` applies to it too). Their tokens are in `usage`, and each model's in
-`modelUsage`.
+record in HeartCode, and picks with that. A helper that fails is handed to the best-ranked capable model not tried yet
+(rankings and track record; with helpers picked: the next helper, then the model in use) until one does the job; the
+next one is told what the one before it found, did and changed, and goes on from there. A helper works until its job
+is done (no step limit; `--max-turns` applies to it too). Their tokens are in `usage`, and each model's in `modelUsage`.
 
-A long run that fills the model's context window is compacted: the model first writes down what it
-has found, then the conversation so far is replaced by a summary that starts with those notes. That
-is two extra requests, counted in `usage`, and not in the stream.
+**Compaction.** A long run that fills 85% of the window of the model answering is moved to a model of the list with
+room for all of it (the first such one in the list's order); only when none has room is it compacted: the model writes
+down what it found, then the conversation so far is replaced by a summary that starts with those notes. A
+conversation too big for one summary is summarized in parts, at the same time, on the user's cheaper models, and the
+part summaries merged (a part that fails goes to another model or is split). A request a provider refuses as too long
+is compacted for the limit it names and sent again (stream-json: a `compact` event); still too long: compacted harder,
+then trimmed without a model. When the list moves on to a model with a smaller window, the conversation is summarized
+for it first. Each request is fitted to the model it goes to: one that can't see gets a note in place of each image,
+one that can't call tools gets the tool calls as text. The summary requests are in `usage`, and come in the stream as
+`side_request` events (below).
 
 ## Setting up a model
 
@@ -223,20 +335,69 @@ A model server on this machine (Ollama on :11434, LM Studio on :1234, llama.cpp 
 found on its own while no provider is set up yet. The user can also set everything up in a browser: `heart settings` (served to this machine
 only; over SSH its link has the address you reached the server at, so it opens on your computer), where
 **Test all** under *Models → List* sends each model a short message to show it really answers, and how fast (many at once:
-thousands of models take minutes). A failed test counts for 12 hours. A run that fails with a wrong key or an unknown model: ask the user to test it there.
+thousands of models take minutes). A failed test only puts a model later in the order. A run that fails with a wrong
+key or an unknown model: ask the user to test it there.
 
 ## More context for the task
 
 | Flag | |
 |---|---|
-| `--append-system-prompt "<text>"` | your instructions for this run, at the end of the system prompt. HeartCode's own part then says less (no role of its own, no "stay in the project folder", no way of finishing of its own) and tells the model to follow yours where they differ; its `manage` tool is left out (its memory still works: `--no-memory` turns that off) |
-| `--system-prompt "<text>"` / `--system-prompt-file <file>` | instead of HeartCode's system prompt: the model is only what yours says. HeartCode's own workflow is off too (plan before editing, the "not done" checks, the browser check, reviews, handovers, memory and lessons): an answer is the answer. Its tools, permissions and model fallback stay. With `--append-system-prompt` as well, that text follows yours |
+| `--append-system-prompt "<text>"` | your instructions for this run, at the end of the system prompt. HeartCode's own part then says less (no role of its own, no "stay in the project folder", no way of finishing of its own, no install rule) and tells the model to follow yours where they differ; its memory still works (`--no-memory` turns that off) |
+| `--system-prompt "<text>"` / `--system-prompt-file <file>` | instead of HeartCode's system prompt: the model is only what yours says. HeartCode's own workflow is off too (see "What HeartCode does by itself"): an answer is the answer. Its permissions, the safety above and model fallback stay; its `browser`, `handoff`, `council` and `guide` tools are not offered. With `--append-system-prompt` as well, that text follows yours |
 | `--logs <kinds>` | this run's logs, whatever the user's settings say: `none`, `all`, or some of `tools`, `models`, `agent`, `errors`, `conversation`, `debug`, `requests` (comma-separated). Logs go to files under `~/.heart/logs` (or `HEART_LOGS`), never stdout. `HEART_LOG=<file>` puts every text log in one file |
 | `--mcp-config <file or JSON>` | more MCP servers (repeatable); `--strict-mcp-config`: only those. The model sees every server's tools by name, one line each, and gets a tool's arguments when it uses it (a call that doesn't fit them comes back with what's wrong, not run). What a server says about using its tools comes once, with the first result of one of them |
 | `--skills-dir <folder>` | more skills (repeatable) |
 | `--no-memory` | nothing read or kept: no memory notes, no web pages saved in the project, no wrap-up at the end (see "What a run leaves") |
 
 A project's own `HEARTCODE.md` (or `AGENTS.md`, `CLAUDE.md`) is read like instructions.
+
+## Tools the model has
+
+Besides reading, searching, editing, writing, running commands, the web, memory and MCP tools:
+
+| Tool | When it's there, and what it does |
+|---|---|
+| `agent` | another of the user's models (or the same one) does a job; several at once. In orchestrator mode: a job with a kind and size, HeartCode picks the worker |
+| `browser` | a real headless Chrome, Chromium or Edge, kept open between calls: open (a web address, localhost or a project file), click, type, read, screenshot, console, wait, close. No Chrome installed: the tool says so. Hidden in plan mode; not with `--system-prompt` |
+| `handoff` | only when the model lacks an ability (seeing images, hearing audio, making images, thinking hard, reading far more text than its window) and one of the user's other models has it: the step goes to the best of those (the next when it fails) and its answer comes back |
+| `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list |
+| `batch` | only for a model whose provider takes one tool call per reply: several read-only lookups in one call |
+| `more_tools` | only for small models (by the rankings): they get the core tools and call this to turn the others on |
+| `todo` | the plan; a step can carry `criteria` |
+| `guide`, `skill`, `background`, `lsp` | guides for kinds of work, the user's skills, long-running commands, language-server answers |
+
+Not in a headless run: `ask_user` (the model decides, and says what it assumed), `brief` (the full screen's "Build it?"
+picker), and `manage` (see "What a caller can't do"). If the model has no tool for a job (a desktop app, video, OCR, a
+file conversion) it doesn't answer "I can't": it searches how the job is done on this OS, and installs the tool only
+when the permission allows other commands (else it says what is needed). That rule is left out with `--system-prompt`
+or `--append-system-prompt`.
+
+## What HeartCode does by itself
+
+HeartCode's own workflow around the model (a caller gets it for free; `--system-prompt` turns it off, below):
+
+- **Plan first**: the first file change of each message waits for the model's plan (its todo list).
+- **Checks before "done"**: the project's check commands (test, build, lint, type-check scripts, `cargo`, `go`, `pytest`)
+  are listed for the model, and a model that changed files and finishes without running any is sent back once. Also
+  sent back once: debug prints, commented-out code, unused imports or lock files it changed unasked (the cleanup
+  check); new code with no test in a project that has tests; a plan with criteria it didn't meet. A page or game it
+  changed is opened in a headless browser first, and a UI change in a project with a `dev`/`start`/`serve` script is run
+  and looked at (a Chrome is needed).
+- **Type check after an edit**: the project's own checker (`tsc`, `cargo check`, `go vet`, `pyright` or `mypy`) on the
+  file, the errors in the edit's result.
+- **Reviewer**: a change of more than about 20 lines (added plus removed) is reviewed by another of the user's models
+  (the same one when only one is used) before the answer; a NO sends the work back to fix. Smaller changes rely on the
+  checks above.
+- **Stuck detection and handover**: the same error three times, the same lines edited back and forth, or many calls
+  that find nothing new: a note to change approach, then the work goes to the next model in the list.
+- **Docs lookup**: the first time code uses a package that is new to the project, the docs for the exact installed
+  version are read (node_modules, the manifest, the registry) in the background.
+- **Repo map**: a map of the project's code files and the names they declare is in the system prompt.
+- **Memory**: notes and web pages are kept in the project (below).
+
+With `--system-prompt`, none of this runs: no plan, no checks, no review, no handovers, no map, no docs lookup, no UI
+look, no notes, research or wrap-up, and no type check after an edit. The model's first answer without tool calls is the
+answer, and your program does its own checking.
 
 ## What a run leaves, and the extra requests
 
@@ -247,7 +408,8 @@ so later runs research less. After a task that read the web, ran commands or mad
 wrap-up request saves notes, keeps or deletes the pages it read, and removes throwaway files and
 empty folders the task made (a test script, a debug log). It runs after the answer: the
 `result` (or the printed answer) comes first, and `heart -p` exits once the wrap-up is done (a few
-seconds more).
+seconds more). Its requests go to a cheap model of the user's list; in stream-json they come as `side_request` events,
+after the `result`, so the result's `usage` and `modelUsage` don't have them.
 
 No command blocks: `run_command` waits up to `wait` seconds (the model's choice, 30 if left out)
 and a command still running then carries on in the background; one meant to keep running (a dev
@@ -255,28 +417,13 @@ server, a watcher) takes `background: true`. The `background` tool reads a comma
 (after waiting up to `wait` seconds for it), lists them and stops one. Whatever is still running is
 stopped when HeartCode exits.
 
-All of this section is HeartCode's own workflow. With `--system-prompt` none of it runs (no
-plan-first, no checks or review, no handovers for being stuck, no notes, research or wrap-up): the
-model's first answer without tool calls is the answer, and your program does its own checking.
-
-Before a task that changed files ends, another of the user's models (the same one when only one is
-used) reviews the work against the request in a request of its own; a NO sends it back to fix.
-The first file change of each message waits for the model's plan (its todo list): without one it
-isn't made, once (the model is told to write the plan first). Changing files and
-then saying it's done without running anything since sends it back to check. A web page or game it
-changed, HeartCode opens in a headless browser itself before it accepts "done" (as `heartcode page`
-does): errors, a blank page or a canvas that draws nothing send it back. A plan of several steps is
-worked on by several helpers at once where steps stand alone (headless: nobody is asked). Nothing stops a
-task but `--max-turns`, `--max-retries` or an interrupt: a model going round in circles (the same
-step three times with nothing changed, also with other steps in between) hands the work to the next
-model in the list. The model can't write HeartCode's own files in `.heartcode/` (`sessions`,
-`outputs`, `worktrees`, `models.json`), and its file lists leave them out.
+Nothing stops a task but `--max-turns`, `--max-retries` or an interrupt. A plan of several steps is worked on by
+several helpers at once where steps stand alone (headless: nobody is asked). The model can't write HeartCode's own
+files in `.heartcode/` (`sessions`, `outputs`, `worktrees`, `models.json`), and its file lists leave them out.
 
 Only in the terminal, not with `-p`: the `### Result` block a finished answer ends with (one line per
-part: ✅ ☑️ 🟡 ❌ ⛔ ❓; one that stops without it is asked again; a ❌ or ⛔ without `tried: …`, or a
-search answered after too little looking, is sent back, at most twice) and notifications (a sound, a
-desktop notification, Telegram). Your program decides when a `-p` run's work is done, and tells the
-user itself. These requests are in `usage` and `modelUsage` too.
+part) and notifications (a sound, a desktop notification, Telegram). Your program decides when a `-p` run's work is
+done, and tells the user itself.
 
 ## Long tasks: a stream of events
 
@@ -285,14 +432,15 @@ heart -p --input-format stream-json --output-format stream-json
 ```
 
 Stdin: one message per line, `{"type":"user","message":{"role":"user","content":"…"}}`.
-Stop the running one with `{"type":"control_request","request_id":"1","request":{"subtype":"interrupt"}}`;
-`initialize` and `set_permission_mode` (`"mode"`: as `--permission-mode` takes it) are answered with
-`subtype: "success"`, and so is HeartCode's own `set_effort` (`"effort"`: `low`, `medium`, `high` or
-`default`), which changes the thinking effort from the next message on, for this run only (as `--effort`); any other control request gets a `control_response` with `subtype: "error"` (not supported).
+Stop the running one with `{"type":"control_request","request_id":"1","request":{"subtype":"interrupt"}}`.
+Control requests answered with `subtype: "success"`: `initialize`, `interrupt`, `set_permission_mode` (`"mode"`: as
+`--permission-mode` takes it), HeartCode's own `set_permission_switches` (above) and `set_effort` (`"effort"`: `low`,
+`medium`, `high` or `default`: the thinking effort from the next message on, for this run only, as `--effort`). Any
+other gets a `control_response` with `subtype: "error"` (not supported).
 Stdout: one JSON event per line, `system`/`init` (its `tools` include the MCP servers' tools, each
-`mcp__<server>__<tool>`, and `mcp_servers` says which are `connected`), then `assistant` (text, thinking, `tool_use`),
-`user` (`tool_result`), and a `result` after each message. It runs until stdin closes. An MCP
-call's `tool_use` is named as in Claude Code, `mcp__<server>__<tool>`, with the tool's own
+`mcp__<server>__<tool>`; `mcp_servers` says which are `connected`; `permissionMode`; `mode`: `normal` or `orchestrator`),
+then `assistant` (text, thinking, `tool_use`), `user` (`tool_result`), and a `result` after each message. It runs until
+stdin closes. An MCP call's `tool_use` is named as in Claude Code, `mcp__<server>__<tool>`, with the tool's own
 arguments as `input`.
 
 With `--include-partial-messages`, each reply also comes as it's written, as Claude Code sends it:
@@ -300,20 +448,9 @@ With `--include-partial-messages`, each reply also comes as it's written, as Cla
 `thinking_delta` or `text_delta`, `content_block_stop`, `message_stop`), before its whole
 `assistant` line. Helpers' replies come whole only (their `assistant` lines, with their parent).
 
-A helper's steps (the `agent` tool: another of the user's models, or the same one, doing a job;
-several can run at once) come as `assistant` and `user` lines too, as Claude Code sends a
-subagent's: `parent_tool_use_id` is the id of the `agent` call they belong to (`null` for the main
-conversation's). The helper's last reply is that `agent` call's `tool_result`.
-
-**Which model does what.** Every line says which model it's from, as `provider/model`:
-
-- `assistant`: `message.model` is the model that wrote it (after a fallback, the one that took
-  over, not the `init` line's `model`; a helper's lines: the helper's model).
-- `user` (a `tool_result`): a top-level `model`, the model that made the call.
-- `system` lines (below): `model` on `status`, `helper` and `review`; `by` on each plan step a
-  helper took; `from` and `to` on `model_switch`.
-
-`modelUsage` in the `result` has each model that answered.
+A helper's (or worker's) steps come as `assistant` and `user` lines too, as Claude Code sends a subagent's:
+`parent_tool_use_id` is the id of the `agent` call they belong to (`null` for the main conversation's). The helper's
+last reply is that `agent` call's `tool_result`.
 
 **Why a reply ended.** Each `assistant` line's `message.stop_reason` is `end_turn`, `tool_use`,
 `max_tokens` (cut off: its provider's output limit, or a connection that ended early) or `refusal`
@@ -326,22 +463,62 @@ together. Each piece comes as its own `assistant` line (`stop_reason: max_tokens
 answer as one more `assistant` line, so the last `assistant` line before the `result` is always
 the answer as a whole (and so is `result`).
 
+### Who did what
+
+Every line that names a model names it as `provider/model`, and says its **role**:
+
+| `role` | Who |
+|---|---|
+| `main` | the conversation's own model (normal mode) |
+| `orchestrator` | the conversation's model in orchestrator mode; also a job the orchestrator did itself |
+| `helper` | a helper of the `agent` tool (normal mode) |
+| `worker` | a worker on an orchestrator's job |
+| `reviewer` | the other model that reviewed a change |
+| `council` | a model asked by the council, or the one that compared the answers |
+| `handoff` | the model that took a step the main model can't do (an image described, a hard problem thought through) |
+| `judge` | a model that compared two models' work on one part of a plan |
+| `chore:<purpose>` | a cheap model's side job, named by its purpose: `chore:compact` (the summary of a long conversation), `chore:wrapup` and `chore:memory` (notes), `chore:lesson` (what a fixed mistake taught), `chore:correction` (a correction of yours saved as memory), `chore:skill` (a how-to saved as a skill), `chore:watch` (the check on a worker) |
+
+Where it is:
+
+- `assistant` lines: `message.model` and `role`; a `user` line (a `tool_result`): `model` (the one that made the call)
+  and `role`. A helper's or worker's lines have a `parent_tool_use_id`.
+- `system` lines with a model carry `role` too: `status`, `stuck`, `compact`, `model_switch` (the conversation's), `helper`
+  (the helper's), `review` (`reviewer`), and the `job_*` events above. `by` on a plan step and `from`/`to` on
+  `model_switch` are models without a role of their own.
+- **Every other request** to a model is a `side_request` line, so nothing is done in the dark: the model, its role and
+  its cost. (The conversation's own requests are the `assistant` lines.)
+
+```json
+{ "type": "system", "subtype": "side_request", "role": "reviewer", "purpose": "review", "model": "groq/openai/gpt-oss-120b",
+  "ok": true, "ms": 2300, "input_tokens": 5100, "output_tokens": 120, "session_id": "…" }
+```
+
+`ok: false` comes with an `error`. `modelUsage` in the `result` has every model that answered before it, whatever its
+role; `side_request` lines after the `result` (the wrap-up) are the only requests it doesn't have.
+
 **What the full screen shows, as `system` lines** (`{"type":"system","subtype":…,"session_id":…}`;
 a program that doesn't know a subtype can skip it, as for Claude Code):
 
 | `subtype` | Fields | When |
 |---|---|---|
-| `status` | `status`, `model` | what it's doing now, as the screen's spinner says it ("thinking", "waiting for …", "reading README.md…", a running command's latest output line, read once a second); sent when it changes. A helper's: its model |
+| `status` | `status`, `model`, `role` | what it's doing now, as the screen's spinner says it ("thinking", "waiting for …", "reading README.md…", a running command's latest output line, read once a second); sent when it changes. A helper's: its model |
 | `todos` | `todos`: `[{ content, status, why?, by? }]` | the whole plan, each time it changes; `status` is `pending`, `in_progress`, `completed` or `stuck` (`why`: the model's reason); `by`: the model a step was handed to |
-| `stuck` | `step`, `why`, `count`, `model` | the model says it's stuck on a step (`count` this message): the 1st time it's told to change approach, the 2nd another model gives a second opinion, the 3rd the next model takes over (a `warning` says so) |
-| `helper` | `tool_use_id`, `label`, `model`, `status` | a helper at work: `starting`, then what it's doing, then `done`. `tool_use_id` is its `agent` call (several parts of a plan run at once can share one); `label` its job |
-| `review` | `model`, `verdict` (`yes`/`no`), `issues` | another model's look at the changes before the answer; a `no` sends the work back to be fixed |
-| `model_switch` | `from`, `to`, `reason`, `place` | the user's list moved on: `from` failed (`reason`, e.g. `rate-limited (429)`), `to` answers now (`place`: its place in the list) |
+| `stuck` | `step`, `why`, `count`, `model`, `role` | the model says it's stuck on a step (`count` this message): the 1st time it's told to change approach, the 2nd another model gives a second opinion, the 3rd the next model takes over (a `warning` says so) |
+| `helper` | `tool_use_id`, `label`, `model`, `role`, `status` | a helper at work: `starting`, then what it's doing, then `done`. `tool_use_id` is its `agent` call (several parts of a plan run at once can share one); `label` its job |
+| `review` | `model`, `role`, `verdict` (`yes`/`no`), `issues` | another model's look at the changes before the answer; a `no` sends the work back to be fixed |
+| `side_request` | `role`, `purpose`, `model`, `ok`, `ms`, `input_tokens`, `output_tokens`, `error?` | any other request to a model (above) |
+| `model_switch` | `from`, `to`, `reason`, `place`, `role` | the user's list moved on: `from` failed (`reason`, e.g. `rate-limited (429)`), `to` answers now (`place`: its place in the list) |
+| `compact` | `model`, `reason` (`context-too-long`), `limit`, `attempt`, `role` | a provider refused the request as too long: the conversation is compacted and the request sent again |
 | `retry` | `attempt`, `delay_ms`, `error` | a request failed and is tried again after `delay_ms` |
 | `warning` | `message` | what the screen shows as a warning (e.g. a model models.dev doesn't know) |
+| `job_start`, `job_step`, `job_switch`, `job_watch`, `job_end` | see "Normal mode vs orchestrator mode" | orchestrator mode |
 
-Not in the stream: HeartCode's own prompts (the system prompt, its nudges) and the wrap-up's
-requests (their `retry` lines can come after the `result`). Their tokens are in `usage` and
+And a line that is not a `system` one: `{"type":"files_changed","files":[{"path","status","added","removed"}],"session_id"}`
+after a message that changed files (`status`: `changed`, `created` or `deleted`; `added` and `removed` are line
+counts; files a shell command changed are in it too).
+
+Not in the stream: HeartCode's own prompts (the system prompt, its nudges). Their tokens are in `usage` and
 `modelUsage`.
 
 ## Don't

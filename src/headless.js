@@ -44,7 +44,7 @@ export class HeadlessUI {
     const ui = this
     this.helpers = new (class extends Map {
       set(label, v) {
-        ui.event?.({ subtype: 'helper', tool_use_id: v?.id ?? null, label, model: v?.model ?? null, status: v?.what ?? null })
+        ui.event?.({ subtype: 'helper', tool_use_id: v?.id ?? null, label, model: v?.model ?? null, role: v?.role ?? null, status: v?.what ?? null })
         return super.set(label, v)
       }
       delete(label) {
@@ -77,7 +77,7 @@ export class HeadlessUI {
       const text = plain(typeof label === 'function' ? label() : label)
       // model: a helper's when it's that helper's ("<its job> · …"), else the main conversation's
       const helper = [...this.helpers].find(([job]) => text.startsWith(`${job} · `))?.[1]
-      if (text && text !== this.said) this.event?.({ subtype: 'status', status: (this.said = text), model: helper?.model ?? this.waitingFor?.() ?? null })
+      if (text && text !== this.said) this.event?.({ subtype: 'status', status: (this.said = text), model: helper?.model ?? this.waitingFor?.() ?? null, ...(helper?.role && { role: helper.role }) })
     }
     say()
     if (typeof label === 'function') this.spinTimer = setInterval(say, 1000).unref() // never what keeps a finished run going
@@ -173,7 +173,10 @@ export async function runHeadless(app, opts) {
   const count = (client) => {
     const chat = client.chat.bind(client)
     client.chat = async (...a) => {
-      const r = await chat(...a)
+      const t0 = Date.now()
+      const purpose = client.purpose ?? 'chat' // what this request is for (agent.js asPurpose): the conversation's own is 'chat'
+      const r = await chat(...a).catch((e) => (side(client, purpose, t0, null, e), Promise.reject(e)))
+      side(client, purpose, t0, r.usage)
       const m = (byModel[`${client.provider}/${client.model}`] ??= { inputTokens: 0, outputTokens: 0 })
       if (client === s.client) requests++
       usage.input_tokens += r.usage?.prompt_tokens ?? 0
@@ -194,6 +197,16 @@ export async function runHeadless(app, opts) {
   // An MCP call goes out as Claude Code sends one: the tool by its own name (mcp__server__tool) with
   // its own arguments, not HeartCode's one mcp tool around them (a program reading it, Nibedita,
   // knows its tools by those names).
+  // who did it: every line that names a model says its role too. The conversation's model is "main" (in orchestrator mode
+  // "orchestrator"); a helper's lines "helper", a job's "worker" (or "orchestrator" when it did the job itself); a side
+  // request (a review, council, a summary…) comes as a side_request event with its own role.
+  const mainRole = s.orchestrator ? 'orchestrator' : 'main'
+  const ROLED = new Set(['status', 'stuck', 'compact', 'model_switch'])
+  const PURPOSE_ROLE = { review: 'reviewer', council: 'council', handoff: 'handoff', compare: 'judge' }
+  const side = (client, purpose, t0, usage, error) => {
+    if (purpose === 'chat') return
+    app.ui.event?.({ subtype: 'side_request', role: PURPOSE_ROLE[purpose] ?? `chore:${purpose}`, purpose, model: `${client.provider}/${client.model}`, ok: !error, ms: Date.now() - t0, input_tokens: usage?.prompt_tokens ?? 0, output_tokens: usage?.completion_tokens ?? 0, ...(error && { error: plain(error.message) }) })
+  }
   const asClaude = (name, input) => (name === 'mcp' && input?.server && input?.tool ? { name: mcpName(String(input.server), String(input.tool)), input: input.arguments ?? {} } : { name, input })
   let said = '' // the main conversation's last text sent as an assistant message
   // why a reply ended, in Claude's words (stop_reason)
@@ -201,7 +214,7 @@ export async function runHeadless(app, opts) {
   const stopOf = (r) => (r ? (STOP[r] ?? r) : null)
   if (out === 'stream-json') {
     if (opts.partial) app.ui.partial = (event) => emit({ type: 'stream_event', event, session_id, parent_tool_use_id: null }) // the replies as they come (--include-partial-messages)
-    app.ui.event = (e) => emit({ type: 'system', ...e, session_id })
+    app.ui.event = (e) => emit({ type: 'system', ...e, ...(ROLED.has(e.subtype) && { role: e.role ?? mainRole }), session_id })
     app.ui.waitingFor = () => `${s.client.provider}/${s.client.model}` // the model at work now, on status events // the plan, helpers, reviews, model switches, warnings, retries, status
     // A coding CLI's steps (clis.js), as Claude Code sends its tool calls: each a tool_use (what it did, in
     // its words: the CLI gives no output to show; an MCP tool as mcp__server__tool), and one that failed a
@@ -209,7 +222,7 @@ export async function runHeadless(app, opts) {
     let cliStepId = null
     app.ui.cliStep = (name, detail) => {
       cliStepId = `cli_${crypto.randomUUID()}`
-      emit({ type: 'assistant', message: { role: 'assistant', model: `${s.client.provider}/${s.client.model}`, content: [{ type: 'tool_use', id: cliStepId, name: app.mcp.names.some((n) => name.startsWith(`${n}__`)) ? `mcp__${name}` : name, input: detail ? { description: detail } : {} }], stop_reason: 'tool_use' }, parent_tool_use_id: null, session_id })
+      emit({ type: 'assistant', message: { role: 'assistant', model: `${s.client.provider}/${s.client.model}`, content: [{ type: 'tool_use', id: cliStepId, name: app.mcp.names.some((n) => name.startsWith(`${n}__`)) ? `mcp__${name}` : name, input: detail ? { description: detail } : {} }], stop_reason: 'tool_use' }, role: mainRole, parent_tool_use_id: null, session_id })
     }
     app.ui.cliStepFailed = () => cliStepId && emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: cliStepId, content: 'failed', is_error: true }] }, parent_tool_use_id: null, session_id })
     s.onEvent = (e) => {
@@ -221,17 +234,17 @@ export async function runHeadless(app, opts) {
         ]
         if (e.content && !e.parent) said = e.content
         // a helper's (agent) steps too, as Claude Code sends a subagent's: parent_tool_use_id is its agent call
-        if (content.length) emit({ type: 'assistant', message: { role: 'assistant', model: e.model ?? model, content, stop_reason: stopOf(e.stop) }, parent_tool_use_id: e.parent ?? null, session_id })
+        if (content.length) emit({ type: 'assistant', message: { role: 'assistant', model: e.model ?? model, content, stop_reason: stopOf(e.stop) }, role: e.role ?? (e.parent ? 'helper' : mainRole), parent_tool_use_id: e.parent ?? null, session_id })
       } else if (e.type === 'files_changed') {
         emit({ type: 'files_changed', files: e.files, session_id })
       } else if (e.type === 'tool') {
-        emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: e.id, content: e.output, is_error: toolFailed(e.output) }] }, model: e.model ?? null, parent_tool_use_id: e.parent ?? null, session_id }) // model: the one that made the call
+        emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: e.id, content: e.output, is_error: toolFailed(e.output) }] }, model: e.model ?? null, role: e.role ?? (e.parent ? 'helper' : mainRole), parent_tool_use_id: e.parent ?? null, session_id }) // model: the one that made the call
       }
     }
     if (s.strat.actions === 'tools' && s.mcp?.names.length) await loadMcpTools(s) // their tools are in the list, as in Claude Code's
     // each MCP tool by its own name (mcp__server__tool), as Claude Code lists them; the model reaches them through its one mcp tool
-    const tools = s.strat.actions === 'tools' ? [...[...TOOL_DEFS, ...extraTools(s)].map((f) => f.name), ...(s.mcpDirect?.keys() ?? [])].filter((n) => allowed(s, n)) : []
-    emit({ type: 'system', subtype: 'init', session_id, model, cwd: app.root, tools, mcp_servers: app.mcp.names.map((name) => ({ name, status: s.mcpCatalog?.has(name) ? 'connected' : 'pending' })), permissionMode: app.ui.permission, apiKeySource: 'none' })
+    const tools = s.strat.actions === 'tools' ? [...[...TOOL_DEFS, ...extraTools(s)].map((f) => f.name), ...(s.mcpDirect?.keys() ?? [])].filter((n) => allowed(s, n) && n !== 'ask_user') : [] // ask_user: nobody answers here (the model decides), so it isn't offered
+    emit({ type: 'system', subtype: 'init', session_id, model, cwd: app.root, tools, mcp_servers: app.mcp.names.map((name) => ({ name, status: s.mcpCatalog?.has(name) ? 'connected' : 'pending' })), permissionMode: app.ui.permission, mode: s.orchestrator ? 'orchestrator' : 'normal', apiKeySource: 'none' })
   }
 
   let current = null // the message running now: { ctl }
@@ -267,7 +280,7 @@ export async function runHeadless(app, opts) {
     if (out === 'stream-json') {
       // the answer as a reply of its own, unless it just went out as one (as it was: a cut-off answer is
       // its pieces together; guided mode, an answer made after empty replies: never sent)
-      if (!error && answer && said.trim() !== answer.trim()) emit({ type: 'assistant', message: { role: 'assistant', model: `${s.client.provider}/${s.client.model}`, content: [{ type: 'text', text: answer }], stop_reason: stopOf(s.lastStop ?? 'stop') }, parent_tool_use_id: null, session_id })
+      if (!error && answer && said.trim() !== answer.trim()) emit({ type: 'assistant', message: { role: 'assistant', model: `${s.client.provider}/${s.client.model}`, content: [{ type: 'text', text: answer }], stop_reason: stopOf(s.lastStop ?? 'stop') }, role: mainRole, parent_tool_use_id: null, session_id })
       emit(result)
     } else if (out === 'json') emit(result)
     else if (error) process.stderr.write(`heartcode: ${error}\n`)

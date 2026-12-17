@@ -2,6 +2,27 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.232 (2026-12-17)
+
+- **SKILL.md brought up to date** (for other programs and AI agents that run `heart -p`): what changed since 0.1.130, each
+  statement checked against the code: failures only order models (no 12-hour skip), the image test's hour, compaction
+  and its `compact` event, permission switches (`--allow`, `--ask`, `set_permission_switches`), normal vs orchestrator
+  mode, the `job_*` events, `files_changed`, the model's tools, HeartCode's own checks, and a "What a caller can't do" section.
+- **Who did what in the stream**: the `init` line says the `mode` (`normal` or `orchestrator`). Every `assistant` and
+  tool-result line, and the `status`, `stuck`, `compact`, `model_switch`, `helper`, `review` and `job_*` events, carry
+  the `role` of the model they are from (`main`, `orchestrator`, `helper`, `worker`, `reviewer`). Every other request to
+  a model (review, council, handoff, plan comparison, compaction summaries, wrap-up, lessons, corrections, the watch on a
+  worker) is a `side_request` event with its `model`, `role` (`reviewer`, `council`, `handoff`, `judge`, `chore:<purpose>`),
+  `ok`, `ms` and tokens. `job_step` names the model as `provider/model`. The job the orchestrator does itself says
+  `role: "orchestrator"`.
+- **Fix**: HeartCode's own type check after an edit and the dev server it starts to look at a UI change ran whatever the
+  permission said. Headless they now run only where other commands are allowed (`--ask shell` declines them), and the
+  type check is off with `--system-prompt`.
+- Fix: the init line's `tools` no longer lists `ask_user` (not offered headless); `--save` with `-p` says "saved to"
+  on stderr, not stdout (stdout is the answer only).
+- Tests: who-did-what in both modes (init mode, roles, `side_request`, `modelUsage` covers every model the fake saw),
+  and the type check under `--ask shell`.
+
 ## 0.1.231 (2026-12-17)
 
 - **No excuses: a failed test, a bad record or a rate limit never takes a model out**: they only put it later in

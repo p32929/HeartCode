@@ -30,7 +30,7 @@ import { startJob, waitFor, newOutput, tailLines, listJobs, getJob, stopJob, rem
 import { readChatFile } from './sessions.js'
 import { askCouncil } from './council.js'
 import { outline, symbolRange, langOf } from './outline.js'
-import { effective } from './permissions.js'
+import { effective, mayRunOwn } from './permissions.js'
 import { callProblems, exampleCall, repairCall } from './repair.js'
 import { fumble } from './record.js'
 import { syntaxError } from './syntax.js'
@@ -643,7 +643,7 @@ async function afterWrite(s, rel, old, res) {
     if (broken) {
       s.ui.result(`it doesn't parse now`, { ok: false })
       notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
-    } else if (!lspSaid && !s.noTypes) {
+    } else if (!lspSaid && !s.noTypes && !s.ownSystem && mayRunOwn(s.ui)) {
       // the project's type checker (checks.js), for the files edited: waited for 1.5 s, later it comes with a later result
       const types = await typeNote(s, rel).catch(() => null)
       if (types) {
@@ -1032,6 +1032,17 @@ export function extraTools(s) {
 const MARK = { pending: '☐', in_progress: '◐', completed: '☑', stuck: '⚠' }
 // In the conversation: three of its steps when it's new (or its steps changed; the rest on a key), else
 // only the steps whose status changed, on one line; it stays in sight under the spinner (full screen).
+// A request for something other than the conversation (a summary, a review, a step handed on…), named for the requests log and
+// for a program reading headless output (a side_request event: its purpose, and so its role). The client's purpose is put back after.
+export async function asPurpose(client, purpose, fn) {
+  const was = client.purpose
+  client.purpose = purpose
+  try {
+    return await fn()
+  } finally {
+    client.purpose = was
+  }
+}
 // the plan for a program reading HeartCode (headless stream-json): its steps, and who's doing a part
 export const sendTodos = (s) => !s.isSub && s.ui.event?.({ subtype: 'todos', todos: (s.chat.todos ?? []).map(({ content, status, why, by, byProvider }) => ({ content, status, ...(why && { why }), ...(by && { by: byProvider ? `${byProvider}/${by}` : by }) })) })
 function showTodos(s, before, todos) {
@@ -1114,7 +1125,7 @@ export async function stuckSaid(s, step, why, signal, id, answer = false) {
   const n = (s.stuckReports = (s.stuckReports ?? 0) + 1)
   const say = (more = {}) => (more.last && (s.toldLast = true), prompt('agent/stuck', { why, last: false, advice: '', adviser: '', ...more, plain: !answer && !more.advice && !more.last, answer: answer && !more.advice && !more.last }))
   log('stuck', `${s.client?.model} says it's stuck (${n}): ${t.content} — ${t.why}`)
-  s.ui.event?.({ subtype: 'stuck', step: t.content, why: t.why, count: n, model: `${s.client?.provider}/${s.client?.model}` })
+  s.ui.event?.({ subtype: 'stuck', step: t.content, why: t.why, count: n, ...(s.role && { role: s.role }), model: `${s.client?.provider}/${s.client?.model}` })
   if (!s.isSub) (s.troubles ??= []).push({ model: s.client?.model, step: t.content, why: t.why })
   // models it could go to: yours, not this one, not one given up on this message
   const r = s.client?.rotation
@@ -1264,7 +1275,7 @@ async function comparePart(s, t, brief, signal, id) {
         try {
           const { client } = j ? await s.engineFor(j) : { client: s.client }
           s.ui.spinner(`${client.model} is comparing the two`)
-          const said = (await client.chat({ messages: [{ role: 'user', content: ask }] }, { signal })).content.trim()
+          const said = (await asPurpose(client, 'compare', () => client.chat({ messages: [{ role: 'user', content: ask }] }, { signal }))).content.trim()
           s.ui.stopSpin()
           const m = /^\W*(A|B)\b[\s.:—-]*(.*)/is.exec(said)
           if (!m) continue

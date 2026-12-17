@@ -30,6 +30,10 @@ export function asks(level, overrides, kind) {
   return effective(level, overrides)[KIND[kind] ?? 'shell'] !== 'allow'
 }
 
+// HeartCode's own commands (a type checker after an edit, the project's dev server for a look): nobody to ask (a program
+// drives it, -p or ACP) and other commands are not allowed: they don't run. In a person's session they run as before.
+export const mayRunOwn = (ui) => !ui.noUser || !asks(ui.permission, ui.overrides, 'command')
+
 // What a saved or typed value may hold: { name: 'allow' | 'ask' } (outside: 'no' too); throws what's wrong
 export function checkSwitches(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('permission switches: an object like {"web": "ask"}')

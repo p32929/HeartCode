@@ -407,7 +407,7 @@ test('one orchestrator picked: each job runs on the model its card names, not on
   const r = await heart(['-p', '--orchestrate', ...stream, 'Create the file w.txt containing the word ok, using one shell job.'], { cwd })
   const ev = events(r.out).filter((e) => e.type === 'system' && /^job_/.test(e.subtype ?? ''))
   const named = new Set(ev.filter((e) => e.subtype === 'job_start' || e.subtype === 'job_switch').flatMap((e) => [].concat(e.model ?? e.to ?? [])).map((x) => String(x).split('/').slice(1).join('/') || String(x)))
-  const ran = new Set(ev.filter((e) => e.subtype === 'job_step').map((e) => e.model))
+  const ran = new Set(ev.filter((e) => e.subtype === 'job_step').map((e) => String(e.model).split('/').slice(1).join('/'))) // provider/model
   assert.ok(ran.size, 'its steps came')
   for (const x of ran) assert.ok(named.has(x), `a step by ${x}, which no card named (${[...named].join(', ')})`)
   assert.equal((await fake.requests('fake-b')).some((q) => toolNames(q).includes('write_file')), true, 'the worker had the edit tools')
@@ -832,4 +832,105 @@ test('"I can\'t" in the TUI: sent back once; the model asks before installing th
   assert.ok(!reqs.some((q) => q.body.messages.some((m) => m.role === 'tool' && /brew install|exit code/.test(JSON.stringify(m.content)))), 'no command ran')
   assert.ok(!reqs.some((q) => q.body.messages.some((m) => (m.tool_calls ?? []).some((c) => c.function.name === 'run_command'))), 'no run_command call was made')
   await t.close()
+})
+
+// ---- who did what: every line of the stream says which model it is from, and in what role ----
+// The init line says the mode; each assistant and tool-result line has its model and role (main, helper; in
+// orchestrator mode orchestrator, worker); a request that isn't the conversation's (a review, the council, a
+// handoff, a summary, the wrap-up…) is a side_request event with its model and role; modelUsage in the result
+// has every model that answered before it.
+const who = async (out, mode, down = []) => {
+  const ev = events(out)
+  const init = ev.find((e) => e.subtype === 'init')
+  assert.equal(init?.mode, mode, 'the init line says the mode')
+  const roles = mode === 'normal' ? ['main', 'helper'] : ['orchestrator', 'worker']
+  const lines = ev.filter((e) => e.type === 'assistant' || e.type === 'user')
+  assert.ok(lines.length > 0)
+  for (const e of lines) {
+    const model = e.type === 'assistant' ? e.message.model : e.model
+    assert.match(model ?? '', /^[\w-]+\/[\w.:-]+$/, `a line names its model: ${JSON.stringify(e).slice(0, 200)}`)
+    assert.ok(roles.includes(e.role), `a line has its role (${roles}): ${JSON.stringify(e).slice(0, 200)}`)
+    if (e.role === 'helper' || e.role === 'worker') assert.ok(e.parent_tool_use_id, 'a helper\'s or worker\'s lines have a parent')
+    else if (e.role === roles[0] && !e.parent_tool_use_id) assert.ok(true)
+  }
+  const resultAt = ev.findIndex((e) => e.type === 'result')
+  const side = ev.filter((e) => e.type === 'system' && e.subtype === 'side_request')
+  for (const e of side) assert.ok(e.model && e.role && e.purpose && typeof e.ok === 'boolean' && e.ms >= 0 && 'input_tokens' in e && 'output_tokens' in e, JSON.stringify(e))
+  const usage = ev[resultAt].modelUsage
+  const late = new Set(side.filter((e) => ev.indexOf(e) > resultAt).map((e) => e.model)) // the wrap-up: after the result
+  for (const q of await fake.requests()) {
+    const m = `fake/${q.model}`
+    if (down.includes(q.model)) continue // refused: no reply, no tokens
+    assert.ok(m in usage || late.has(m), `modelUsage has ${m} (it answered): ${Object.keys(usage)}`)
+  }
+  return { ev, side }
+}
+
+test('who did what, normal mode: main and helper lines, a review, the council and a handoff each name their model and role', async () => {
+  await profile('fake-main', { thinking: false, tools: true })
+  await profile('fake-b', { thinking: true, tools: true })
+  await fresh()
+  const lines = Array.from({ length: 40 }, (_, i) => i + 1).join('\n') + '\n'
+  await fake.script('fake-main', [{ tool: 'handoff', args: { ability: 'reasoning', prompt: 'work out 17 times 23' } }, { tool: 'agent', args: { description: 'say hi', prompt: 'Say hi.' } }, { text: 'hi from the helper' }, todo(), write('numbers.txt', lines), todo('x', 'completed'), { text: 'Done.' }])
+  await fake.script('fake-b', [{ text: '391' }])
+  const r = await heart(['-p', ...stream, 'Use the handoff tool (ability reasoning) to work out 17 times 23, then ask a helper to say hi, then write numbers.txt with 1 to 40 one per line.'], { cwd: manual(project(), 'fake-main', 'fake-b') })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const { ev, side } = await who(r.out, 'normal')
+  assert.ok(ev.some((e) => e.type === 'assistant' && e.role === 'helper' && e.parent_tool_use_id), 'the helper\'s lines say so')
+  assert.ok(side.some((e) => e.role === 'handoff' && e.model === 'fake/fake-b'), `the handoff step: ${JSON.stringify(side)}`)
+  assert.ok(side.some((e) => e.role === 'reviewer' && e.model === 'fake/fake-b'), `the review: ${JSON.stringify(side)}`)
+})
+
+test('who did what, normal mode: the council members and the comparison say they are the council', async () => {
+  await fresh()
+  await fake.script('fake-main', [{ tool: 'council', args: { question: 'what is 17 times 3?' } }, { text: 'The council said 51.' }])
+  for (const m of ['fake-b', 'fake-c', 'nemotron-big', 'nemotron-lite']) await fake.script(m, [{ text: 'It is 51.' }])
+  const r = await heart(['-p', ...stream, 'I am not sure of the answer and it matters, so ask the council (the council tool) first: what is 17 times 3?'], { cwd: manual(project(), 'fake-main', 'fake-b', 'fake-c', 'nemotron-big', 'nemotron-lite') })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const { side } = await who(r.out, 'normal')
+  assert.ok(side.filter((e) => e.role === 'council').length >= 2, `council members: ${JSON.stringify(side)}`)
+})
+
+test('who did what, orchestrator mode: the orchestrator\'s lines, the worker\'s lines and the job events name their model and role', async () => {
+  await fresh()
+  await fake.script('fake-main', [job('make q.txt', 'shell', 'Create q.txt containing ok, using one shell command'), { text: 'Done.' }])
+  await fake.script('fake-b', [sh('echo ok > q.txt'), { text: 'made q.txt' }])
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create the file q.txt containing the word ok, using one shell job.'], { cwd: orchestra(project(), ['fake-b']) })
+  assert.equal(events(r.out).find((e) => e.type === 'result')?.is_error, false, r.err.slice(-300))
+  const { ev } = await who(r.out, 'orchestrator')
+  assert.ok(ev.some((e) => e.type === 'assistant' && e.role === 'worker' && e.message.model === 'fake/fake-b'), 'the worker\'s lines')
+  assert.ok(ev.some((e) => e.type === 'assistant' && e.role === 'orchestrator' && e.message.model === 'fake/fake-main' && !e.parent_tool_use_id), 'the orchestrator\'s own lines')
+  const start = ev.find((e) => e.subtype === 'job_start')
+  assert.deepEqual([start?.role, start?.model], ['worker', 'fake/fake-b'])
+  assert.ok(ev.filter((e) => e.subtype === 'job_step').every((e) => e.role === 'worker' && e.model === 'fake/fake-b'), 'job steps')
+  const end = ev.find((e) => e.subtype === 'job_end')
+  assert.deepEqual([end?.ok, end?.role, end?.model], [true, 'worker', 'fake/fake-b'])
+})
+
+test('who did what, orchestrator mode: with no worker able, the job the orchestrator does itself says role orchestrator', async () => {
+  await fresh()
+  await fake.down('fake-c', 500)
+  await fake.script('fake-main', [job('make z.txt', 'shell', 'Create z.txt containing ok, using one shell command'), sh('echo ok > z.txt'), { text: 'made z.txt' }, { text: 'Done.' }])
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create the file z.txt containing the word ok, using one shell job.'], { cwd: orchestra(project(), ['fake-c']) })
+  assert.equal(events(r.out).find((e) => e.type === 'result')?.is_error, false, r.err.slice(-300))
+  const { ev } = await who(r.out, 'orchestrator', ['fake-c'])
+  const end = ev.find((e) => e.subtype === 'job_end')
+  assert.deepEqual([end?.ok, end?.role, end?.model], [true, 'orchestrator', 'fake/fake-main'])
+  assert.ok(ev.some((e) => e.type === 'assistant' && e.role === 'orchestrator' && e.parent_tool_use_id), 'its lines on the job have a parent')
+})
+
+test('headless: HeartCode\'s own type check after an edit runs only where other commands are allowed (--ask shell: not run); --system-prompt turns it off too', async () => {
+  const run = async (flags) => {
+    const cwd = project({ 'tsconfig.json': '{}', 'node_modules/.bin/tsc': "#!/usr/bin/env node\nrequire('fs').writeFileSync('tsc-ran', 'yes')\n" })
+    fs.chmodSync(path.join(cwd, 'node_modules/.bin/tsc'), 0o755)
+    await fresh(todo(), write('a.ts', 'export const a: number = 1\n'), todo('x', 'completed'), { text: 'Done.' })
+    const r = await heart(['-p', '-m', FAKE, ...json, ...flags, 'Create a.ts exporting a. Use write_file.'], { cwd })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    await sleep(300)
+    return fs.existsSync(path.join(cwd, 'tsc-ran'))
+  }
+  assert.equal(await run([]), true, 'the checker ran by default')
+  assert.equal(await run(['--ask', 'shell']), false, 'with other commands asked (declined headless), it did not run')
+  assert.equal(await run(['--allow', 'shell']), true, 'with them allowed it ran')
+  assert.equal(await run(['--system-prompt', 'You write files.']), false, 'with --system-prompt it did not run')
 })

@@ -9,6 +9,7 @@ import { findChrome } from './check.js'
 import { browserTool, closeBrowser } from './browser.js'
 import { prompt } from './prompts.js'
 import { log } from './log.js'
+import { mayRunOwn } from './permissions.js'
 
 export const UI_FILE = /\.(jsx|tsx|vue|svelte|astro|html?|css|scss|sass|less)$/i
 const NODE_LOCKS = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']]
@@ -33,7 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // Started once a message, at the first UI edit: s.ui_server = { job, url (a promise: the address it printed, or null) }
 export function startServer(s, rel) {
-  if (s.isSub || s.ownSystem || s.uiServer || !UI_FILE.test(rel) || s.ui.permission === 'plan' || !findChrome()) return
+  if (s.isSub || s.ownSystem || s.uiServer || !UI_FILE.test(rel) || s.ui.permission === 'plan' || !mayRunOwn(s.ui) || !findChrome()) return
   const command = devCommand(s.root)
   if (!command) return
   const job = startJob(s.root, command)

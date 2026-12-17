@@ -2621,7 +2621,7 @@ async function main() {
     // the model given (-m, -u): saved as #1, not just for this run
     if (cfg.session?.length) [cfg.provider, cfg.model, cfg.session, cfg.pinned] = [cfg.session[0].provider, cfg.session[0].model, undefined, undefined]
     saveConfig(cfg)
-    console.log(c.dim(`saved to ${CONFIG_FILE}`))
+    ;(f.print ? console.error : console.log)(c.dim(`saved to ${CONFIG_FILE}`)) // -p: stdout is the answer only
   }
   const sub = ['models', 'providers', 'config', 'settings'].includes(positionals[0]) && positionals.length <= 2 ? positionals[0] : null
 

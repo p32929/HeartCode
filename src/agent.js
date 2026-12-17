@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, effortOf, FIND, MIN_SEARCHES, MIN_SITES, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { asPurpose, askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, searchesOutside, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, isSavedOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, noteNamedPaths, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -221,7 +221,7 @@ export class Session {
     const sys = { role: 'system', content: prompt('compact/summarizer') }
     const one = async (text, m, merge) => {
       const client = await choreClientOf(this, m.t)
-      const ask = async (extra = '') => notSummary((await client.chat({ messages: [sys, { role: 'user', content: (merge ? prompt('compact/merge', { parts: text, focus }) : prompt('compact/summarize', { conversation: text, focus, branch, files })) + extra }] }, { signal })).content)
+      const ask = async (extra = '') => notSummary((await asPurpose(client, 'compact', () => client.chat({ messages: [sys, { role: 'user', content: (merge ? prompt('compact/merge', { parts: text, focus }) : prompt('compact/summarize', { conversation: text, focus, branch, files })) + extra }] }, { signal }))).content)
       return (await ask()) || (await ask(`\n\n${prompt('compact/summarize-again')}`))
     }
     const part = async (text, from, merge = false, depth = 0) => {
@@ -275,7 +275,7 @@ export class Session {
       return ''
     }
     try {
-      const r = await client.chat({ messages: [...chat.messages, { role: 'user', content: prompt('compact/findings') }], tools: this.lastTools }, { signal })
+      const r = await asPurpose(client, 'compact', () => client.chat({ messages: [...chat.messages, { role: 'user', content: prompt('compact/findings') }], tools: this.lastTools }, { signal }))
       const note = String(r.content ?? '').trim()
       log('compact', note ? `findings note: ${note.length} characters` : 'no findings note (the reply had no text)', note)
       return note
@@ -475,10 +475,11 @@ export class Session {
     const seers = strat.vision ? [] : (this.team?.() ?? []).filter((x) => x.images)
     if (seers.length && this.engineFor) helper.describeFor = async (files) => (await this.describeImages(files.map((f) => imageUrl(f)), seers, task, signal, () => prompt('agent/describe-screenshot', { task: clip(task, 1500) }))).trim()
     helper.mcpGate = async () => (await this.#gate(helper), () => {})
-    if (this.onEvent) helper.onEvent = (e) => this.onEvent({ ...e, parent: id, helper: label })
+    helper.role = job ? (job.self ? 'orchestrator' : 'worker') : 'helper' // who it is, for a program reading the output
+    if (this.onEvent) helper.onEvent = (e) => this.onEvent({ ...e, parent: id, helper: label, role: helper.role })
     onHelper?.(helper) // the orchestrator's watch on it (orchestrator.js)
     log('agent', `helper "${label}" (${images.length} image(s)): ${task}`)
-    this.ui.helpers?.set(label, { id, model: `${t.provider ?? client.provider}/${t.model ?? client.model}`, what: 'starting' }) // a line under the spinner while it works (helperUI keeps it up to date)
+    this.ui.helpers?.set(label, { id, model: `${t.provider ?? client.provider}/${t.model ?? client.model}`, role: helper.role, what: 'starting' }) // a line under the spinner while it works (helperUI keeps it up to date)
     try {
       const answer = await (strat.actions === 'tools' ? runNative : runGuided)(helper, task, images, signal)
       log('agent', `helper "${label}" done`, answer)
@@ -539,7 +540,7 @@ export class Session {
       try {
         const { client } = await this.engineFor(t)
         client.retryIf = (e, attempt) => attempt < 3 && !e.notStarted
-        const reply = await client.chat({ messages: [{ role: 'user', content }], ...body }, { signal })
+        const reply = await asPurpose(client, 'handoff', () => client.chat({ messages: [{ role: 'user', content }], ...body }, { signal }))
         if (reply.content?.trim() || reply.images?.length) {
           this.ui.step(ability, `${t.model} ${done}`, '', { note: true })
           record({ provider: t.provider ?? this.client.provider, model: t.model }, 'helped') // its track record (record.js)
@@ -1399,7 +1400,7 @@ async function runNative(s, task, images, signal) {
         const limit = Math.min(inputLimit(e, sentTokens, client.knownGood ?? 0), Math.floor(sentTokens * 0.9))
         const target = Math.floor(limit * COMPACT_SHARE)
         ui.print(c.dim(`Conversation too long for ${client.model}: compacted, retrying`))
-        ui.event?.({ subtype: 'compact', model: `${client.provider}/${client.model}`, reason: 'context-too-long', limit, attempt: overflows })
+        ui.event?.({ subtype: 'compact', model: `${client.provider}/${client.model}`, ...(s.role && { role: s.role }), reason: 'context-too-long', limit, attempt: overflows })
         log('compact', `${client.model} refused ${sentTokens} tokens (limit ~${limit}): ${e.message}`)
         if (overflows < 3) {
           await s.compact({ signal, midTask: true, task, why: `${client.model} refused it as too long`, keep: overflows === 1 ? Math.floor(target * 0.3) : 0 }).catch((err) => {
@@ -2507,7 +2508,7 @@ export async function review(s, task, answer, signal) {
       log('review', `${t.model}: ${said}`)
       if (/^\W*yes\b/i.test(said)) {
         s.lastReview = { verdict: 'yes' }
-        s.ui.event?.({ subtype: 'review', model: `${t.provider}/${t.model}`, verdict: 'yes', issues: '' })
+        s.ui.event?.({ subtype: 'review', model: `${t.provider}/${t.model}`, verdict: 'yes', issues: '', role: 'reviewer' })
         s.ui.step('review', `${t.model}: looks right`, '', { note: true })
         return null
       }
@@ -2515,7 +2516,7 @@ export async function review(s, task, answer, signal) {
         const issues = said.replace(/^\W*no\b[\s.:—-]*/i, '').trim()
         s.lastReview = { verdict: 'no', issues }
         record(s.workBy ?? s.client, 'review-no') // the model that made the changes (another may answer now): its track record (record.js)
-        s.ui.event?.({ subtype: 'review', model: `${t.provider}/${t.model}`, verdict: 'no', issues })
+        s.ui.event?.({ subtype: 'review', model: `${t.provider}/${t.model}`, verdict: 'no', issues, role: 'reviewer' })
         s.ui.step('review', `${t.model}: ${clip(issues.split('\n').find((l) => l.trim()) ?? 'problems found', 90)}`, '', { note: true, ok: false })
         return prompt('agent/review-failed', { model: t.model, issues: issues || '(no details given)' })
       }
@@ -2639,7 +2640,7 @@ function helperUI(ui, label, model, job) {
         job.steps++
         job.now = `${(STEP_NAMES[name] ?? name).toLowerCase()} ${clip(String(detail), 60)}`
         job.log.push({ at: Date.now(), model, name: STEP_NAMES[name] ?? name, detail: clip(String(detail), 120) })
-        ui.event?.({ subtype: 'job_step', job: job.n, model, tool: STEP_NAMES[name] ?? name, detail: clip(String(detail), 200) })
+        ui.event?.({ subtype: 'job_step', job: job.n, role: job.self ? 'orchestrator' : 'worker', model: job.provider ? `${job.provider}/${job.model}` : model, tool: STEP_NAMES[name] ?? name, detail: clip(String(detail), 200) })
         ui.render?.()
       }
     },
