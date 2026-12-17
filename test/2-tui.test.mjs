@@ -448,7 +448,8 @@ test('Alt+H hides all the thinking (one line each) and shows it again; remembere
   const server = await thinkingServer()
   const args = ['--base-url', `http://127.0.0.1:${server.address().port}/v1`, '--api-key', 'test-key-1234', '--model', 'think-1']
   try {
-    let t = await started(args)
+    const cwd = project()
+    let t = await started(args, { cwd })
     await t.type('hello' + KEY.enter, { quiet: 1500, max: 40_000 })
     await t.waitFor('The answer is 42', 30_000)
     await t.settle({ quiet: 800 })
@@ -465,13 +466,22 @@ test('Alt+H hides all the thinking (one line each) and shows it again; remembere
     await t.type(KEY.alt('h'), { quiet: 600 })
     await t.close()
     // hidden, remembered: a new message's thinking is one line from the start
-    t = await started(args)
+    t = await started(args, { cwd })
     await t.type('again' + KEY.enter, { quiet: 1500, max: 40_000 })
     await t.waitFor('The answer is 42', 30_000)
     await t.settle({ quiet: 800 })
     assert.ok(!t.since().includes('PONDERING-TWO'), 'still hidden after a restart')
     assert.match(t.since(), /thinking \(\d+ lines? hidden/)
-    await t.type(KEY.alt('h'), { quiet: 600 }) // leave it shown
+    await t.type(KEY.alt('h'), { quiet: 600 }) // shown again
+    await t.close()
+    // a resumed session: its thinking collapses too
+    t = await started([...args, '--continue'], { cwd })
+    await t.settle({ quiet: 800 })
+    assert.match(t.since(), /PONDERING-TWO/, 'the resumed conversation shows its thinking')
+    const hid = await t.type(KEY.alt('h'), { quiet: 600 })
+    assert.ok(!hid.includes('PONDERING-TWO'), 'a resumed conversation collapses')
+    assert.match(hid, /thinking \(\d+ lines? hidden/)
+    await t.type(KEY.alt('h'), { quiet: 600 })
     await t.close()
   } finally {
     server.close()

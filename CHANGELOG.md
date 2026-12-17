@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.225 (2026-12-17)
+
+- **Alt+H on a resumed session**: the thinking of a resumed session (`--continue`, `--resume`, `/resume`) collapses too (the marks are saved with the conversation); sessions saved before 0.1.224 have none.
+
 ## 0.1.224 (2026-12-17)
 
 - **Alt+H shows or hides all the thinking**: one key collapses every thinking block, past and future, to one line (`✻ thinking (12 lines hidden · Alt+H)`) and shows them all again at once; the choice is saved (settings page, General: "Show the model's thinking"). Inline (not full screen) a hidden block is not printed any more, one line says so.
