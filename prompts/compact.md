@@ -40,6 +40,23 @@ Keep especially: {{focus}}{{/if}}
 
 Write compact notes. No preamble, no tool calls.
 
+## merge
+
+<!-- Asks for one summary from the summaries of consecutive parts of a long conversation (each part was too big to summarize with the others). {{parts}}: them, oldest first. {{focus}}: what the user asked to keep (may be empty). -->
+<parts>
+{{parts}}
+</parts>
+
+The parts above are summaries of consecutive stretches of one conversation between a user and a coding assistant, oldest first. Merge them into one summary of the whole conversation. Work continues from your summary alone. Keep:
+- what the user asked for (their words where it matters), and their preferences and decisions
+- file names and paths, and what was done to each
+- errors and how they were fixed
+- the open todos and what is unfinished or next
+- the latest state: where the work stands now (the last part counts most){{#if focus}}
+Keep especially: {{focus}}{{/if}}
+
+Write compact notes. No preamble, no tool calls.
+
 ## summary
 
 <!-- Replaces the compacted part of the conversation. {{summary}}: the summary. {{findings}}: the model's own notes, written just before (may be empty). {{requests}}: the user's messages so far, word for word ("- …" lines; may be empty). -->

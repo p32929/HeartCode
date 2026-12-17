@@ -6,7 +6,7 @@ import { newChat } from './sessions.js'
 import { skillFiles, readSkillFile } from './skills.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family } from './client.js'
+import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family, inputLimit } from './client.js'
 import { scoreOf, rankIn, loadRankings } from './rankings.js'
 import { record, byRecord, recordOf, unreliable, failedTest, records, fumble, fumbled } from './record.js'
 import { repairCall, exampleCall } from './repair.js'
@@ -145,41 +145,58 @@ export class Session {
   // (the user's request, kept word for word).
   // The conversation before is kept per compaction ("epoch"), so /rewind can still go back.
   // why: what the spinner says the compacting is for ("context 85% full (650k/768k)").
-  async compact({ signal, focus = '', midTask = false, task = '', why = '' } = {}) {
+  async compact({ signal, focus = '', midTask = false, task = '', why = '', keep = midTask ? Math.floor(this.strat.context * 0.2) : 0 } = {}) {
     const { chat, client, strat, ui } = this
     const native = strat.actions === 'tools' && Boolean(chat.messages?.length) // guided mode: from chat.history, which has every turn
     const head = chat.messages?.length ? chat.messages.slice(0, chat.messages[0].role === 'system' ? 1 : 2) : [] // the system prompt stays
-    const body = native ? chat.messages.slice(head.length) : []
-    const conversation = native ? transcript(body) : chat.history.map((h) => `User: ${h.task}\nAssistant: ${h.answer}`).join('\n\n')
+    let body = native ? chat.messages.slice(head.length) : []
+    // the latest turns stay word for word when they fit in `keep` tokens (whole turns: a tool call and its result never part); the rest is summarized
+    let tail = []
+    if (native && keep > 0) {
+      for (let i = body.length - 1; i > 0; i--) {
+        if (body[i].role !== 'user') continue
+        if (size(body.slice(i)) > keep) break
+        tail = body.slice(i)
+      }
+      body = body.slice(0, body.length - tail.length)
+    }
+    const units = native ? turnUnits(body) : chat.history.map((h) => `User: ${h.task}\nAssistant: ${h.answer}`)
+    const conversation = units.join('\n\n')
     if (!conversation.trim()) return null
-    const room = Math.floor((strat.context * 0.6 * 3.5) / (strat.ratio ?? 1)) // characters of conversation the summary request can carry
-    const cut = () => (conversation.length > room ? `[… the earliest part is cut]\n${conversation.slice(-room)}` : conversation)
-    const before = native ? size(body) : est(conversation)
+    const room = roomOf(strat) // characters of conversation one summary request to this model can carry
+    const before = native ? size(body) + size(tail) : est(conversation)
     ui.spinner(why ? `${why}: compacting the conversation` : 'compacting the conversation')
     const findings = native ? await this.findings(signal) : ''
     // A model shown its own work tends to carry on with it (calling tools, or writing tool calls
     // as text) instead of summarizing: so it's told what it is, and a reply that isn't a summary
-    // is asked for again once; then the compaction fails (the conversation is trimmed instead).
-    const request = (extra) => prompt('compact/summarize', { conversation: cut(), focus, branch: false, files: '' }) + extra
-    const need = Math.ceil(Math.min(conversation.length, room) / 3.5 * (strat.ratio ?? 1)) + 2000 // the summary: a cheap, fast model with room for it, then this one
-    const send = (extra) =>
-      choreAsk(this, 'compact', { messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request(extra) }] }, signal, need)
-    const ask = (extra = '') => send(extra)
-    let summary = notSummary((await ask()).content)
-    if (!summary) {
-      log('compact', 'the reply was not a summary; asking again')
-      summary = notSummary((await ask(`\n\n${prompt('compact/summarize-again')}`)).content)
+    // is asked for again once. One request when it fits (a cheap model, then this one); else (or
+    // when that fails) in parts, at the same time (summarizeParts).
+    let summary = ''
+    if (conversation.length <= room) {
+      const need = Math.ceil(conversation.length / 3.5 * (strat.ratio ?? 1)) + 2000 // the summary: a cheap, fast model with room for it, then this one
+      const ask = (extra = '') =>
+        choreAsk(this, 'compact', { messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: prompt('compact/summarize', { conversation, focus, branch: false, files: '' }) + extra }] }, signal, need)
+      try {
+        summary = notSummary((await ask()).content)
+        if (!summary) {
+          log('compact', 'the reply was not a summary; asking again')
+          summary = notSummary((await ask(`\n\n${prompt('compact/summarize-again')}`)).content)
+        }
+      } catch (e) {
+        if (e.name === 'AbortError' || signal?.aborted) throw e
+        log('compact', `one request failed (${e.message}); in parts`)
+      }
     }
-    if (!summary) throw new Error('the model did not write a summary')
+    if (!summary) summary = await this.summarizeParts(units, { signal, focus })
     const epoch = chat.epoch ?? 0
     ;(chat.snapshots ??= [])[epoch] = { messages: chat.messages, history: [...chat.history] }
     chat.sentNotes = [] // the summary replaces the messages the notes came with
     chat.epoch = epoch + 1
     const recap = prompt('compact/summary', { summary, findings, requests: requestsOf(chat) })
     if (chat.messages?.length) {
-      chat.messages = midTask && native
-        ? [...head, { role: 'user', content: `${recap}\n\n${prompt('compact/continue', { task })}` }]
-        : [...head, { role: 'user', content: recap }, { role: 'assistant', content: prompt('compact/acknowledged') }]
+      chat.messages = midTask && native && !tail.length
+        ? [...head, { role: 'user', content: `${recap}\n\n${prompt('compact/continue', { task: clip(task, Math.floor(strat.context * 0.7)) })}` }] // (a huge request is cut: it would fill the window the compacting is making room in)
+        : [...head, { role: 'user', content: recap }, { role: 'assistant', content: prompt('compact/acknowledged') }, ...tail]
     }
     chat.history.splice(0, chat.history.length, { task: '(the conversation before this point, summarized)', answer: summary })
     const after = native ? size(chat.messages.slice(head.length)) : est(summary)
@@ -189,6 +206,59 @@ export class Session {
     ui.stopSpin()
     ui.print(`${c.faint('✻')} ${c.muted(`Compacted the conversation: ~${kTokens(before)} → ~${kTokens(after)} tokens`)}`)
     return summary
+  }
+
+  // A conversation (units: whole turns, as text) too big for one summary request: cut into parts that
+  // each fit, summarized at the same time (spread over the chore models: your cheaper ones, then this
+  // one), then the part summaries merged into one, in rounds when they don't fit one request (a tree).
+  // A part that fails is tried on the next model; one nobody takes whole (too big, or a provider that
+  // says so) is halved; failing everything, its user lines stand in for it: never an error.
+  async summarizeParts(units, { signal, focus = '', branch = false, files = '' } = {}) {
+    const all = choreModels(this, 0).map((t) => ({ t, room: t.self ? roomOf(this.strat) : Math.floor(t.context * 0.6 * 3.5), name: t.model })).filter((m) => m.room > 0)
+    const top = Math.max(...all.map((m) => m.room)) // models far smaller than the biggest would only make more parts
+    const models = all.filter((m) => m.room >= top / 2)
+    const chunk = Math.min(...models.map((m) => m.room))
+    const sys = { role: 'system', content: prompt('compact/summarizer') }
+    const one = async (text, m, merge) => {
+      const client = await choreClientOf(this, m.t)
+      const ask = async (extra = '') => notSummary((await client.chat({ messages: [sys, { role: 'user', content: (merge ? prompt('compact/merge', { parts: text, focus }) : prompt('compact/summarize', { conversation: text, focus, branch, files })) + extra }] }, { signal })).content)
+      return (await ask()) || (await ask(`\n\n${prompt('compact/summarize-again')}`))
+    }
+    const part = async (text, from, merge = false, depth = 0) => {
+      let tooLong = true
+      for (let k = 0; k < models.length; k++) {
+        const m = models[(from + k) % models.length]
+        if (text.length > m.room) continue
+        tooLong = false
+        try {
+          const s = await one(text, m, merge)
+          if (s) return s
+        } catch (e) {
+          if (e.name === 'AbortError' || signal?.aborted) throw e
+          log('compact', `a part (${text.length} characters) failed on ${m.name}: ${e.message}`)
+          if (inputLimit(e, 0)) tooLong = true
+        }
+      }
+      // too big for them, or failed on every one of them (twice over at most: an outage isn't helped by more requests)
+      if (text.length > 1500 && (tooLong || depth < 2)) {
+        const [a, b] = halve(text)
+        log('compact', `a part of ${text.length} characters is split in two (${tooLong ? 'too big' : 'it failed'})`)
+        return (await Promise.all([part(a, from + 1, merge, depth + 1), part(b, from + 2, merge, depth + 1)])).join('\n\n')
+      }
+      log('compact', 'no model summarized a part: its user lines stand in for it')
+      return gist(text)
+    }
+    const parts = packUnits(units, chunk)
+    log('compact', `${parts.length} part${parts.length === 1 ? '' : 's'} to summarize at once, by ${models.map((m) => m.name).join(', ')}`)
+    this.ui.spinner(`compacting the conversation in ${parts.length} part${parts.length === 1 ? '' : 's'}`)
+    let sums = await par(parts.map((text, i) => () => part(text, i)))
+    for (let round = 1; sums.length > 1; round++) {
+      const groups = packUnits(sums.map((s, i) => `Part ${i + 1}:\n${s}`), chunk, true)
+      if (groups.length >= sums.length) break // none fit together: left as they are
+      log('compact', `merge round ${round}: ${sums.length} summaries into ${groups.length}`)
+      sums = await par(groups.map((text, i) => () => part(text, i, true)))
+    }
+    return sums.join('\n\n')
   }
 
   // Before the conversation is summarized, the model working on it writes down what it has found:
@@ -564,10 +634,8 @@ export class Session {
 
   // A summary of the part of a branch the user is leaving (/tree), for the branch they go to.
   async summarizeBranch(conversation, files, signal) {
-    const { client, strat } = this
-    const room = Math.floor((strat.context * 0.6 * 3.5) / (strat.ratio ?? 1))
-    const text = conversation.length > room ? `[… the earliest part is cut]\n${conversation.slice(-room)}` : conversation
-    const request = prompt('compact/summarize', { conversation: text, files: files.join(', '), branch: true, focus: '' })
+    if (conversation.length > roomOf(this.strat)) return this.summarizeParts(conversation.split('\n\n'), { signal, branch: true, files: files.join(', ') })
+    const request = prompt('compact/summarize', { conversation, files: files.join(', '), branch: true, focus: '' })
     const messages = [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: request }]
     const summary = notSummary((await choreAsk(this, 'compact', { messages }, signal, Math.ceil(request.length / 3))).content)
     if (!summary) throw new Error('the model did not write a summary')
@@ -947,6 +1015,51 @@ export function notSummary(text) {
   return t.length < 10 || leakedCall(t) || /^\s*\{\s*"/.test(t) ? '' : t
 }
 
+// The characters of conversation one summary request can carry (0.6 of the window; ~3.5 characters a token)
+const roomOf = (strat) => Math.floor((strat.context * 0.6 * 3.5) / (strat.ratio ?? 1))
+// A conversation as one text per turn (a user message and everything up to the next): whole turns, so
+// a tool call is never parted from its result
+export function turnUnits(messages) {
+  const out = []
+  let cur = []
+  for (const m of messages) {
+    if (m.role === 'user' && cur.length) out.push(transcript(cur)), (cur = [])
+    cur.push(m)
+  }
+  if (cur.length) out.push(transcript(cur))
+  return out
+}
+// Halves of a text, cut at a blank line near the middle
+function halve(text) {
+  const mid = Math.floor(text.length / 2)
+  const at = [text.lastIndexOf('\n\n', mid), text.indexOf('\n\n', mid)].filter((i) => i > 0).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] ?? mid
+  return [text.slice(0, at), text.slice(at).replace(/^\n+/, '')]
+}
+// Units (turns) packed in order into texts of at most `room` characters; a unit bigger than that is cut
+// (at its blank lines) first. whole: units are never cut (they're summaries to merge)
+export function packUnits(units, room, whole = false) {
+  const out = []
+  let cur = ''
+  for (const u of units) {
+    for (const piece of u.length > room && !whole ? splitTo(u, room) : [u]) {
+      if (cur && cur.length + piece.length + 2 > room) out.push(cur), (cur = '')
+      cur += (cur ? '\n\n' : '') + piece
+    }
+  }
+  if (cur) out.push(cur)
+  return out
+}
+const splitTo = (text, room) => (text.length <= room ? [text] : halve(text).flatMap((p) => splitTo(p, room)))
+// What stands in for a part nobody could summarize: the user's lines in it
+const gist = (text) => text.split('\n\n').filter((p) => p.startsWith('User:')).map((p) => clip(p, 600)).join('\n') || clip(text, 1500)
+// tasks run `n` at a time, results in order
+const par = async (tasks, n = 6) => {
+  const out = []
+  let i = 0
+  await Promise.all(Array.from({ length: Math.min(n, tasks.length) }, async () => { for (let k; (k = i++) < tasks.length; ) out[k] = await tasks[k]() }))
+  return out
+}
+
 // A conversation as plain text, for the model to summarize. Tool calls are described, not written
 // as calls, so the summarizer doesn't imitate them.
 export function transcript(messages) {
@@ -1205,6 +1318,7 @@ async function runNative(s, task, images, signal) {
   let movedOn = 0 // models given up on for that, in this message
   let cut = '' // a reply cut off (its provider's output limit, or the connection ended early): what came of it so far
   let cuts = 0 // cut off in a row: asked to go on, up to 3 times
+  let overflows = 0 // refusals as too long in a row (a reply resets it)
   let refitted = false // this step's conversation was just compacted for a smaller model the list moved on to
   // No step limit (helpers too): a long fix takes many steps, and Esc stops it. A caller can set one (--max-turns).
   for (let step = 0; ; step++) {
@@ -1273,6 +1387,33 @@ async function runNative(s, task, images, signal) {
       const cliStep = (name, detail) => (live && (live.end(), (live = null)), ui.step(name, detail, '', {}), ui.cliStep?.(name, detail))
       res = await client.chat({ messages: s.messages, tools, stream }, { signal, onToken: (t) => ((sinceNudge || s.undeclaredSent) && startReview(s, task, signal), out.text(t)), onReasoning: out.think, onToolDelta, onRetract: () => (live?.discard?.(), (live = null)), fit: s.autoCompact && !refitted, agent: true, cwd: s.root, mcp: s.mcp, permission: ui.permission, confirm: (q, kind) => ui.confirm(q, kind), onStep: cliStep, onStepFailed: () => (ui.result('failed', { ok: false }), ui.cliStepFailed?.()) })
     } catch (e) {
+      // The provider refused the request as too long: compacted for the limit it names (or a bit under
+      // what was sent), then sent again. Still too long: compacted harder (no latest turns word for
+      // word), then trimmed without a model (old tool output, old turns). Then it fails with its words.
+      if (!e.tooBig && e.name !== 'AbortError' && !signal?.aborted && inputLimit(e, 0) && ++overflows <= 3) {
+        ui.stopSpin()
+        out.end()
+        const ratio = strat.ratio ?? 1
+        const toolDefs = tools.map((t) => t.function)
+        const sentTokens = tokensOf(s.messages, toolDefs, ratio)
+        const limit = Math.min(inputLimit(e, sentTokens, client.knownGood ?? 0), Math.floor(sentTokens * 0.9))
+        const target = Math.floor(limit * COMPACT_SHARE)
+        ui.print(c.dim(`Conversation too long for ${client.model}: compacted, retrying`))
+        ui.event?.({ subtype: 'compact', model: `${client.provider}/${client.model}`, reason: 'context-too-long', limit, attempt: overflows })
+        log('compact', `${client.model} refused ${sentTokens} tokens (limit ~${limit}): ${e.message}`)
+        if (overflows < 3) {
+          await s.compact({ signal, midTask: true, task, why: `${client.model} refused it as too long`, keep: overflows === 1 ? Math.floor(target * 0.3) : 0 }).catch((err) => {
+            if (err.name === 'AbortError') throw err
+            log('compact', `failed (${err.message}); trimmed without a model`)
+          })
+        }
+        if (overflows >= 3 || tokensOf(s.messages, toolDefs, ratio) > target) {
+          fitMessages(s.messages, Math.max(500, Math.floor(target / ratio) - est(JSON.stringify(tools))))
+          log('compact', `trimmed to ~${tokensOf(s.messages, toolDefs, ratio)} tokens`)
+        }
+        step--
+        continue
+      }
       if (!e.tooBig) {
         ui.stopSpin()
         out.end() // what came of it is closed (a helper's turn to show its thinking ends)
@@ -1293,6 +1434,7 @@ async function runNative(s, task, images, signal) {
       continue
     }
     refitted = false
+    overflows = 0
     ui.stopSpin()
     // the model list moved on to a model without tool calls: it can't act here, so guided mode does
     // the rest of this message (its reply to a request it couldn't take part in is dropped)

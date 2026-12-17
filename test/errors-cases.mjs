@@ -145,13 +145,19 @@ test('400 that says tools are not supported: retried, and the run goes on', asyn
   await profile('fake-main', { tools: true, stream: true })
 })
 
-test('400 context too long: the limit the provider states is learned, and the run fails with its words (it can never work as it is)', async () => {
+test('400 context too long: compacted for the limit it states and sent again, and the task finishes (the limit is learned too)', async () => {
   await fresh()
-  await fake.script('fake-main', [{ error: 400, body: JSON.stringify({ error: { message: "This model's maximum context length is 8000 tokens. However, you requested 9500 tokens (9000 in the messages, 500 in the completion).", code: 'context_length_exceeded' } }) }, { text: 'OK' }])
+  const big = { error: 400, body: JSON.stringify({ error: { message: "This model's maximum context length is 8000 tokens. However, you requested 9500 tokens (9000 in the messages, 500 in the completion).", code: 'context_length_exceeded' } }) }
+  await fake.script('fake-main', [big, { match: 'You summarize|<conversation>', text: 'Summary: the user asked to reply OK.' }, { match: 'Continue the task', text: 'DONE AFTER COMPACTING' }, { match: 'earlier part of this conversation will be replaced', text: 'notes' }])
   const r = await run(['Reply OK'])
-  assert.equal(r.code, 1)
-  assert.match(answerOf(r.out), /maximum context length is 8000/)
-  assert.equal((await fake.requests()).length, 1, 'not sent again as it was')
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.match(answerOf(r.out), /DONE AFTER COMPACTING/)
+  const reqs = await fake.requests()
+  const summary = reqs.find((q) => /<conversation>/.test(sentText(q)))
+  assert.ok(summary, 'a compaction request went out')
+  const [first, last] = [reqs[0], reqs.at(-1)]
+  assert.ok(sentText(last).length < sentText(first).length + 2000 && /Summary: the user asked/.test(sentText(last)), 'the retry carries the summary')
+  assert.equal(sys(r.out, 'compact').filter((e) => e.reason === 'context-too-long').length, 1, 'said in the events')
   assert.equal(profileOf('fake-main').inputLimit, 8000, 'the limit is kept in the profile')
   fs.rmSync(path.join(process.env.HEART_HOME, 'models'), { recursive: true, force: true })
   await profile('fake-main', { tools: true, stream: true })

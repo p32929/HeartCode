@@ -66,8 +66,9 @@ export async function start({ port = 0, models = MODELS } = {}) {
       const m = body.messages?.at(-1)
       return m ? textOf(m.content) : ''
     })()
-    const entry = { n: log.length + 1, path: req.url, model, stream: Boolean(body.stream), last, body }
+    const entry = { n: log.length + 1, path: req.url, model, stream: Boolean(body.stream), last, body, at: Date.now() } // at/end: when it came and when it was answered (overlapping = at the same time)
     log.push(entry)
+    res.on('close', () => (entry.end = Date.now()))
     const fail = (status, text, headers = {}) => {
       res.writeHead(status, { 'content-type': 'application/json', ...headers })
       res.end(typeof text === 'string' && /^[{[]/.test(text) ? text : JSON.stringify({ error: { message: text ?? `error ${status}`, type: 'fake_error', code: status } }))

@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.229 (2026-12-17)
+
+- **A request refused as too long no longer fails the task**: HeartCode compacts the conversation for the limit the
+  provider names (or the model's window) and sends it again ("Conversation too long for <model>: compacted,
+  retrying"; headless: a `compact` event). Still too long: compacted harder, then trimmed without a model (old
+  tool output, old turns).
+- **A conversation too big for one summary request is summarized in parts**: cut at whole turns, the parts
+  summarized at the same time on your cheaper models, the part summaries merged (in rounds when they're still too
+  big). A part that fails goes to the next model, is split smaller, or is stood in for by the user's lines: compacting
+  never fails the task. The latest turns stay word for word when they fit.
+
 ## 0.1.228 (2026-12-17)
 
 - **Fixed: a `pkill` or `killall` the model ran could close your terminal.** HeartCode's guard scripts (which
