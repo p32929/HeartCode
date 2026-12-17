@@ -85,7 +85,8 @@ export async function restore(root, commit) {
     }
   }
   for (let i = 0; i < restored.length; i += 100) await git(root, ['checkout', commit, '--', ...restored.slice(i, i + 100)])
-  await git(root, ['add', '-A', '--ignore-errors']) // the index as the files are now
+  // the index as the files are now: checkout put the restored ones in it; the removed ones go out (no scan of the folder again)
+  for (let i = 0; i < removed.length; i += 100) await git(root, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...removed.slice(i, i + 100)])
   return { restored, removed }
 }
 

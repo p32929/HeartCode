@@ -2,6 +2,21 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.236 (2026-12-17)
+
+- **/rewind in a long session is quick again** (0.1.235 made it read the whole log first): from the pick to a working
+  input 14 s before on a real session of 604 MB (91 MB of screen lines, 127 MB of old conversations, 410 MB of branches),
+  now 0.2 s (a session of 142,000 screen lines: 0.5 s, now 0.2 s). What was slow: the whole log was read, the branch
+  kept for /tree was a full copy of everything (log and old conversations read and cloned), every earlier branch was
+  read to compare with it, and the old conversations were all read for the cut.
+  - The message list comes from the messages' marks, as before; the cut reads only the log part it ends in. The parts
+    before stay unread and keep the parts they were saved as.
+  - The branch shares the log and the old conversations with the session, not a copy: its log is kept as references to
+    the same parts. A new branch is added beside branches not read yet (/tree reads them); the save writes the new branch
+    only, no untouched part.
+  - Old conversations (for /rewind past a compaction) are read one at a time, when their fields are asked for.
+  - Restoring a snapshot no longer scans the folder a second time after the checkout.
+
 ## 0.1.235 (2026-12-17)
 
 - **Resuming a long session no longer waits for the whole conversation.** The screen is up at once ("Opening the

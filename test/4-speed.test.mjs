@@ -233,7 +233,7 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the (i
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (the model here is the fake server: instant, so what is measured is HeartCode's own time)
-const LIMIT = { aheadBlock: 30, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10, resumeKey: 3000, resumeList: 100 }
+const LIMIT = { aheadBlock: 30, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10, resumeKey: 3000, resumeList: 100, rewind: 3000 }
 
 test('speed: Alt+H on a long conversation (400 thinking blocks, 5000 lines) hides and shows it at once', async () => {
   const { UI } = await import('../src/ui.js')
@@ -282,4 +282,26 @@ test('speed: /resume and --continue list the sessions of a folder without readin
   for (let i = 0; i < 5; i++) list.push(ms(() => (listChats(cwd), chatInfo('1', cwd))))
   show('listing a folder with a long session (median of 5)', median(list), LIMIT.resumeList)
   assert.ok(median(list) < LIMIT.resumeList, `listing took ${median(list).toFixed(0)} ms`)
+})
+
+// (was, rewinding a session of 142,000 screen lines, 70 MB: 0.5 s to a key; your real 604 MB one: 14 s; now 0.2 s both)
+test('speed: /rewind in a session of 2000 messages (142,000 screen lines): from the pick to a key shown', { skip: !canPty && 'needs a pseudo-terminal' }, async () => {
+  const cwd = await bigSession(2000, { edits: true })
+  const t = await started(['--resume', '1'], { cwd })
+  t.send('\x1b')
+  await sleep(80)
+  t.send('\x1b')
+  await t.waitFor('before which message', 10_000)
+  t.send('\x1b[B'.repeat(1900)) // newest first: message 100
+  await sleep(500)
+  t.send('\r')
+  await t.waitFor('Restore what?', 10_000)
+  const t0 = performance.now()
+  t.send('\r')
+  t.send('Q9')
+  await t.waitFor('Q9', 20_000)
+  const took = performance.now() - t0
+  await t.close()
+  console.log(`  SPEED rewind to message 100 of 2000: key shown ${took.toFixed(0)} ms after the pick (fails above ${LIMIT.rewind} ms)`)
+  assert.ok(took < LIMIT.rewind, `rewind took ${took.toFixed(0)} ms`)
 })

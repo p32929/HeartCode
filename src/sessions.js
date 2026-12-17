@@ -40,6 +40,7 @@ export const LOG_CHUNK = 2000 // the screen's log goes in parts of this many lin
 export const PH = '\u2065' // a screen line not read yet: a part opened lazily is this, LOG_CHUNK times, until it's needed (ui.js)
 const KEEP_LOADED = 2 // lazily opened: the last parts are read at once (the screen shows the end)
 const PART_MIN = 4096 // a file copy smaller than this stays in the session's file
+const lazyArr = new WeakMap() // a log array with unread parts → its { size, ph, load(n) } (ui.js reads them as the screen gets there)
 const lazyRaw = new WeakMap() // a lazily opened chat → { snapshots, branches } as read from its file, until they're read in (their parts are, when something asks)
 const known = new WeakMap() // what's already a part: a snapshot → its hash; a turn's files → Map(rel → { len, hash })
 const partsOf = (file) => file.replace(/\.json$/, '.parts')
@@ -59,7 +60,8 @@ function putPart(dir, value, used) {
 
 // the session as written: its parts out (each once), { $part } in their place. A branch never
 // changes once left: it's a part of its own (its parts inside), so a save doesn't write it again.
-function pack(chat, dir, used) {
+function pack(chat, dir, outer) {
+  const used = outer
   const here = (hash) => hash && fs.existsSync(path.join(dir, `${hash}.json`)) // a part known from another folder (a chat moved into its project): written here again
   const snap = (x, u) => {
     if (!x) return x
@@ -94,7 +96,7 @@ function pack(chat, dir, used) {
     let k = known.get(b)
     if (!here(k?.hash)) {
       const inner = new Set()
-      const hash = putPart(dir, { ...b, state: state(b.state, inner), turns: turns(b.turns, inner), tip: files(b.tip, inner) }, inner)
+      const hash = putPart(dir, { ...b, state: b.state && { ...state(b.state, inner), log: log(b.state.log, inner) }, turns: turns(b.turns, inner), tip: files(b.tip, inner) }, inner)
       known.set(b, (k = { hash, inner }))
     }
     for (const h of k.inner) used.add(h)
@@ -102,7 +104,7 @@ function pack(chat, dir, used) {
   }
   // the screen's log: in chunks of LOG_CHUNK lines, a full one a part (written once: only the last
   // lines change); a chat of 100,000 lines was written whole every few seconds while it worked
-  const log = (lines) => {
+  const log = (lines, used = outer) => {
     if (!Array.isArray(lines) || lines.length < LOG_CHUNK) return lines
     const was = known.get(lines) ?? []
     const out = []
@@ -158,6 +160,18 @@ function unpack(chat, dir, { snapshots = true, lazy = false } = {}) {
     }
     known.set(fl, seen)
   }
+  // a branch's log is in parts too (the same ones the session's own log uses)
+  const unlog = (b) => {
+    if (b.state?.log?.some((l) => l?.$log)) b.state.log = b.state.log.flatMap((l) => (l?.$log ? read(l.$log, []) : [l]))
+  }
+  // an old conversation kept for /rewind, read when one of its fields is: still just its part for a copy or a save
+  const stub = (x) => {
+    if (!x?.$part) return x
+    const o = { $part: x.$part }
+    let v
+    for (const k of ['messages', 'history']) Object.defineProperty(o, k, { get: () => (v ??= read(x.$part, { messages: null, history: [] }))[k], enumerable: false, configurable: true })
+    return o
+  }
   const state = (st) => {
     if (!st) return
     if (st.snapshots) st.snapshots = st.snapshots.map(snap)
@@ -174,8 +188,8 @@ function unpack(chat, dir, { snapshots = true, lazy = false } = {}) {
         configurable: true,
         enumerable: false, // (not in a spread or a copy until it's read: resolveChat first)
         get() {
-          const v = key === 'snapshots' ? raw.map(snap) : raw.map((b) => (b.$branch ? read(b.$branch) : b)).filter(Boolean)
-          if (key === 'branches') for (const b of v) state(b.state), b.turns?.forEach((t) => files(t.files)), files(b.tip)
+          const v = key === 'snapshots' ? raw.map(stub) : raw.map((b) => (b.$branch ? read(b.$branch) : b)).filter(Boolean)
+          if (key === 'branches') for (const b of v) unlog(b), state(b.state), b.turns?.forEach((t) => files(t.files)), files(b.tip)
           put(v)
           return v
         },
@@ -207,15 +221,35 @@ function unpack(chat, dir, { snapshots = true, lazy = false } = {}) {
         while (lines.length < LOG_CHUNK) lines.push('')
         return (was[n].lines = lines)
       }
-      Object.defineProperty(chat, 'lazyLog', { value: { size: LOG_CHUNK, ph: PH, load: part }, enumerable: false })
+      const loader = { size: LOG_CHUNK, ph: PH, load: part }
+      lazyArr.set(out, loader)
+      Object.defineProperty(chat, 'lazyLog', { value: loader, enumerable: false })
     }
   }
   if (!lazy) {
     chat.branches = chat.branches?.map((b) => (b.$branch ? read(b.$branch) : b)).filter(Boolean)
-    for (const b of chat.branches ?? []) state(b.state), b.turns?.forEach((t) => files(t.files)), files(b.tip)
+    for (const b of chat.branches ?? []) unlog(b), state(b.state), b.turns?.forEach((t) => files(t.files)), files(b.tip)
   }
   return chat
 }
+
+// The branches of a lazily opened chat not read yet, as the list a new one can be added to (null: they're read in).
+export const unreadBranches = (chat) => lazyRaw.get(chat)?.branches ?? null
+
+// The first `end` lines of a log, cut without reading the parts before the one it ends in (those stay unread, and are
+// the parts they were when saved). lazyOfLog(result) is what the screen reads the rest with.
+export function sliceLog(lines, end) {
+  const out = lines.slice(0, end)
+  const L = lazyArr.get(lines)
+  const was = known.get(lines)
+  if (!L || !was) return out
+  const n = Math.floor(end / LOG_CHUNK)
+  if (out[n * LOG_CHUNK] === PH) out.splice(n * LOG_CHUNK, end - n * LOG_CHUNK, ...L.load(n).slice(0, end - n * LOG_CHUNK))
+  known.set(out, was.slice(0, n))
+  lazyArr.set(out, L)
+  return out
+}
+export const lazyOfLog = (lines) => lazyArr.get(lines)
 
 // A lazily opened chat with its snapshots and branches read in (before it's copied or written out whole).
 export function resolveChat(chat) {
@@ -240,8 +274,9 @@ export function saveChat(chat) {
     dir = dirOf(chat.root)
   } catch {} // a folder that can't be written (read-only, gone): the global one
   const file = path.join(dir, `${chat.id}.json`)
-  const first = chat.turns[0] ?? chat.branches?.[0]?.state.turns[0] // gone back to the start: its branches remain
-  if (!first) {
+  const kept = unreadBranches(chat) ?? chat.branches
+  const first = chat.turns[0] ?? kept?.find((b) => b.state)?.state.turns[0] // gone back to the start: its branches remain
+  if (!first && !kept?.length) {
     forget(chat.root, chat.id) // its snapshots' names go too (snapshots.js)
     fs.rmSync(path.join(HOME, 'outputs', chat.id), { recursive: true, force: true }) // its saved tool output goes with it
     fs.rmSync(legacy, { force: true })
@@ -249,7 +284,7 @@ export function saveChat(chat) {
     return fs.rmSync(file, { force: true }) // nothing (left) worth keeping
   }
   chat.updated = new Date().toISOString()
-  chat.title = chat.name || first.task.split('\n')[0].slice(0, 80) // its name (/rename), else the first message, even after a rewind
+  chat.title = chat.name || (first ? first.task.split('\n')[0].slice(0, 80) : chat.title) // its name (/rename), else the first message, even after a rewind
   const write = (to) => {
     const used = new Set()
     const text = JSON.stringify(pack(chat, partsOf(to), used))

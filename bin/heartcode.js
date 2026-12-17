@@ -21,7 +21,7 @@ import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, 
 import { prompt, usePromptsFrom, reloadPrompts } from '../src/prompts.js'
 import { restore as restoreSnapshot } from '../src/snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from '../src/permissions.js'
-import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat } from '../src/sessions.js'
+import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat, lazyOfLog } from '../src/sessions.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from '../src/usage.js'
 import { Mcp, mcpAuth, loadServers } from '../src/mcp.js'
 import { forget } from '../src/oauth.js'
@@ -823,12 +823,12 @@ class App {
     if (how.conversation) {
       // what came after is kept as a branch (/tree), never lost: with its files as they are now,
       // so the move puts the files back (not restoreFiles before it)
-      chat.log = ui.fullLog()
+      chat.log = ui.log // (not read in whole: the cut reads only the part it ends in)
       const { files } = move(chat, null, i, { code: Boolean(how.code) })
       const snap = how.code && turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
       for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
-      ui.setLog(chat.log)
+      ui.setLog(chat.log, lazyOfLog(chat.log))
       ui.notice(`${how.code ? `Restored ${files.join(', ') || 'nothing (no file differed)'} · ` : ''}the messages after it are kept as a branch: /tree goes back to them`, 8000)
       this.nextInput = turn.task // back in the input, to edit and send again
     }
@@ -873,7 +873,7 @@ class App {
       if (!a) return
       summarize = Boolean(a.yes)
     }
-    const { left, files } = move(chat, it.branch, go.keep, { code })
+    const { left, files } = move(chat, it.branch, go.keep, { code, left: true })
     ui.setLog(chat.log)
     if (files.length) ui.notice(`files now as on this branch: ${files.join(', ')}`, 8000)
     if (code && unknown.length) ui.warn(`not known how ${unknown.join(', ')} looked there; left as they are`)

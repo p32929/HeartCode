@@ -246,8 +246,8 @@ export const shellJob = (what) => job(what, 'shell', `${what} (one shell command
 // A long session saved in a project, drawn as the real screen draws it (its own thinking, answer and output lines):
 // `turns` messages of yours, each with a thought "THINK-n", an answer "ANSWER-n" and `shown` lines of output on the
 // screen, and `read` lines of a tool's output in the conversation the model has (long ones make the file big).
-// Returns the project folder; message n says "message n of mine" (n from 1).
-export async function bigSession(turns, { shown = 30, read = 150, cwd = fs.realpathSync(project()) } = {}) {
+// edits: each message also changed f.txt. Returns the project folder; message n says "message n of mine" (n from 1).
+export async function bigSession(turns, { shown = 30, read = 150, edits = false, cwd = fs.realpathSync(project()) } = {}) {
   const { UI } = await import('../src/ui.js')
   const { newChat, saveChat } = await import('../src/sessions.js')
   const ui = new UI({ input: { isTTY: true, on() {}, off() {} }, output: { isTTY: true, columns: 120, rows: 40, write() {}, on() {}, off() {} } })
@@ -256,7 +256,7 @@ export async function bigSession(turns, { shown = 30, read = 150, cwd = fs.realp
   const messages = [{ role: 'system', content: 'You are a coding agent.' }]
   for (let b = 1; b <= turns; b++) {
     const task = `message ${b} of mine: look at module ${b}`
-    chat.turns.push({ id: `t${b}`, task, at: new Date().toISOString(), msgIndex: messages.length, histIndex: 0, logIndex: ui.log.length - 1, files: {} })
+    chat.turns.push({ id: `t${b}`, task, at: new Date().toISOString(), msgIndex: messages.length, histIndex: 0, logIndex: ui.log.length - 1, files: edits ? { 'f.txt': `f.txt before message ${b}` } : {} })
     ui.print(`♥ ${task}`)
     messages.push({ role: 'user', content: task })
     const r = ui.response('')
@@ -268,5 +268,6 @@ export async function bigSession(turns, { shown = 30, read = 150, cwd = fs.realp
   }
   Object.assign(chat, { log: ui.log, messages, history: [] })
   saveChat(chat)
+  if (edits) fs.writeFileSync(path.join(cwd, 'f.txt'), 'f.txt as it is now') // edits: every message changed f.txt (its earlier text kept for /rewind)
   return cwd
 }
