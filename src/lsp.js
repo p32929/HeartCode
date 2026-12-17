@@ -7,6 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnCmd, killTree } from './spawn.js'
+import { rely } from './guard.js'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { log } from './log.js'
 import { HOME, readJson, writeJson } from './config.js'
@@ -45,7 +46,7 @@ const words = (cmd) => [...String(cmd).matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].m
 class Server {
   constructor(spec, argv, root) {
     Object.assign(this, { spec, root, next: 1, pending: new Map(), docs: new Map(), diags: new Map(), waiters: new Set(), dead: false })
-    this.child = spawnCmd(argv[0], argv.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32' })
+    this.child = rely(spawnCmd(argv[0], argv.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32' }))
     let buf = Buffer.alloc(0)
     this.child.stdout.on('data', (d) => {
       buf = Buffer.concat([buf, d])

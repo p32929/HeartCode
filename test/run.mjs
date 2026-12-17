@@ -56,7 +56,10 @@ const run = (f, i) => new Promise((done) => {
   const HOME = path.join(dir, 'heart')
   const USER = path.join(dir, 'home')
   for (const d of [HOME, USER, path.join(dir, 'logs'), path.join(dir, 'projects')]) fs.mkdirSync(d, { recursive: true })
-  const env = { ...process.env, HEART_HOME: HOME, HOME: USER, USERPROFILE: USER, HEART_LOGS: path.join(dir, 'logs'), HEART_TEST_ROOT: dir, FORCE_COLOR: '0', HEART_NO_BROWSER: '1', HEART_NO_PRICES: '1', HEART_RETRY_SCALE: '0.02' }
+  // no test ever sends a real signal from a model's command: HeartCode's kill, pkill and killall write what they'd stop here
+  const rec = path.join(dir, 'kill-recorder')
+  fs.writeFileSync(rec, `#!/bin/sh\necho "$@" >> '${path.join(dir, 'kills.txt')}'\n`, { mode: 0o755 })
+  const env = { ...process.env, HEART_KILL_BIN: rec, HEART_HOME: HOME, HOME: USER, USERPROFILE: USER, HEART_LOGS: path.join(dir, 'logs'), HEART_TEST_ROOT: dir, FORCE_COLOR: '0', HEART_NO_BROWSER: '1', HEART_NO_PRICES: '1', HEART_RETRY_SCALE: '0.02' }
   for (const k of ['HEART_LOG', 'HEART_LOG_DIR', 'HEART_BASE_URL', 'HEART_MODEL', 'HEART_API_KEY', 'OPENAI_API_KEY', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME']) delete env[k]
   const p = spawn(process.execPath, ['--test', '--test-timeout=120000', '--test-reporter=spec', ...(name ? [`--test-name-pattern=${name}`] : []), path.join(DIR, f)], { cwd: path.join(dir, 'projects'), env })
   let out = ''

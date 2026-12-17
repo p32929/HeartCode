@@ -253,7 +253,7 @@ Create a file, or overwrite one with its full content. append: true adds to its 
 
 ## tool-run_command
 
-Run a shell command in the project folder. `wait`: seconds to wait (5 for a quick one, 60+ for an install or build; default 30, or 3 with background: true). Finished: its exit code and output (a long one: its start and end, the rest in a file). Still running: it goes on in the background and you get its id and output so far; check it with the background tool. A command that keeps running (a dev server, a watcher): background: true. To stop one: the background tool, or its own PID (`lsof -ti tcp:3000 -sTCP:LISTEN` for a port's server); never by broad matches (`pkill -f node`, `killall node`): they hit other programs.
+Run a shell command in the project folder. `wait`: seconds to wait (5 for a quick one, 60+ for an install or build; default 30, or 3 with background: true). Finished: its exit code and output (a long one: its start and end, the rest in a file). Still running: it goes on in the background and you get its id and output so far; check it with the background tool. A command that keeps running (a dev server, a watcher): background: true. To stop one: the background tool, or its own PID (`lsof -ti tcp:3000 -sTCP:LISTEN` for a port's server); never by broad matches (`pkill -f node`, `killall node`) or a port without `-sTCP:LISTEN`: they hit HeartCode and other programs, and such a command is refused.
 
 ## tool-background
 

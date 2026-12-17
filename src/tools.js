@@ -18,7 +18,7 @@ import { killTree } from './spawn.js'
 import { scoreOf, levelOf } from './rankings.js'
 import { byRecord } from './record.js'
 import { family } from './client.js'
-import { guarded } from './guard.js'
+import { guarded, wouldStop, running } from './guard.js'
 import { trusted, trust } from './trust.js'
 import { webFetch, webSearch, fetchPage, pageView, hostsIn } from './web.js'
 import { savePage, saveSearch, findResearch } from './research.js'
@@ -695,6 +695,12 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     s.ui.result('not run: searches outside the project', { refused: true })
     return prompt('agent/outside-project', { root: s.root, wide: true })
   }
+  const stops = wouldStop(cmd, s.root) // it would stop HeartCode or what it relies on (guard.js)
+  if (stops) {
+    log('command', `refused (would stop HeartCode): ${cmd}`)
+    s.ui.result('not run: would stop HeartCode', { refused: true })
+    return stops
+  }
   const ok = s.ui.permission === 'plan' ? true : await s.ui.confirm(`Run ${c.bold(cmd)}?`, readOnlyCommand(cmd) ? 'readcmd' : 'command') // plan mode: only read-only ones get here
   if (ok !== true) {
     s.ui.result('declined', { refused: true })
@@ -703,6 +709,8 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const secs = Number(wait) > 0 ? Number(wait) : background ? 3 : 30
   const before = await snapshot(s)
   const job = startJob(s.root, cmd)
+  running.add(job) // a signal to HeartCode while it's waited on came from it, most likely (guard.js)
+  job.over.then(() => running.delete(job))
   s.ui.spinner('running a command') // the command itself is the step above, in the conversation
   // what it prints so far: its last lines under the step, as they come (as its result shows them after)
   const indent = s.isSub ? '      ' : '    '
@@ -714,6 +722,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     s.ui.liveOutput?.(now.map((l) => `${indent}${c.faint(clip(l.trimEnd(), 120))}`))
   }, 500)
   await waitFor(job, secs * 1000, signal)
+  running.delete(job)
   clearInterval(live)
   s.ui.liveOutput?.(null)
   s.ui.stopSpin()

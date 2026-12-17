@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { spawnCmd, onPath, killTree } from './spawn.js'
-import { guarded } from './guard.js'
+import { guarded, rely } from './guard.js'
 import { log } from './log.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 import { savedToken } from './oauth.js'
@@ -524,7 +524,7 @@ function stopAll(pid) {
 // { code, err } at the end.
 function start(k, args, { cwd, signal, input, env = {}, raw = false }, each) {
   return new Promise((resolve, reject) => {
-    const p = spawnCmd(k.bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !WIN, env: { ...guarded('', process.env).env, ...env } })
+    const p = rely(spawnCmd(k.bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !WIN, env: { ...guarded('', process.env).env, ...env } }))
     let err = ''
     p.stderr.on('data', (d) => (err = (err + d).slice(-4000)))
     lines(p.stdout, each, raw)
@@ -804,7 +804,7 @@ function clixadShot() {
 // --- ACP: JSON-RPC over the CLI's stdin and stdout ---
 function acpConnect(id, { cwd, args = [], env = {}, onNote = () => {}, onAsk = async () => null }) {
   const k = CLIS[id]
-  const p = spawnCmd(k.bin, [...k.args, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !WIN, env: { ...guarded('', process.env).env, ...env } })
+  const p = rely(spawnCmd(k.bin, [...k.args, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: !WIN, env: { ...guarded('', process.env).env, ...env } }))
   let next = 0
   const waiting = new Map()
   let err = ''

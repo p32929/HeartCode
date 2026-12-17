@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.228 (2026-12-17)
+
+- **Fixed: a `pkill` or `killall` the model ran could close your terminal.** HeartCode's guard scripts (which
+  keep HeartCode and the programs it runs in out of a kill) reused one shell variable in two loops; the guard's
+  check overwrote the target with the last protected process (your terminal app), and that got the signal.
+- **HeartCode is never stopped by a command it runs**: a command that would stop HeartCode, a language or MCP
+  server it relies on, another HeartCode or the shell and terminal above them (`pkill node`, `killall node`,
+  `lsof -ti:PORT | xargs kill`, which lists a port's clients too, `kill 0`, `kill $PPID`, `fuser -k`,
+  taskkill, Stop-Process) isn't run, and the model is told the safe way (`lsof -ti:PORT -sTCP:LISTEN`, the
+  exact PID). A SIGTERM from a command's script while it runs is ignored once (twice in 5 seconds is meant).
+- Tests never send a real signal from a model's command (HEART_KILL_BIN: a recorder), and the kill tests can
+  only reach their own processes.
+
 ## 0.1.227 (2026-12-17)
 
 - **Tests never call a real model**: a scripted fake AI server (`test/fake.mjs`, OpenAI-compatible: streaming with

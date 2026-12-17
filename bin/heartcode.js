@@ -16,6 +16,7 @@ import { UI, c, modelName, PERMISSIONS, duration, copyText, overSsh, prettyKey, 
 import { listFiles, runCommand, clip, declined } from '../src/tools.js'
 import { notify as telegram } from '../src/telegram.js'
 import { alert, playSound } from '../src/alert.js'
+import { ignoreSignal } from '../src/guard.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs } from '../src/log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from '../src/prompts.js'
 import { restore as restoreSnapshot } from '../src/snapshots.js'
@@ -2782,11 +2783,12 @@ process.on('uncaughtException', (e) => {
   process.exit(1)
 })
 // Killed from outside (kill, closing the tab): give the terminal back as it was first.
-for (const sig of ['SIGTERM', 'SIGHUP']) {
+for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) {
   process.on(sig, () => {
+    if (ignoreSignal(sig)) return log('exit', `got ${sig} while a command runs: ignored (a second one within 5 seconds ends HeartCode)`)
     log('exit', `got ${sig}`)
     activeUI?.close()
-    process.exit(128 + (sig === 'SIGTERM' ? 15 : 1))
+    process.exit(128 + { SIGTERM: 15, SIGHUP: 1, SIGINT: 2 }[sig])
   })
 }
 process.on('unhandledRejection', (e) => log('crash', 'unhandled rejection:', e?.stack ?? e))
