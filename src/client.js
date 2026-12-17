@@ -83,6 +83,19 @@ export function estMessages(messages, chars = false) {
   for (const m of messages ?? []) n += estMessage(m)[chars ? 'chars' : 'tokens']
   return n
 }
+// The same, off the main thread's way: in slices of a few milliseconds (a long conversation's count took
+// a second at once, with the keys waiting), then done(tokens). Each message is remembered as in estMessages.
+export function estLater(messages, done, slice = 6) {
+  let i = 0
+  let n = 0
+  const step = () => {
+    const end = performance.now() + slice
+    while (i < messages.length && performance.now() < end) n += estMessage(messages[i++]).tokens
+    if (i < messages.length) setTimeout(step, 1)
+    else done(n)
+  }
+  setTimeout(step, 1)
+}
 // A request's size in a model's tokens, estimated: its messages and tools, by that model's ratio of
 // counted to estimated tokens (context.js). The same measure decides when to compact (agent.js) and
 // whether a request fits the model the list moves on to.

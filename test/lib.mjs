@@ -242,3 +242,31 @@ export const orchestra = (cwd, workers = ['fake-c', 'fake-b']) => {
 export const job = (description, kind, prompt, size = 'small') => ({ tool: 'agent', args: { description, prompt, kind, size } })
 export const shellJob = (what) => job(what, 'shell', `${what} (one shell command; no research needed)`)
 
+
+// A long session saved in a project, drawn as the real screen draws it (its own thinking, answer and output lines):
+// `turns` messages of yours, each with a thought "THINK-n", an answer "ANSWER-n" and `shown` lines of output on the
+// screen, and `read` lines of a tool's output in the conversation the model has (long ones make the file big).
+// Returns the project folder; message n says "message n of mine" (n from 1).
+export async function bigSession(turns, { shown = 30, read = 150, cwd = fs.realpathSync(project()) } = {}) {
+  const { UI } = await import('../src/ui.js')
+  const { newChat, saveChat } = await import('../src/sessions.js')
+  const ui = new UI({ input: { isTTY: true, on() {}, off() {} }, output: { isTTY: true, columns: 120, rows: 40, write() {}, on() {}, off() {} } })
+  ui.full = true
+  const chat = newChat(cwd)
+  const messages = [{ role: 'system', content: 'You are a coding agent.' }]
+  for (let b = 1; b <= turns; b++) {
+    const task = `message ${b} of mine: look at module ${b}`
+    chat.turns.push({ id: `t${b}`, task, at: new Date().toISOString(), msgIndex: messages.length, histIndex: 0, logIndex: ui.log.length - 1, files: {} })
+    ui.print(`♥ ${task}`)
+    messages.push({ role: 'user', content: task })
+    const r = ui.response('')
+    r.think(`THINK-${b} a thought about the module\nsecond line, with **bold** and \`code\`\nline three\n`)
+    r.text(`ANSWER-${b} I looked at it.\n- a **bullet** with \`code\`\n\n${Array.from({ length: shown }, (_, i) => `    output line ${i} for ${b}: ${'x'.repeat(60)}`).join('\n')}\n`)
+    r.end()
+    messages.push({ role: 'assistant', content: `ANSWER-${b} I looked at it.`, tool_calls: [{ id: `c${b}`, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: `m${b}.js` }) } }] })
+    messages.push({ role: 'tool', tool_call_id: `c${b}`, content: Array.from({ length: read }, (_, i) => `tool output line ${i} for call ${b} ${'y'.repeat(80)}`).join('\n') })
+  }
+  Object.assign(chat, { log: ui.log, messages, history: [] })
+  saveChat(chat)
+  return cwd
+}

@@ -11,7 +11,7 @@ const { droppedPaths, wrapAnsi, markdownRows, rank } = await import('../src/ui.j
 const { stripThink } = await import('../src/client.js')
 const { hideSecrets } = await import('../src/config.js')
 const { setSetting, SETTING_INFO, solidPng } = await import('../src/settings.js')
-const { newChat, saveChat, readChatFile } = await import('../src/sessions.js')
+const { newChat, saveChat, readChatFile, loadChat, listChats, chatInfo, resolveChat, PH } = await import('../src/sessions.js')
 const { resultBlock } = await import('../src/result.js')
 const { repairJson, repairCall, callProblems, exampleCall } = await import('../src/repair.js')
 const { shrink, headTail } = await import('../src/background.js')
@@ -92,6 +92,45 @@ test('a chat saves and loads back the same, long ones in parts', () => {
   saveChat(chat)
   for (const [f, t] of Object.entries(times)) if (fs.existsSync(path.join(parts, f))) assert.equal(fs.statSync(path.join(parts, f)).mtimeMs, t, `${f} written again`)
   assert.deepEqual(readChatFile(file).log, chat.log)
+})
+
+test('a chat opened lazily: the end of the log now, the rest of it, the snapshots and the branches when asked; saved again, nothing is lost', () => {
+  const root = project({ 'a.txt': 'one\n' })
+  const chat = newChat(root)
+  chat.turns.push({ id: 't1', task: 'hello', at: new Date().toISOString(), msgIndex: 0, histIndex: 0, logIndex: 0, files: { 'a.txt': 'x'.repeat(5000) } })
+  chat.log = Array.from({ length: 10_500 }, (_, i) => `line ${i}`) // five parts and a tail
+  chat.messages = [{ role: 'user', content: 'hello' }]
+  chat.snapshots = [{ messages: [{ role: 'user', content: 'before the compaction' }], history: [] }]
+  chat.branches = [{ id: 'b1', left: new Date().toISOString(), state: { messages: [], history: [], turns: [{ id: 't0', task: 'old', files: { 'a.txt': 'y'.repeat(6000) } }], log: ['old'] }, tip: { 'a.txt': 'tip' } }]
+  saveChat(chat)
+  const file = path.join(root, '.heartcode', 'sessions', `${chat.id}.json`)
+  const parts = path.join(root, '.heartcode', 'sessions', `${chat.id}.parts`)
+  const before = fs.readdirSync(parts).sort()
+  const lazy = readChatFile(file, { lazy: true })
+  assert.equal(lazy.log.length, 10_500)
+  assert.equal(lazy.log[0], PH, 'the first part is not read')
+  assert.equal(lazy.log[10_499], 'line 10499', 'the end is')
+  assert.equal(lazy.lazyLog.load(1)[5], 'line 2005', 'a part reads on its own')
+  assert.ok(!Object.keys(lazy).includes('branches') && !Object.keys(lazy).includes('snapshots'), 'not read in yet')
+  // saved as it is (nothing asked for): every part still there, nothing written out of it
+  lazy.messages.push({ role: 'assistant', content: 'hi' })
+  saveChat(lazy)
+  assert.deepEqual(fs.readdirSync(parts).sort(), before, 'no part lost or added')
+  const again = readChatFile(file)
+  assert.deepEqual(again.log, chat.log)
+  assert.deepEqual(again.branches, chat.branches)
+  assert.deepEqual(again.snapshots, chat.snapshots)
+  assert.equal(again.messages.length, 2)
+  // asked for: they read in
+  const asked = readChatFile(file, { lazy: true })
+  assert.equal(asked.branches[0].state.turns[0].files['a.txt'].length, 6000)
+  assert.equal(asked.snapshots[0].messages[0].content, 'before the compaction')
+  assert.ok(Object.keys(asked).includes('branches'))
+  assert.equal(resolveChat(readChatFile(file, { lazy: true })).branches.length, 1)
+  // the list and the info don't read the session
+  assert.equal(listChats(root).find((c) => c.id === chat.id).count, 1)
+  assert.equal(chatInfo(chat.id, root).root, root)
+  assert.equal(loadChat(chat.id, root, { lazy: true }).turns.length, 1)
 })
 
 test('a chat with a part gone still opens', () => {

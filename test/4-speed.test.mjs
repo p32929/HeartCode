@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { project, heart, started, sleep, canPty, REPO, SANDBOX, fake, FAKE } from './lib.mjs'
+import { project, heart, started, tui, bigSession, sleep, canPty, REPO, SANDBOX, fake, FAKE } from './lib.mjs'
 
 const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 const ms = (f) => {
@@ -233,7 +233,7 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the (i
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
 // (the model here is the fake server: instant, so what is measured is HeartCode's own time)
-const LIMIT = { aheadBlock: 30, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10 }
+const LIMIT = { aheadBlock: 30, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10, resumeKey: 3000, resumeList: 100 }
 
 test('speed: Alt+H on a long conversation (400 thinking blocks, 5000 lines) hides and shows it at once', async () => {
   const { UI } = await import('../src/ui.js')
@@ -251,4 +251,35 @@ test('speed: Alt+H on a long conversation (400 thinking blocks, 5000 lines) hide
   const one = median(both) / 2
   console.log(`  SPEED Alt+H toggle on ${ui.log.length} lines: ${one.toFixed(1)} ms`)
   assert.ok(one < 100, `toggling took ${one} ms`)
+})
+
+// Resuming a long session: the screen is up at once and the input answers within a moment, whatever the session's size
+// (was, before it opened lazily: a first screen after 1.0 s and a key shown after 1.0-1.3 s for 142,000 lines, 3.1 s for 568,000
+// lines; 18.5 s for a real session of 91 MB of screen lines, 127 MB of compacted conversations and 410 MB of branches;
+// now 0.25-0.45 s, and 0.3 s for that real one)
+test('speed: resuming a session of 2000 messages (142,000 screen lines): the first typed key shows within a moment, the end of it on screen', { skip: !canPty && 'needs a pseudo-terminal' }, async () => {
+  const cwd = await bigSession(2000)
+  const t0 = performance.now()
+  const t = tui(['--resume', '1'], { cwd })
+  await t.waitFor('HeartCode', 20_000)
+  const screen = performance.now() - t0
+  t.mark()
+  t.send('Q9')
+  await t.waitFor('Q9', 15_000)
+  const key = performance.now() - t0
+  await t.settle({ quiet: 500, max: 10_000 })
+  assert.match(t.all(), /output line 29 for 2000/, 'the end of the conversation is drawn')
+  await t.close()
+  console.log(`  SPEED resume of 142,000 screen lines: screen up after ${screen.toFixed(0)} ms, first key shown after ${key.toFixed(0)} ms (fails above ${LIMIT.resumeKey} ms)`)
+  assert.ok(key < LIMIT.resumeKey, `first key after ${key.toFixed(0)} ms`)
+})
+
+test('speed: /resume and --continue list the sessions of a folder without reading them (a long one among them)', async () => {
+  const cwd = await bigSession(1000)
+  const { listChats, chatInfo } = await import('../src/sessions.js')
+  listChats(cwd) // the first listing writes the shortcuts
+  const list = []
+  for (let i = 0; i < 5; i++) list.push(ms(() => (listChats(cwd), chatInfo('1', cwd))))
+  show('listing a folder with a long session (median of 5)', median(list), LIMIT.resumeList)
+  assert.ok(median(list) < LIMIT.resumeList, `listing took ${median(list).toFixed(0)} ms`)
 })

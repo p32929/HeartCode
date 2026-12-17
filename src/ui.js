@@ -1450,15 +1450,28 @@ export class UI {
   // screen, lit a moment; past your last one: the bottom again
   jumpMessage(dir) {
     if (!this.full || this.out.hidden || !this.viewAt) return
-    const { top, avail } = this.viewAt
-    this.#rows(this.out.columns || 80)
-    const rows = this.sentRows
-    if (!rows.length) return this.notice('No message of yours here yet', 2000)
-    // from the one gone to last, while it's on screen (near the end it can't be the top row); else
-    // from the top row; at the bottom, up: your last message first (even when it's on screen)
-    const j = this.jumpedTo
-    const at = j != null && j >= top && j < top + avail ? j : null
-    const r = dir < 0 ? (!this.scroll && at == null ? rows.at(-1) : rows.findLast((x) => x < (at ?? top))) : rows.find((x) => x > (at ?? top))
+    let { top } = this.viewAt
+    const { avail } = this.viewAt
+    const cols = this.out.columns || 80
+    let r
+    for (;;) {
+      this.#rows(cols)
+      const rows = this.sentRows
+      if (!rows.length && !this.#holes().length) return this.notice('No message of yours here yet', 2000)
+      // from the one gone to last, while it's on screen (near the end it can't be the top row); else
+      // from the top row; at the bottom, up: your last message first (even when it's on screen)
+      const j = this.jumpedTo
+      const at = j != null && j >= top && j < top + avail ? j : null
+      r = dir < 0 ? (!this.scroll && at == null ? rows.at(-1) : rows.findLast((x) => x < (at ?? top))) : rows.find((x) => x > (at ?? top))
+      // a part of the log not read yet between here and what was found (or past the last one) may hold one of yours: read it, look again
+      const from = dir < 0 && !this.scroll && at == null ? Infinity : (at ?? top)
+      const L = this.lazy
+      const holes = this.#holes().map((n) => ({ n, row: this.memo.start[n * L.size] }))
+      const hole = dir < 0 ? holes.findLast((h) => h.row + L.size <= from) : holes.find((h) => h.row >= from)
+      if (!hole || (r !== undefined && (dir < 0 ? r > hole.row : r < hole.row))) break
+      const d = this.#fill(hole.n)
+      if (hole.row < top) top += d
+    }
     if (r === undefined) {
       if (dir > 0) return (this.jumpedTo = null), this.scrollBy(-Infinity), this.notice('', 0)
       return this.notice(`Your first message · ${this.keyFor('next_message')} the next`, 2500)
@@ -1469,6 +1482,7 @@ export class UI {
     this.landed = r
     clearTimeout(this.landedTimer)
     this.landedTimer = setTimeout(() => ((this.landed = null), this.render()), 700).unref?.()
+    const rows = this.sentRows
     this.notice(`Your message ${rows.indexOf(r) + 1} of ${rows.length} · ${this.keyFor('prev_message')} before · ${this.keyFor('next_message')} after`, 3000)
   }
   // The wheel: a line per event when they come in a stream (a trackpad, a wheel spun fast), three for a
@@ -1492,8 +1506,10 @@ export class UI {
     if (!this.full) return
     this.full = false
     const keep = 300
-    const lines = this.log.join('\n').replace(/[\u2063\u2064]/g, '').replace(/\n+$/, '').split('\n')
-    const left = lines.length > keep ? `${c.faint(`… ${lines.length - keep} earlier lines in the session${this.sessionNumber?.() ? ` (heart --resume ${this.sessionNumber()})` : ''}`)}\n` : ''
+    const tail = this.log.slice(-(keep + 50)).filter((l) => l !== this.lazy?.ph) // (a long log: not all of it joined, only the end)
+    const lines = tail.join('\n').replace(/[\u2063\u2064]/g, '').replace(/\n+$/, '').split('\n')
+    const more = this.log.length - tail.length
+    const left = lines.length + more > keep ? `${c.faint(`… ${lines.length + more - keep} earlier lines in the session${this.sessionNumber?.() ? ` (heart --resume ${this.sessionNumber()})` : ''}`)}\n` : ''
     this.out.write(MOUSE_OFF + '\x1b[?2004l\x1b[<u\x1b[?1049l' + left + lines.slice(-keep).join('\n') + '\n')
   }
 
@@ -1501,6 +1517,7 @@ export class UI {
   recolor(before, after) {
     const swap = new Map(Object.keys(before).filter((k) => before[k] && before[k] !== after[k]).map((k) => [before[k], after[k]]))
     if (swap.size) {
+      this.fullLog()
       const re = new RegExp([...swap.keys()].map((x) => x.replace(/[[\]\\^$.|?*+()]/g, '\\$&')).join('|'), 'g')
       this.log = this.log.map((l) => l.replace(re, (m) => swap.get(m)))
       if (this.rl) this.rl.setPrompt(this.rl._prompt.replace(re, (m) => swap.get(m))) // the input's ♥, while it waits
@@ -1510,14 +1527,102 @@ export class UI {
     this.render()
   }
 
-  // Replaces the conversation on screen (resuming or rewinding a session).
-  setLog(lines) {
-    this.log = lines?.length ? markdownRows(lines) : ['']
+  // Replaces the conversation on screen (resuming or rewinding a session). lazy (sessions.js): the lines
+  // of parts not read yet are lazy.ph; they're read (lazy.load(n)) when the screen gets near them, or
+  // all of them with fullLog().
+  setLog(lines, lazy) {
+    this.lazy = lazy?.ph ? lazy : null
+    if (!lines?.length) this.log = ['']
+    else if (!this.lazy) this.log = markdownRows(lines)
+    else {
+      this.log = lines // (this very array: the session knows which parts it came from)
+      for (let a = 0; a < lines.length; ) {
+        let b = a
+        while (b < lines.length && lines[b] !== this.lazy.ph) b++
+        if (b > a) markdownRows(lines.slice(a, b)).forEach((l, k) => (lines[a + k] = l))
+        while (b < lines.length && lines[b] === this.lazy.ph) b++
+        a = b
+      }
+    }
     if (this.log.at(-1) !== '') this.log.push('')
     this.wrapped = []
+    this.memo = null
     this.scroll = 0
     this.tail = '\n\n'
     this.render()
+  }
+
+  // The parts of the log not read yet (their first line is lazy.ph): their numbers.
+  #holes() {
+    const L = this.lazy
+    const out = []
+    if (L) for (let n = 0; n * L.size < this.log.length; n++) if (this.log[n * L.size] === L.ph) out.push(n)
+    return out
+  }
+  // Reads part n into the log (its rows are drawn from the next #rows on).
+  #load(n) {
+    const L = this.lazy
+    const lines = markdownRows(L.load(n))
+    for (let k = 0; k < L.size; k++) this.log[n * L.size + k] = lines[k]
+  }
+  // Reads part n, and keeps what's on screen where it was: it grew above (or below) the rows shown, which isn't
+  // a new line at the bottom. Returns how many rows it added.
+  #fill(n) {
+    const L = this.lazy
+    const cols = this.out.columns || 80
+    const before = this.#rows(cols).length
+    const row0 = this.memo.start[n * L.size]
+    this.#load(n)
+    const d = this.#rows(cols).length - before
+    if (this.rowsWere) this.rowsWere += d
+    for (const e of this.sel ? [this.sel.a, this.sel.b] : []) if (e.row >= row0 + L.size) e.row += d
+    for (const k of ['jumpedTo', 'landed']) if (this[k] >= row0 + L.size) this[k] += d
+    return d
+  }
+  // All of the log, read (what a save of a changed log, a rewind or a fork needs); returns it.
+  fullLog() {
+    const holes = this.#holes()
+    if (holes.length) {
+      const cols = this.out.columns || 80
+      const before = this.#rows(cols).length
+      for (const n of holes) this.#load(n)
+      if (this.rowsWere) this.rowsWere += this.#rows(cols).length - before
+      this.sel = null
+      this.jumpedTo = this.landed = null
+    }
+    this.lazy = null
+    return this.log
+  }
+  // Before the frame: the parts the view will be on are read (never a blank screen where a part is).
+  #ensure(cols) {
+    if (!this.lazy) return
+    for (let guard = 0; guard < 6; guard++) {
+      const holes = this.#holes()
+      if (!holes.length) return void (this.lazy = null)
+      const total = this.#rows(cols).length
+      const avail = this.viewAt?.avail ?? (this.out.rows || 24)
+      const top = Math.max(0, total - avail - (this.scroll || 0)) // (Infinity: the top)
+      const n = holes.find((n) => this.memo.start[n * this.lazy.size] < top + avail && this.memo.start[n * this.lazy.size] + this.lazy.size > top)
+      if (n === undefined) return
+      this.#fill(n)
+    }
+  }
+  // After the frame is laid out: a part under the view that wasn't read (the estimate before it was a few rows off)
+  // is read and the frame drawn again (true); the one just above or below the view is read beside the work.
+  #prefetch(top, avail) {
+    const L = this.lazy
+    if (!L) return false
+    const holes = this.#holes()
+    const at = (n) => this.memo.start[n * L.size]
+    const under = holes.find((n) => at(n) < top + avail && at(n) + L.size > top)
+    if (under !== undefined) return this.#fill(under), true
+    const near = holes.find((n) => at(n) < top + avail + L.size && at(n) + L.size > top - L.size)
+    if (near !== undefined) this.prefetchTimer ??= setTimeout(() => {
+      this.prefetchTimer = null
+      const n = this.#holes().find((n) => this.memo?.start[n * L.size] !== undefined && n === near)
+      if (n !== undefined && this.lazy === L) (this.#fill(n), this.render())
+    }, 0).unref?.()
+    return false
   }
 
   // Wipes the conversation off the screen (full screen) or the terminal.
@@ -1525,6 +1630,7 @@ export class UI {
     this.tail = ''
     if (!this.full) return this.out.isTTY && this.out.write('\x1b[2J\x1b[3J\x1b[H')
     this.log = ['']
+    this.lazy = null
     this.sgr = {}
     this.wrapped = []
     this.scroll = 0
@@ -1554,32 +1660,61 @@ export class UI {
   // The conversation as screen rows (wrapped to the width; cached per line).
   // While it works, the step running spins its ● until its result; what it waits on between steps is
   // said once, by the spinner under the conversation.
+  // Kept from one frame to the next (this.memo): only from the first line that changed on is wrapped
+  // again, so a key typed in a conversation of 100,000 lines costs no more than in a short one. A part
+  // of the log not read yet (lazy: placeholder lines) is one blank row per line, until it's read (#fill).
   #rows(cols) {
-    if (this.wrapCols !== cols) [this.wrapped, this.wrapCols] = [[], cols]
+    if (this.wrapCols !== cols) [this.wrapped, this.wrapCols, this.memo] = [[], cols, null]
+    const hide = Boolean(this.full && this.hideThinking)
+    const m = this.memo?.hide === hide ? this.memo : (this.memo = { hide, lines: [], start: [], scan: [], rows: [], sent: [], live: -1 })
     const spin = this.timer && !this.asking ? c.running(FRAMES[this.frame % FRAMES.length]) : null
-    let last = this.log.length - 1
-    while (last >= 0 && !this.log[last]) last--
-    let live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && this.log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
-    const out = []
-    this.sentRows = [] // the rows your messages start on (Alt+, and Alt+.)
-    const hide = this.full && this.hideThinking
-    for (let i = 0; i < this.log.length; i++) {
-      const line = this.log[i]
+    const log = this.log
+    let last = log.length - 1
+    while (last >= 0 && !log[last]) last--
+    let live = spin && this.liveStep ? [last, last - 1].find((i) => i >= 0 && log[i] === this.liveStep) ?? -1 : -1 // only while nothing came after it (but a group's names)
+    // from where the last frame's rows still hold: the first line that changed, back to where a step of
+    // the loop began (a thinking block is one), and to the live line (its row spins) and the block before it that this line may have joined
+    let from = 0
+    const kept = Math.min(m.lines.length, log.length)
+    while (from < kept && m.lines[from] === log[from]) from++
+    if (live >= 0) from = Math.min(from, live)
+    if (m.live >= 0) from = Math.min(from, m.live)
+    while (from > 0 && (m.start[from] === undefined || (m.scan[this.#stepBefore(m, from)] ?? -1) >= from)) from--
+    const out = m.rows
+    out.length = from < m.lines.length && m.start[from] !== undefined ? m.start[from] : from === 0 ? 0 : out.length
+    m.lines.length = m.start.length = m.scan.length = from
+    while (m.sent.length && m.sent.at(-1) >= out.length) m.sent.pop()
+    m.live = live
+    this.sentRows = m.sent // the rows your messages start on (Alt+, and Alt+.)
+    const ph = this.lazy?.ph
+    for (let i = from; i < log.length; i++) {
+      const line = log[i]
       const ch = line.charCodeAt(0)
+      m.start[i] = out.length
+      if (ph && line === ph) {
+        // a part not read yet: a blank row per line (LOG_CHUNK of them), nothing wrapped
+        const end = Math.min(log.length, (Math.floor(i / this.lazy.size) + 1) * this.lazy.size)
+        for (; i < end; i++) (m.lines[i] = ph), out.push('')
+        i--
+        continue
+      }
+      m.lines[i] = line
       const marked = ch === 0x2063 || ch === 0x2064
       if (hide && ch === 0x2064) {
         // a thinking block: its marked lines and the blank ones between, one line in their place
         let j = i + 1
         let n = 0
         let end = i
-        while (j < this.log.length && (this.log[j].charCodeAt(0) === 0x2063 || !plainOf(this.log[j]).trim())) {
-          if (this.log[j].charCodeAt(0) === 0x2063) (n++, (end = j))
+        while (j < log.length && (log[j].charCodeAt(0) === 0x2063 || !plainOf(log[j]).trim())) {
+          if (log[j].charCodeAt(0) === 0x2063) (n++, (end = j))
           j++
         }
         const head = plainOf(line).slice(1).replace(/^\s*/, '')
         const said = n ? `${n} line${n > 1 ? 's' : ''} hidden` : 'hidden'
         if (i <= live && live <= end) live = -1
         out.push(...wrapHang(c.faint(c.italic(`${head.replace(/ thinking.*$/, ' thinking')} (${said} · ${this.keyFor('toggle_thinking') || 'alt+h'})`)), cols))
+        for (let k = i + 1; k <= end; k++) m.lines[k] = log[k]
+        m.scan[i] = j // where it stopped looking: a line written there later may belong to it
         i = end
         continue
       }
@@ -1590,10 +1725,15 @@ export class UI {
       }
       const w = this.wrapped[i]
       if (!w || w.src !== line) this.wrapped[i] = { src: line, rows: wrapHang(marked ? line.slice(1) : line, cols), sent: /^♥ \S/.test(plainOf(line)) } // at spaces, wrapped rows under the text
-      if (this.wrapped[i].sent) this.sentRows.push(out.length)
-      out.push(...this.wrapped[i].rows)
+      if (this.wrapped[i].sent) m.sent.push(out.length)
+      for (const r of this.wrapped[i].rows) out.push(r)
     }
     return out
+  }
+  // the step of the loop before line i (a thinking block's first line when i is inside or just after one)
+  #stepBefore(m, i) {
+    while (--i >= 0 && m.start[i] === undefined);
+    return i
   }
 
   // Layout, top to bottom: header · conversation · spinner/menu · rule · input · rule · status bar.
@@ -1713,21 +1853,23 @@ export class UI {
     const inputTop = rows - below.length - inputRows + 1 // first row of the input
     // between the conversation and what's under it: the conversation's own empty rows at its end, two at
     // most; one while it works (above the spinner)
+    this.#ensure(cols)
     const all = this.#rows(cols)
     let blank = 0
     while (blank < all.length && !plainOf(all[all.length - 1 - blank]).trim()) blank++
-    all.length -= blank
+    const total = all.length - blank // (the rows themselves stay: they're kept for the next frame)
     const gap = this.timer && !this.asking ? 1 : Math.min(blank, 2)
     bottom.unshift(...Array(gap).fill('')) // (the rows counted in bottom before this move down by gap)
     const avail = Math.max(0, inputTop - 1 - bottom.length - head.length)
     // scrolled up: what you're reading stays put while new lines come in below (back at the bottom: it follows again)
-    if (this.scroll && this.rowsWere && this.rowsCols === cols && all.length > this.rowsWere) this.scroll += all.length - this.rowsWere
-    ;[this.rowsWere, this.rowsCols] = [all.length, cols]
-    if (this.landTop != null) (this.scroll = Math.max(0, all.length - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
-    this.scroll = Math.min(this.scroll, Math.max(0, all.length - avail))
+    if (this.scroll && this.rowsWere && this.rowsCols === cols && total > this.rowsWere) this.scroll += total - this.rowsWere
+    ;[this.rowsWere, this.rowsCols] = [total, cols]
+    if (this.landTop != null) (this.scroll = Math.max(0, total - avail - this.landTop)), (this.landTop = null) // Alt+, or Alt+.: that message on the top row
+    this.scroll = Math.min(this.scroll, Math.max(0, total - avail))
     if (belowAt >= 0) bottom[belowAt + gap] = this.scroll ? held() : '' // all of it fits after all: no "lines below"
-    const top = Math.max(0, all.length - avail - this.scroll)
-    const view = all.slice(top, top + avail)
+    const top = Math.max(0, total - avail - this.scroll)
+    const view = all.slice(top, Math.min(total, top + avail))
+    if (this.#prefetch(top, avail)) return this.render() // a part was read under the view: drawn again
     this.viewAt = { top, first: head.length, avail, count: view.length } // where the conversation is, for the mouse
     this.queueAt = new Map(queueRows.map(([k, what]) => [head.length + avail + gap + k + 1, what])) // the queue's rows on screen, for a click
     if (this.landed != null && view[this.landed - top] !== undefined) view[this.landed - top] = highlight(view[this.landed - top], 0, Infinity) // the message Alt+, or Alt+. went to

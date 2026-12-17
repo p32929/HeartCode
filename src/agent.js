@@ -6,7 +6,7 @@ import { newChat } from './sessions.js'
 import { skillFiles, readSkillFile } from './skills.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { est, estMessages, Client, tokensOf, COMPACT_SHARE, family, inputLimit } from './client.js'
+import { est, estMessages, estLater, Client, tokensOf, COMPACT_SHARE, family, inputLimit } from './client.js'
 import { scoreOf, rankIn, loadRankings } from './rankings.js'
 import { record, byRecord, recordOf, unreliable, failedTest, records, fumble, fumbled } from './record.js'
 import { repairCall, exampleCall } from './repair.js'
@@ -115,7 +115,11 @@ export class Session {
   }
   set chat(v) {
     this.#chat = v
-    if (v?.messages?.length && this.client) this.client.lastTokens = Math.round(estMessages(v.messages) * (this.strat?.ratio ?? 1))
+    const m = v?.messages
+    if (m?.length > 300 && this.client) {
+      this.client.lastTokens = 0 // a long conversation is counted beside the work (the keys wait for nothing); until then not known
+      estLater(m, (n) => this.#chat === v && !this.client.lastTokens && (this.client.lastTokens = Math.round(n * (this.strat?.ratio ?? 1))))
+    } else if (m?.length && this.client) this.client.lastTokens = Math.round(estMessages(m) * (this.strat?.ratio ?? 1))
   }
 
   get messages() {

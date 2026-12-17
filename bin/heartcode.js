@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { Client, limitSaid, estMessages, failReason } from '../src/client.js'
+import { Client, limitSaid, estMessages, estLater, failReason } from '../src/client.js'
 import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit } from '../src/config.js'
 import { loadProfile, strategy, describe, profilePath, profileFrom } from '../src/probe.js'
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from '../src/context.js'
@@ -21,7 +21,7 @@ import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, 
 import { prompt, usePromptsFrom, reloadPrompts } from '../src/prompts.js'
 import { restore as restoreSnapshot } from '../src/snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from '../src/permissions.js'
-import { newChat, saveChat, listChats, loadChat, restoreFiles, ago, forkChat, exportChat } from '../src/sessions.js'
+import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat } from '../src/sessions.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from '../src/usage.js'
 import { Mcp, mcpAuth, loadServers } from '../src/mcp.js'
 import { forget } from '../src/oauth.js'
@@ -702,6 +702,19 @@ class App {
     if (this.s) Object.assign(this.s, { chat, counted: null, compactFailedAt: 0 }) // the last chat's token count and failed compaction aren't this one's
   }
 
+  // The conversation's size, estimated, for what's in it now: a long one is counted in the background
+  // (the status bar redraws when it's done), null until then.
+  estimate(ratio) {
+    const m = this.chat?.messages ?? []
+    const e = this.est
+    if (e?.msgs === m && e.len === m.length) return e.tokens == null ? null : Math.round(e.tokens * ratio)
+    const was = e?.msgs === m ? e.tokens : null
+    if (m.length <= 300) return Math.round(((this.est = { msgs: m, len: m.length, tokens: estMessages(m) }).tokens) * ratio)
+    const now = (this.est = { msgs: m, len: m.length, tokens: was })
+    estLater(m, (n) => ((now.tokens = n), this.est === now && this.ui.render?.()))
+    return was == null ? null : Math.round(was * ratio)
+  }
+
   save() {
     this.chat.log = this.ui.log
     saveChat(this.chat)
@@ -749,12 +762,24 @@ class App {
     if (!chat) {
       const chats = listChats(this.root).filter((x) => x.id !== this.chat.id)
       if (!chats.length) return ui.print('No earlier sessions in this folder yet.')
-      const it = await ui.pick('Resume which session?', chats.map((x) => ({ label: `${x.num ? `#${x.num} ` : ''}${x.title}`, desc: `${ago(x.updated)} · ${x.turns.length} message${x.turns.length > 1 ? 's' : ''}`, chat: x })))
+      const it = await ui.pick('Resume which session?', chats.map((x) => ({ label: `${x.num ? `#${x.num} ` : ''}${x.title}`, desc: `${ago(x.updated)} · ${x.count} message${x.count > 1 ? 's' : ''}`, chat: x })))
       if (!it) return
       chat = it.chat
     }
+    if (!('log' in chat)) {
+      // as listed (sessions.js): its title and when, not the conversation. Read now, the screen already up (and the input live
+      // in the first frame after); its earlier parts are read when the screen gets to them
+      ui.notice('Opening the session…', 0)
+      ui.render?.()
+      await new Promise((r) => setImmediate(r))
+      const t0 = Date.now()
+      const read = loadChat(chat.id, this.root, { lazy: true })
+      if (!read) return ui.warn(`couldn't read the session ${chat.id} (too big, or damaged)`)
+      log('session', `read "${read.title}" in ${Date.now() - t0}ms`)
+      chat = read
+    }
     this.setChat(chat)
-    ui.setLog(chat.log)
+    ui.setLog(chat.log, chat.lazyLog)
     ui.notice(`resumed ${chat.num ? `#${chat.num} ` : ''}"${chat.title}" · ${chat.turns.length} message${chat.turns.length > 1 ? 's' : ''} · ${ago(chat.updated)}`, 8000)
   }
 
@@ -798,7 +823,7 @@ class App {
     if (how.conversation) {
       // what came after is kept as a branch (/tree), never lost: with its files as they are now,
       // so the move puts the files back (not restoreFiles before it)
-      chat.log = ui.log
+      chat.log = ui.fullLog()
       const { files } = move(chat, null, i, { code: Boolean(how.code) })
       const snap = how.code && turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
       for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
@@ -817,7 +842,7 @@ class App {
   async tree() {
     const { ui, chat } = this
     if (!chat.turns.length && !chat.branches?.length) return ui.print('Nothing here yet: the tree grows as messages are sent and rewound (/rewind, /tree).')
-    chat.log = ui.log
+    chat.log = ui.fullLog()
     const n = (chat.branches?.length ?? 0) + 1
     const it = await ui.pick(`This session${n > 1 ? `, ${n} branches` : ''} · pick a message`, treeItems(chat, ago))
     if (!it) return
@@ -1001,11 +1026,11 @@ class App {
       permissions: { all: c.green('runs everything'), commands: c.yellow('asks before commands'), ask: c.yellow('asks before changes'), plan: c.info('plan mode') }[ui.permission] + (Object.keys(ui.overrides ?? {}).length ? c.faint(' +switches') : ''),
     }
     if (strat) {
-      const used = this.s?.client.lastTokens || Math.round(estMessages(this.chat?.messages ?? []) * (strat.ratio ?? 1)) // a resumed chat before its first request: estimated
+      const used = this.s?.client.lastTokens || this.estimate(strat.ratio ?? 1) // a resumed chat before its first request: estimated (null while it's counted)
       const pct = Math.round((used / strat.context) * 100)
       const paint = pct >= 80 ? c.red : pct >= 50 ? c.yellow : c.green
       const guess = strat.contextSure ? '' : '~' // not said by the server: assumed, and growing as bigger requests work
-      if (!this.s?.client.cli) parts.ctx = `${c.faint('ctx')} ${paint(`${kTokens(used)}/${guess}${kTokens(strat.context)}`)} ${c.faint(`${pct}%`)}` // a coding CLI keeps its own
+      if (used != null && !this.s?.client.cli) parts.ctx = `${c.faint('ctx')} ${paint(`${kTokens(used)}/${guess}${kTokens(strat.context)}`)} ${c.faint(`${pct}%`)}` // a coding CLI keeps its own
       const tps = this.s?.client.tps
       if (tps) parts.tps = `${c.muted(String(tps))} ${c.faint('tok/s')}`
       const hit = this.s?.client.cacheHit // the last request's share read from the provider's cache (when it says)
@@ -1519,8 +1544,8 @@ function saveTabs(tabs) {
 // last session here.
 async function continueTabs(app, saved) {
   const { ui, tabs } = app
-  let open = (saved?.tabs ?? []).map((t, i) => ({ ...t, i, chat: loadChat(t.chat, app.root) })).filter((t) => t.chat?.turns?.length && (!t.worktree || fs.existsSync(t.chat.root)))
-  if (!saved) open = listChats(app.root).filter((c) => c.turns?.length).slice(0, 1).map((chat) => ({ chat, worktree: null }))
+  let open = (saved?.tabs ?? []).map((t, i) => ({ ...t, i, chat: chatInfo(t.chat, app.root) })).filter((t) => t.chat?.count && (!t.worktree || fs.existsSync(t.chat.root)))
+  if (!saved) open = listChats(app.root).filter((c) => c.count).slice(0, 1).map((chat) => ({ chat, worktree: null }))
   if (!open.length) return
   const many = open.length > 1
   const newest = open.map((t) => t.chat.updated).sort().at(-1)
@@ -1541,7 +1566,7 @@ async function continueTabs(app, saved) {
     await app.resume(here.chat)
     useModel(app, here) // after: resuming redraws the screen
   }
-  log('session', `continued "${here?.chat.title ?? ''}" in ${Date.now() - t0}ms (${here?.chat.log?.length ?? 0} screen lines)`)
+  log('session', `continued "${here?.chat.title ?? ''}" in ${Date.now() - t0}ms (${app.chat.log?.length ?? 0} screen lines)`)
   const tabOf = new Map(here ? [[here, tabs.at]] : [])
   for (const t of open.filter((x) => x !== here)) {
     try {
@@ -1886,6 +1911,7 @@ async function slash(app, line, working = false) {
       if (!app.chat.turns.length) return ui.print('Nothing to fork yet.')
       app.save()
       const was = app.chat.id
+      app.chat.log = ui.fullLog()
       app.setChat(forkChat(app.chat))
       app.save()
       return ui.print(c.dim(`forked: now in "${app.chat.name}"; the original (${was}) stays in /resume`))
@@ -2410,7 +2436,7 @@ async function repl(app, f = {}) {
     if (last) await app.resume(last)
     else ui.notice('No earlier session in this folder to continue', 6000)
   }
-  if (f['resume-id']) await app.resume(loadChat(f['resume-id'], app.root))
+  if (f['resume-id']) await app.resume(chatInfo(f['resume-id'], app.root))
   else if (f.resume) await app.resume()
   if (f.model) useModel(app, f.model) // a continued tab's own model
   // models this folder picked earlier (/select_model): said, with the way back to your whole list
@@ -2522,7 +2548,7 @@ async function main() {
   for (let i = 0; i < argv.length; i++) if (argv[i] === '-w' || argv[i] === '--worktree') argv[i] = '--worktree=' // a name only as --worktree=name
   // an id: a saved session's, or (headless) shaped like one: HeartCode's (20261028091723-f44o) or a UUID
   const idShaped = (x) => /^\d{14}-[a-z0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)
-  for (let i = 0; i < argv.length; i++) if ((argv[i] === '--resume' || argv[i] === '-r') && /^([\w.-]{6,}|#?\d{1,6})$/.test(argv[i + 1] ?? '') && (loadChat(argv[i + 1]) || (print && idShaped(argv[i + 1])))) argv[i] = '--resume-id'
+  for (let i = 0; i < argv.length; i++) if ((argv[i] === '--resume' || argv[i] === '-r') && /^([\w.-]{6,}|#?\d{1,6})$/.test(argv[i + 1] ?? '') && (chatInfo(argv[i + 1]) || (print && idShaped(argv[i + 1])))) argv[i] = '--resume-id'
   const { values: f, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -2694,7 +2720,7 @@ async function main() {
   let root = path.resolve(f.cwd ?? process.cwd())
   // a session of another folder (--resume <id> from anywhere): run in its project, where its files
   // are (what it changed is kept relative to it, and /rewind puts files back there)
-  const other = (f['resume-id'] || f['session-id']) && loadChat(f['resume-id'] || f['session-id'], root)
+  const other = (f['resume-id'] || f['session-id']) && chatInfo(f['resume-id'] || f['session-id'], root)
   if (other?.root && path.resolve(other.root) !== root) {
     if (!fs.existsSync(other.root)) throw new Error(`session ${other.id} was in ${other.root}, which is gone`)
     root = path.resolve(other.root)
@@ -2707,7 +2733,7 @@ async function main() {
   }
   // The full screen: in tabs (the first one is this folder; /tab and Alt+T open more).
   if (!headless && !sub && !positionals.length && process.stdin.isTTY && process.stdout.isTTY) {
-    if (f['resume-id'] && !loadChat(f['resume-id'], root)) throw new Error(`no session ${f['resume-id']}`)
+    if (f['resume-id'] && !chatInfo(f['resume-id'], root)) throw new Error(`no session ${f['resume-id']}`)
     const saved = readJson(TABS_FILE, {})[root] // before this run's first tab replaces it
     const asked = f.continue || f.resume || f['resume-id'] || f['session-id'] // a session was chosen already
     const tabs = new Tabs((tab, o) => {
@@ -2747,7 +2773,7 @@ async function main() {
   if (f['no-memory']) app.memory = null
   const ownSystem = f['system-prompt'] ?? (f['system-prompt-file'] && fs.readFileSync(f['system-prompt-file'], 'utf8'))
   if (headless && !f.workflow) app.memory = null // HeartCode's notes and lessons are its own workflow: off for a program driving it
-  const chat = f['resume-id'] ? loadChat(f['resume-id'], app.root) : f.continue && headless ? listChats(app.root)[0] : f['session-id'] ? (loadChat(f['session-id'], app.root) ?? { ...newChat(app.root), id: f['session-id'] }) : null
+  const chat = f['resume-id'] ? loadChat(f['resume-id'], app.root) : f.continue && headless ? loadChat(listChats(app.root)[0]?.id, app.root) : f['session-id'] ? (loadChat(f['session-id'], app.root) ?? { ...newChat(app.root), id: f['session-id'] }) : null
   if (f['resume-id'] && !chat) throw new Error(`no session ${f['resume-id']}`)
   if (chat && (headless || !f['resume-id'])) app.setChat(chat) // interactive: resumed below, with its transcript
   if (headless || positionals.length) watchSettings(() => [app], cfg) // an app's run takes the settings page's changes too

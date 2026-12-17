@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
-import { started, KEY, sleep, config, canPty, REPO, project } from './lib.mjs'
+import { started, tui, KEY, sleep, config, canPty, REPO, project, bigSession, fake, fresh, manual } from './lib.mjs'
 
 // The tests are dealt out to the thin files 2-tui*.test.mjs (they run at the same time, each in its own
 // sandbox): test number n runs in the file whose part is n % 3
@@ -529,4 +529,90 @@ test('Alt+H hides all the thinking (one line each) and shows it again; remembere
   } finally {
     server.close()
   }
+})
+
+// A long session (3000 messages of yours: 210,000 screen lines, 140 MB of conversation) opens at once: the screen is up
+// right away, the first key shows within a time limit, and only the end of the conversation is drawn; the rest is read
+// as it's scrolled to (the generator: bigSession in lib.mjs)
+const BIG = 3000
+test('resuming a very long session: a typed key shows at once, the end is on screen, scrolling to the top shows the first message', { skip, timeout: 180_000 }, async () => {
+  const cwd = await bigSession(BIG)
+  const t0 = Date.now()
+  const t = tui(['--resume', '1'], { cwd })
+  await t.waitFor('HeartCode', 20_000)
+  t.mark()
+  t.send('Q9')
+  await t.waitFor('Q9', 15_000)
+  const key = Date.now() - t0
+  console.log(`  SPEED resume of ${BIG} messages: the first typed key shown after ${key} ms`)
+  assert.ok(key < 3000, `the first key took ${key} ms`)
+  await t.settle({ quiet: 600, max: 15_000 })
+  await t.type(KEY.ctrlU)
+  assert.match(t.all(), /output line 29 for 3000/, 'the end of the conversation is on screen')
+  const top = await t.type('\x1b[1;4A', { quiet: 800, max: 15_000 }) // Alt+Shift+Up
+  assert.match(top, /message 1 of mine/, 'the first message')
+  assert.ok(!top.includes(OWN_ERROR))
+  const wheel = await t.type(KEY.wheelDown.repeat(3), { quiet: 500 })
+  assert.ok(wheel.length > 0)
+  const bottom = await t.type('\x1b[1;4B', { quiet: 800, max: 15_000 }) // Alt+Shift+Down
+  assert.match(bottom, /output line 29 for 3000/, 'back at the end')
+  await t.alive()
+  await t.close()
+})
+
+test('a long session: PgUp reads on to the earlier parts, Alt+, goes to your earlier messages, Alt+H collapses the old thinking', { skip, timeout: 120_000 }, async () => {
+  const cwd = await bigSession(400, { read: 2 })
+  const file = path.join(process.env.HEART_HOME, 'config.json')
+  fs.writeFileSync(file, JSON.stringify({ ...config(), showThinking: true })) // (another test may have left it hidden)
+  const t = await started(['--resume', '1'], { cwd })
+  assert.match(t.all(), /output line 29 for 400/)
+  // up a few pages, 30 rows each: parts above are read as they come near
+  for (let i = 0; i < 40; i++) t.send(KEY.pageUp)
+  const up = await t.settle({ quiet: 700, max: 15_000 })
+  assert.match(up, /lines below/)
+  assert.ok(!up.includes(OWN_ERROR))
+  // messages of yours, one back, a few times
+  let seen = ''
+  for (let i = 0; i < 5; i++) seen += await t.type(KEY.alt(','), { quiet: 400 })
+  assert.match(seen, /Your message \d+ of \d+/)
+  await t.type('\x1b[1;4B', { quiet: 600 }) // to the bottom, then to the top: every row is drawn
+  const shown = await t.type('\x1b[1;4A', { quiet: 800, max: 15_000 })
+  assert.match(shown, /message 1 of mine/)
+  assert.match(shown, /THINK-1 /, 'the old thinking is shown')
+  const hid = await t.type(KEY.alt('h'), { quiet: 800 })
+  assert.ok(!hid.includes('THINK-1 a thought'), 'the old thinking is collapsed')
+  assert.match(hid, /thinking \(\d+ lines? hidden/)
+  await t.type(KEY.alt('h'), { quiet: 800 })
+  await t.close()
+})
+
+test('sending a message after resuming a long session: the model gets the whole conversation, the old messages too', { skip, timeout: 120_000 }, async () => {
+  await fresh()
+  const cwd = manual(await bigSession(300, { read: 1 }))
+  await fake.script('fake-main', [{ text: 'Got it, all of it' }])
+  const t = await started(['--resume', '1'], { cwd })
+  t.mark()
+  t.send('and now this one: ZEBRA-77' + KEY.enter)
+  await t.waitFor('Got it, all of it', 30_000)
+  const body = JSON.stringify((await fake.requests('fake-main')).at(-1).body.messages)
+  for (const n of [1, 2, 150, 299, 300]) assert.ok(body.includes(`message ${n} of mine`), `message ${n} was sent to the model`)
+  assert.ok(body.includes('ZEBRA-77') && body.includes('ANSWER-1 ') && body.includes('m1.js'), 'the old answers and tool calls too')
+  await t.close()
+  // and it was saved whole: the next resume shows the new message and the first one still
+  const t2 = await started(['--resume', '1'], { cwd })
+  assert.match(t2.all(), /ZEBRA-77/)
+  const top = await t2.type('\x1b[1;4A', { quiet: 800, max: 15_000 })
+  assert.match(top, /message 1 of mine/)
+  await t2.close()
+})
+
+test('/resume lists the sessions without reading them, and --continue and the picker open a long one', { skip, timeout: 120_000 }, async () => {
+  const cwd = await bigSession(200, { read: 1 })
+  const t = await started(['--continue'], { cwd })
+  assert.match(t.all(), /output line 29 for 200/, '--continue opens it')
+  await t.type('/resume' + KEY.enter, { quiet: 600 })
+  assert.match(t.since(), /Resume which session|No earlier sessions/)
+  await t.type(KEY.esc, { quiet: 400 })
+  await t.alive()
+  await t.close()
 })

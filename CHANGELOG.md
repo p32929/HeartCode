@@ -2,6 +2,28 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.235 (2026-12-17)
+
+- **Resuming a long session no longer waits for the whole conversation.** The screen is up at once ("Opening the
+  session…") and the input answers about 100 ms after it: a real session of 91 MB of screen lines, 127 MB of compacted
+  conversations and 410 MB of branches took 18.5 s to its first screen and now 0.3 s to a typed key (142,000 screen
+  lines: 1.0 s before, 0.3 s now). What was slow: the session was read and parsed 4 times (checking the id, its folder,
+  the id again, then for real), all of it parts included (the screen's log, every compaction's old conversation, every
+  branch), every line of it wrapped for the screen, every message counted for the status bar, and every frame went over
+  all the rows again.
+  - The session file is read once. The older parts of the screen's log (they were already saved in parts of 2000 lines) are
+    read when the screen gets to them (PgUp, the wheel, Alt+Shift+Up, Alt+, Alt+.), the next one beside the work; the
+    snapshots kept for /rewind and the branches kept for /tree when one of them is asked for. A save writes none of them
+    again, and sweeps nothing while the branches are unread.
+  - Only the end of the conversation is wrapped and drawn; an unread part is one blank row a line, so the scroll keeps its
+    place. A frame wraps again only from the first line that changed on (a key typed in 100,000 lines costs what it does in
+    10), copying and Alt+H work as before.
+  - The status bar's `ctx` for a resumed conversation is counted in the background, a few milliseconds at a time.
+  - /resume, `--continue` and "Continue the last session?" list sessions from a small `meta.json` beside them (title, time,
+    messages; each entry checked against the file's size and time) instead of reading every session in the folder. They
+    also opened the session as listed, with its parts still unread: a session of more than 2000 screen lines crashed
+    `--continue`. They now read it first.
+
 ## 0.1.234 (2026-12-17)
 
 - **The model declines to give out provider API keys** in the interactive CLI, even when asked: one line in its
