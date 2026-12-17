@@ -5,14 +5,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { after } from 'node:test'
+import { after, afterEach, test as nodeTest } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { start, writeConfig } from './fake.mjs'
 
 export const REPO = fileURLToPath(new URL('..', import.meta.url))
 export const BIN = path.join(REPO, 'bin', 'heartcode.js')
 const PTY = fileURLToPath(new URL('terminal.py', import.meta.url))
 export const SANDBOX = process.env.HEART_TEST_ROOT
-export const MODELS = process.env.HEART_TEST_MODELS === '1' // the free providers are there (not with --ui)
 
 // The guard: HeartCode's folder and the home folder must both be inside this run's sandbox, or nothing
 // runs (a test once deleted the user's real ~/.heart; a model once wrote into it through `~`)
@@ -20,6 +20,22 @@ const inside = (p) => Boolean(SANDBOX && p && path.resolve(p).startsWith(path.re
 if (!inside(process.env.HEART_HOME) || !inside(os.homedir()) || !inside(process.env.HEART_LOGS)) {
   console.error('Refusing to run: HEART_HOME, HOME and HEART_LOGS must be inside the test sandbox. Run the tests with: npm test')
   process.exit(2)
+}
+
+// This file's fake AI server (its own, on a free port) and the sandbox's settings pointing at it. A test
+// scripts it (fake.script([...])), checks what HeartCode sent (fake.requests()) and resets it first (fake.reset()).
+export const fake = await start()
+fake.unref()
+writeConfig(process.env.HEART_HOME, fake.url)
+process.env.HEART_SEARCH_URL = `${fake.root}/__search` // web_search asks the fake too: no internet
+export const FAKE = 'fake/fake-main' // the model the tests pin (-m)
+after(() => fake.close())
+
+// The tests of a file dealt out to several thin files (they run at the same time, each in its own sandbox
+// and with its own fake server): the cases file calls deal(n of 3...) and its test number i runs in part i % parts
+export const deal = (part, parts) => {
+  let i = 0
+  return (...a) => (i++ % parts === part ? nodeTest(...a) : undefined)
 }
 
 // A new, empty project folder in the sandbox
@@ -38,7 +54,7 @@ export const plain = (t) => String(t).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // HeartCode headless (heart -p …): { code, out, err, json (the last JSON line, if any) }
-export function heart(args, { cwd = project(), input = null, timeout = 300_000, env = {} } = {}) {
+export function heart(args, { cwd = project(), input = null, timeout = 60_000, env = {} } = {}) {
   return new Promise((done) => {
     const p = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, ...env } })
     let out = ''
@@ -75,6 +91,10 @@ export const events = (out) => out.split('\n').flatMap((l) => {
 const open = new Set()
 after(() => {
   for (const p of open) p.kill('SIGKILL')
+})
+// …and after every test: a HeartCode left open by a test that failed would go on asking the fake for answers
+afterEach(() => {
+  for (const p of open) p.kill('SIGTERM')
 })
 
 // Named keys, as a terminal sends them
@@ -182,3 +202,43 @@ export function crashes() {
 
 // The config HeartCode uses in the sandbox
 export const config = () => JSON.parse(fs.readFileSync(path.join(process.env.HEART_HOME, 'config.json'), 'utf8'))
+
+// ---- what the tests script and read, in short ----
+export const json = ['--output-format', 'json', '--max-retries', '1']
+export const stream = ['--output-format', 'stream-json', '--verbose', '--max-retries', '1']
+export const pty = !canPty && 'needs a pseudo-terminal'
+import { sentText } from './fake.mjs'
+// the replies a model gives, in short
+export const todo = (item = 'do it', status = 'in_progress') => ({ tool: 'todo', args: { todos: [{ content: item, status, criteria: 'the file is there' }] } }) // the plan HeartCode asks for before the first change
+export const write = (file, content) => ({ tool: 'write_file', args: { path: file, content } })
+export const sh = (command) => ({ tool: 'run_command', args: { command } })
+export const resultsOf = (out) => events(out).filter((e) => e.type === 'user').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_result').map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)))
+export const callsOf = (out) => events(out).filter((e) => e.type === 'assistant').flatMap((e) => e.message.content ?? []).filter((c) => c.type === 'tool_use')
+export const answerOf = (out) => events(out).find((e) => e.type === 'result')?.result ?? ''
+// what the fake was sent, as one text per request
+export const sent = async (model) => (await fake.requests(model)).map(sentText)
+// a folder where your model answers itself (no orchestrator)
+export const manual = (cwd, ...models) => {
+  fs.mkdirSync(path.join(cwd, '.heartcode'), { recursive: true })
+  fs.writeFileSync(path.join(cwd, '.heartcode', 'models.json'), JSON.stringify({ mode: 'manual', session: (models.length ? models : ['fake-main']).map((model) => ({ provider: 'fake', model })) }))
+  return cwd
+}
+// what a model can do, set by hand (its profile: the thinking models keep their thoughts and take an effort)
+export const profile = async (model, set) => {
+  const { profilePath } = await import('../src/probe.js')
+  const client = { baseUrl: config().providers.fake.baseUrl, model }
+  fs.mkdirSync(path.dirname(profilePath(client)), { recursive: true })
+  fs.writeFileSync(profilePath(client), JSON.stringify({ version: 2, model, baseUrl: client.baseUrl, at: new Date().toISOString(), set }))
+}
+export const logText = (dir, file) => (fs.existsSync(path.join(dir, 'runs')) ? fs.readdirSync(path.join(dir, 'runs')).map((d) => fs.readFileSync(path.join(dir, 'runs', d, file), 'utf8')).join('\n') : '')
+// the fake emptied and scripted; HeartCode's record of how each model did (it orders models by it) forgotten, so a test doesn't see another's failures
+export const fresh = async (...replies) => (await fake.reset(), fs.rmSync(path.join(process.env.HEART_HOME, 'records.json'), { force: true }), replies.length && (await fake.script(replies)))
+
+export const orchestra = (cwd, workers = ['fake-c', 'fake-b']) => {
+  fs.mkdirSync(path.join(cwd, '.heartcode'), { recursive: true })
+  fs.writeFileSync(path.join(cwd, '.heartcode', 'models.json'), JSON.stringify({ orchestrators: [{ provider: 'fake', model: 'fake-main' }], workers: workers.map((model) => ({ provider: 'fake', model })) }))
+  return cwd
+}
+export const job = (description, kind, prompt, size = 'small') => ({ tool: 'agent', args: { description, prompt, kind, size } })
+export const shellJob = (what) => job(what, 'shell', `${what} (one shell command; no research needed)`)
+

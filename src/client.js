@@ -28,6 +28,8 @@ export const outage = (e) => !e.status || [408, 409, 429].includes(e.status) || 
 // {"error": …}, "401 Unauthorized"): short, no tool calls, and it starts like an error or is (shorter
 // still) one of the usual provider messages. The error to treat it as (a rate limit: waited on like one; a key or
 // access problem: the next model), or null.
+// HEART_RETRY_SCALE: the waits between retries times this (tests only: 0.02 makes a 2 s wait 40 ms)
+const WAIT_SCALE = Number(process.env.HEART_RETRY_SCALE) > 0 ? Number(process.env.HEART_RETRY_SCALE) : 1
 const SAYS_ERROR = /^\W{0,4}(error\s*[:\[({#-]|error \d{3}\b|api error\b|request failed\b|upstream error\b|\{\s*"error"|\[error\b|[45]\d\d( [A-Z][a-z]+){0,3}\s*($|[:.-]))/i
 const PROVIDER_ERROR = /\b(rate.?limited|rate.?limit (exceeded|reached)|too many requests|quota (exceeded|reached|used up)|exceeded your (current )?quota|insufficient (balance|credits?|quota|funds)|not enough credits|payment required|invalid (api )?key|incorrect api key|401 unauthori[sz]ed|no available (channels?|accounts?|providers?)|model (\S+ )?(not found|does not exist|is not available)|service (is )?(temporarily )?unavailable|overloaded|bad gateway|internal server error)\b/i
 // messages: the request's; what the latest message of yours already says isn't taken for an error
@@ -249,7 +251,7 @@ export class Client {
     this.model = model
     this.timeout = timeout
     this.quirks = {}
-    this.retryBase = 1000 // first wait before retrying a failed request (then ×2 each time)
+    this.retryBase = 1000 * WAIT_SCALE // first wait before retrying a failed request (then ×2 each time)
     // how long a streamed reply may go without sending anything before it counts as stalled (then
     // tried again, or the next model asked); a reply that keeps coming has no limit, however long
     this.idleMs = 150_000
@@ -614,8 +616,8 @@ export class Client {
             if (this.retryIf && !this.retryIf(e, ++rounds)) throw e // headless: --max-retries whole rounds
             hard = true
             round = 0
-            this.onRetry(e, 1000, attempt + 1, this.target)
-            await sleep(1000, null, { signal: opts.signal })
+            this.onRetry(e, 1000 * WAIT_SCALE, attempt + 1, this.target)
+            await sleep(1000 * WAIT_SCALE, null, { signal: opts.signal })
           } else this.onRetry(e, 0, attempt + 1, this.target)
           continue
         }
@@ -623,7 +625,7 @@ export class Client {
         // grows to a minute), until it comes back or Esc — never given up on; unless the server
         // says it's out for longer than that (a day's quota used up): no use waiting a minute
         if (Number(e.retryAfter) > 60) throw e
-        const wait = Math.min(Number(e.retryAfter) * 1000 || this.retryBase * 2 ** (tries - 1), 60_000)
+        const wait = Math.min((Number(e.retryAfter) * 1000 * WAIT_SCALE) || this.retryBase * 2 ** (tries - 1), 60_000)
         log('retry', `attempt ${attempt + 1} failed, waiting ${wait}ms: ${e.message}`)
         this.onRetry(e, wait, attempt + 1)
         await sleep(wait, null, { signal: opts.signal })
@@ -704,7 +706,7 @@ export class Client {
           this.#record(req, sent, { error: e })
           // Rate limits and server errors, the same set the OpenAI SDKs retry: wait (Retry-After, else 2s, 4s, 8s).
           if (once || !outage(e) || !e.status || attempt === 3 || signal?.aborted) throw e
-          const wait = Math.min(Number(e.retryAfter) * 1000 || 2000 * 2 ** attempt, 30_000)
+          const wait = Math.min((Number(e.retryAfter) * 1000 * WAIT_SCALE) || 2000 * WAIT_SCALE * 2 ** attempt, 30_000)
           log('retry', `quiet retry ${attempt + 1} in ${wait}ms: ${e.message}`)
           await sleep(wait, null, { signal })
         }

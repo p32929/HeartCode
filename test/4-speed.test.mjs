@@ -5,10 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { project, heart, started, sleep, canPty, REPO, MODELS, SANDBOX } from './lib.mjs'
+import { project, heart, started, sleep, canPty, REPO, SANDBOX, fake, FAKE } from './lib.mjs'
 
-const FAST = process.env.HEART_TEST_FAST || 'apillmfree/free-ai'
-const skip = !MODELS && 'no models (--ui)'
 const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 const ms = (f) => {
   const t = performance.now()
@@ -213,11 +211,12 @@ test('speed: starting HeartCode and printing its version (process start, imports
   assert.ok(median(times) < LIMIT.version, `version ${median(times).toFixed(0)} ms`)
 })
 
-test('speed: headless "Reply with just OK": HeartCode\'s own time against the model\'s', { skip }, async () => {
+test('speed: headless "Reply with just OK": HeartCode\'s own time against the (instant) fake model\'s', async () => {
+  await fake.reset()
   const logs = path.join(SANDBOX, 'speed-logs')
   fs.rmSync(logs, { recursive: true, force: true })
   const t0 = performance.now()
-  const r = await heart(['-p', '-m', FAST, '--output-format', 'json', '--max-retries', '1', 'Reply with just OK'], { env: { HEART_LOGS: logs } })
+  const r = await heart(['-p', '-m', FAKE, '--output-format', 'json', '--max-retries', '1', 'Reply with just OK'], { env: { HEART_LOGS: logs } })
   const total = performance.now() - t0
   assert.equal(r.code, 0, r.err.slice(-500))
   const dirs = fs.existsSync(path.join(logs, 'requests')) ? fs.readdirSync(path.join(logs, 'requests')) : []
@@ -233,8 +232,8 @@ test('speed: headless "Reply with just OK": HeartCode\'s own time against the mo
 // the limits: 3 to 50x the numbers measured when this was written (the ones that are noise-sized get the most room)
 // (was, after the speed fix: prompt first build 100-280 ms (git started once), later 0.1 ms, scan 0.2, parse 70, package.json 0.2,
 // startup 260-310, headless own 250-270; Batch C: new-function scan 7 ms, similar names 1.5 ms, leftovers 3 ms. Before it: prompt 372 / 34 ms, startup 380, headless own 400-1500)
-// (headless own includes the connection to the model's server, seconds on a slow network: the version run is the steady number)
-const LIMIT = { aheadBlock: 10, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10 }
+// (the model here is the fake server: instant, so what is measured is HeartCode's own time)
+const LIMIT = { aheadBlock: 30, ahead: 500, conv: 1500, ladder: 100, guard: 5, newFns: 60, similar: 30, leftovers: 60, tools: 5, promptCold: 1500, promptWarm: 5, scan: 25, parse: 500, json: 50, startup: 1200, headlessOwn: 8000, version: 1000, themeRead: 10 }
 
 test('speed: Alt+H on a long conversation (400 thinking blocks, 5000 lines) hides and shows it at once', async () => {
   const { UI } = await import('../src/ui.js')

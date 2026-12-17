@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.227 (2026-12-17)
+
+- **Tests never call a real model**: a scripted fake AI server (`test/fake.mjs`, OpenAI-compatible: streaming with
+  thinking, tool calls, usage with cached tokens, errors of every kind, a hang, a cut stream, per-model scripts)
+  answers every model test, and records what HeartCode sent, so the tests check prompts, tools and system prompt
+  parts directly. The free providers are only a saved list now (`test/free_apis.txt`). The test files run at the
+  same time, each in its own sandbox: the whole suite takes about a minute (it took about an hour). New tests: the
+  error paths (429/5xx/401/402/403/404, unsupported parameters learned as quirks, a context limit, a hang, a reset,
+  cut and malformed streams, empty replies, chains of failing models, errors in helpers), the TUI during errors,
+  and "I can't" (sent back once; asked before installing; No means nothing ran).
+- Two test-only settings: `HEART_RETRY_SCALE` (the waits between retries times this) and `HEART_REPLY_START` /
+  `HEART_REPLY_IDLE` (the give-up and stalled times in seconds, fractions allowed).
+
 ## 0.1.226 (2026-12-17)
 
 - **"I can't" is not an answer**: for a job there's no tool for (a desktop app, video, OCR, a file conversion),

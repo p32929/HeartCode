@@ -53,7 +53,9 @@ const SETTINGS = ['context', 'effort', 'permissions', 'permissionSwitches', 'aut
 // sending for it is stalled.
 export function speedOf(cfg) {
   const sec = (v, d, min, max) => (Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : d)
-  return { replyStart: sec(cfg.replyStart, 45, 5, 600), replyIdle: sec(cfg.replyIdle, 60, 10, 1800) }
+  // HEART_REPLY_START / HEART_REPLY_IDLE (seconds, may be a fraction): tests only, to make a hang short
+  const env = (k) => (Number(process.env[k]) > 0 ? Number(process.env[k]) : null)
+  return { replyStart: env('HEART_REPLY_START') ?? sec(cfg.replyStart, 45, 5, 600), replyIdle: env('HEART_REPLY_IDLE') ?? sec(cfg.replyIdle, 60, 10, 1800) }
 }
 // A model test's wait (seconds): the one set, else 60, never less than Give up's (a test that waits less
 // would call a model broken that a task still waits for)
