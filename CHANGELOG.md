@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.238 (2026-12-18)
+
+- **Settings page, part 2**: Providers & CLIs is about providers only (switch, URL and key, refetch, edit, models
+  they don't list); picking models is step 2's: Models' "+ Add models" opens your providers' models there, with
+  model search, free only, sort by price and "Update model info" (models.dev). The setup steps get a tick when
+  done; a "Needs attention" line shows failed tests, providers that can't list their models, or a missing step;
+  a search box on every page (or press /) finds any setting, provider or model and jumps to it.
+
 ## 0.1.237 (2026-12-18)
 
 - **Settings page, rebuilt in the order you set things up** (part 1): the sidebar is the 5 setup steps, numbered
