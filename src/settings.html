@@ -83,6 +83,12 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  .m-drawer { position: fixed; z-index: 40; top: 16px; right: 16px; bottom: 16px; width: 360px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 24px 60px rgb(0 0 0 / .4); }
+  .m-drawer[hidden] { display: none; }
+  .m-drawer .md-h { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 10px; } .m-drawer .md-h b { font-size: 15px; word-break: break-all; }
+  .m-drawer .md-kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; } .m-drawer .md-kv .k { color: var(--muted); flex: none; } .m-drawer .md-kv > span:last-child { text-align: right; }
+  .m-drawer .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mtable li.in { cursor: pointer; } .mtable li.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .gsearch { position: relative; max-width: 560px; margin: 0 0 14px; }
   .gsearch input { width: 100%; }
   .gs-res { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 60vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 16px 40px rgb(0 0 0 / .35); }
@@ -505,7 +511,7 @@
   .pill .again:hover:not(:disabled) { color: var(--text); }
   .pill.on { border-color: var(--accent); background: var(--accent-soft); }
   .pill.on .again { border-left-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 148px 52px 26px 26px 26px 44px 44px 44px 94px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
+  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 148px 52px 40px 46px 40px 46px 40px 50px 94px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
   .mt-h button.mid, .mtable .mid { text-align: center; }
   @media (min-width: 861px) and (max-width: 1400px) { .mt-h, .mtable li { padding-left: 6px; padding-right: 6px; } .mt, .mt-h.mt-hpick { min-width: 1012px; } } /* a small laptop (1280): narrower rows */
   .mt-h > :nth-child(15), .mtable .try { padding-left: 12px; } /* Works?: a little room after the right-aligned price */
@@ -2990,7 +2996,7 @@ const COLS = {
   thinking: { label: 'Thinking', first: 'down', get: (t) => can(t).thinking, words: ['without first', 'with first'] },
   images: { label: 'Images', first: 'down', get: (t) => can(t).images, words: ['without first', 'with first'] },
   // its place in LMArena's public ranking, by its share of the list: not ranked, last
-  ...Object.fromEntries([['coding', 'Coding'], ['web', 'Web apps'], ['vision', 'Vision']].map(([k, label]) => [k, { label, first: 'up', get: (t) => (t.ranks?.[k] ? t.ranks[k].rank / t.ranks[k].of : null), words: ['best first', 'worst first'] }])),
+  ...Object.fromEntries([['coding', 'Coding rank (LMArena)'], ['web', 'Web apps rank (LMArena)'], ['vision', 'Vision rank (LMArena)']].map(([k, label]) => [k, { label, first: 'up', get: (t) => (t.ranks?.[k] ? t.ranks[k].rank / t.ranks[k].of : null), words: ['best first', 'worst first'] }])),
   input: { label: 'In $/M', first: 'up', get: (t) => t.price?.input ?? null, words: ['cheapest first', 'priciest first'] },
   output: { label: 'Out $/M', first: 'up', get: (t) => t.price?.output ?? null, words: ['cheapest first', 'priciest first'] },
   // in and out together, per million tokens
@@ -2998,6 +3004,8 @@ const COLS = {
   // its test's time (seconds, as shown); failed or not tested: no time, at the end (not tested before failed)
   works: { label: 'Works?', first: 'up', get: (t) => { const r = TRIES[keyOf(t)]; return r?.ok && !r.going ? r.ms ?? 0 : null }, missing: (t) => { const r = TRIES[keyOf(t)]; return !r || r.going ? 0 : 1 }, words: ['fastest first', 'slowest first'] },
 }
+// the narrow columns' names, in words (their tooltips say the rest; the three ranks are LMArena's)
+const HEAD_WORDS = { tools: 'Tools', thinking: 'Thinks', images: 'Sees', coding: 'Code', web: 'Web', vision: 'Vision' }
 let SORT = []
 // your ranking of the providers, best first (kept: savePref); a provider not ranked yet comes after, A to Z
 let RANK = []
@@ -3304,7 +3312,7 @@ function drawMine(s) {
   const head = (key, align, icon) => {
     const at = SORT.findIndex((x) => x.key === key)
     return h('button', { type: 'button', className: (at >= 0 ? 'on ' : '') + (align || ''), 'aria-label': COLS[key].label, title: `${icon ? `${COLS[key].label}: ` : ''}sort by ${COLS[key].label.toLowerCase()} (after the ones already sorted by) · click again: reversed · again: off`, onclick: (e) => clickSort(key, e.currentTarget) },
-      icon ? ic(icon) : COLS[key].label, at >= 0 ? h('span', { className: 'dir', textContent: ` ${SORT[at].dir === 'up' ? '↑' : '↓'}${SORT.length > 1 ? at + 1 : ''}` }) : '')
+      icon ? (HEAD_WORDS[key] ?? COLS[key].label) : COLS[key].label, at >= 0 ? h('span', { className: 'dir', textContent: ` ${SORT[at].dir === 'up' ? '↑' : '↓'}${SORT.length > 1 ? at + 1 : ''}` }) : '')
   }
   const selectAll = h('input', { type: 'checkbox', disabled: busy, checked: all, indeterminate: PICKED.size > 0 && !all, title: all ? 'select none' : 'select all shown', 'aria-label': 'select all shown', onchange: () => (all ? PICKED.clear() : view.forEach((t) => PICKED.add(keyOf(t))), (lastPicked = null), drawMine(S)) })
   // the columns' names; with models selected, what to do with them instead (the checkbox stays)
@@ -3587,6 +3595,59 @@ function tableRow(t, at, pick, row = at) {
       h('button', { type: 'button', className: 'small ghost ib k-edit', disabled: busy, title: 'Edit what it can do: context, tool calls, thinking, images (or look it up in models.dev again)', 'aria-label': `edit ${t.model}`, onclick: () => openSetup(t) }, ic('pencil')),
       h('button', { type: 'button', className: 'small ghost ib k-del', disabled: busy, title: 'Remove it from the list (it stays under its provider)', 'aria-label': `remove ${t.model}`, onclick: () => removeMine(t.provider, t.model) }, ic('trash'))))
 }
+
+// A model's details: click its row (not one of its controls). Everything the row says, in words, and its actions.
+function openDetails(key) {
+  const t = S?.order?.find((x) => keyOf(x) === key)
+  if (!t) return closeDetails()
+  const at = S.order.indexOf(t)
+  const row = document.querySelector(`.mtable li[data-key="${CSS.escape(key)}"]`)
+  const c = can(t)
+  const ctx = COLS.context.get(t)
+  const tr = TRIES[keyOf(t)]
+  const o = outcome(tr)
+  const F = S.folder
+  const inFolder = (k) => (Array.isArray(F?.[k]) ? F[k] : []).some((x) => keyOf(x) === key)
+  const role = !F ? null : F.mode === 'manual' ? (inFolder('session') ? 'answers in this folder (picked)' : null) : [inFolder('orchestrators') && 'orchestrator', inFolder('workers') && 'worker'].filter(Boolean).join(' and ') || (F.workers === 'orchestrators' ? null : 'can take jobs (all models are workers)')
+  const hv = helpers()[key]
+  const jobs = Array.isArray(hv) ? hv : Object.entries(hv ?? {}).filter(([, v]) => v).map(([k]) => k)
+  const kv = (k, v, title) => h('div', { className: 'md-kv', title: title ?? '' }, h('span', { className: 'k', textContent: k }), h('span', {}, v))
+  const click = (sel) => () => row?.querySelector(sel)?.click()
+  let d = $('m-drawer')
+  if (!d) (d = h('aside', { id: 'm-drawer', className: 'm-drawer' })), document.body.append(d)
+  put(d,
+    h('div', { className: 'md-h' }, h('div', {}, h('b', { textContent: t.model }), h('div', { className: 'sub', textContent: `${t.provider} · #${at + 1} in your list${isOff(t.provider) ? ' · its provider is off' : ''}` })), h('button', { className: 'small ghost', textContent: '✕', 'aria-label': 'close', onclick: closeDetails })),
+    kv('Works?', !tr ? 'not tested yet' : tr.going ? 'testing…' : o === 'works' ? `✓ answered${tr.ms ? ` in ${(tr.ms / 1000).toFixed(1)} s` : ''}` : `✗ ${o}`),
+    kv('Context', ctx ? `${ctx.toLocaleString()} tokens${t.tested?.sure === false ? ' (assumed)' : ''}` : 'not known'),
+    kv('Can do', [c.tools && 'tool calls', c.thinking && 'thinking', c.images && 'images'].filter(Boolean).join(' · ') || 'text only'),
+    kv('Price', t.price ? `in ${money(t.price.input)} · out ${money(t.price.output)} per million tokens` : 'not known'),
+    kv('LMArena ranks', ['coding', 'web', 'vision'].map((k) => (t.ranks?.[k] ? `${k === 'web' ? 'web apps' : k} #${t.ranks[k].rank}` : null)).filter(Boolean).join(' · ') || 'not ranked'),
+    kv('Track record', t.record ? `${t.record.done} done · ${t.record.failed} failed${t.record.poor ? ' (failing most of its work)' : ''}` : 'no real work yet'),
+    strongAt(t).length ? kv('Strong at', strongAt(t).join(', ')) : null,
+    F && F.mode !== 'manual' ? kv('In this folder', role ?? 'not picked', `Mode, orchestrator and workers: step 4`) : kv('Helper for', jobs.length ? jobs.join(', ') : 'not a helper', 'Helpers: step 4'),
+    kv('What it can do comes from', !t.tested ? 'looking it up…' : t.tested.source === 'assumed' ? 'a guess (models.dev doesn\'t know it)' : Object.keys(t.tested.set ?? {}).length ? 'you (edited)' : 'models.dev'),
+    h('div', { className: 'acts', style: 'margin-top:12px' },
+      h('button', { className: 'small', textContent: 'Test', onclick: click('.row-test') }),
+      h('button', { className: 'small', textContent: 'See a raw request', onclick: click('.k-info') }),
+      h('button', { className: 'small', textContent: 'Edit what it can do', onclick: click('.k-edit') }),
+      at > 0 ? h('button', { className: 'small', textContent: 'Make it #1', onclick: () => saveOrder([t, ...S.order.filter((x) => x !== t)], `${t.model}: #1 now`).then(() => openDetails(key)) }) : null,
+      h('a', { className: 'small', href: '#mode', textContent: 'Its role: step 4' }),
+      h('button', { className: 'small k-del', textContent: 'Remove from the list', onclick: () => { click('.k-del')(); closeDetails() } })))
+  d.hidden = false
+  for (const li of document.querySelectorAll('.mtable li.sel')) li.classList.remove('sel')
+  row?.classList.add('sel')
+}
+function closeDetails() {
+  if ($('m-drawer')) $('m-drawer').hidden = true
+  for (const li of document.querySelectorAll('.mtable li.sel')) li.classList.remove('sel')
+}
+document.addEventListener('click', (e) => {
+  const li = e.target.closest('.mtable li.in')
+  if (!li || e.target.closest('button, input, label, a, select, .grip, .tag')) return
+  openDetails(li.dataset.key)
+})
+addEventListener('hashchange', closeDetails)
+addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetails() })
 
 function drawUsing(s) {
   const o = s.order.filter((t) => !isOff(t.provider))

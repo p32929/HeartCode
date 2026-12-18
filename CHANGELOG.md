@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.239 (2026-12-18)
+
+- **Settings page, part 3: the Models list in words.** The narrow icon columns are named (Tools, Thinks, Sees,
+  and the LMArena ranks Code, Web, Vision), and clicking a model opens its details beside the list: whether it
+  works and how fast, context, what it can do, price, ranks, track record, its role in this folder (or its helper
+  jobs), where its info comes from, and its actions (test, a raw request, edit, make it #1, remove).
+
 ## 0.1.238 (2026-12-18)
 
 - **Settings page, part 2**: Providers & CLIs is about providers only (switch, URL and key, refetch, edit, models
