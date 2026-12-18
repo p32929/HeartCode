@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.242 (2026-12-19)
+
+- **README**: the settings walkthrough follows the new page (the five setup steps, then the groups), with new
+  screenshots of each step and of search (in docs/screenshots; provider addresses and local paths blurred).
+
 ## 0.1.241 (2026-12-18)
 
 - **Settings page**: a page with one card (Behavior…) uses the whole width, like every other page.
