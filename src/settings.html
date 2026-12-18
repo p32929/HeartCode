@@ -77,6 +77,18 @@
   nav a.on .ic { color: var(--accent); opacity: 1; }
   .nav-group { height: 1px; margin: 10px 12px; background: var(--line); }
   .nav-group:first-child { display: none; }
+  nav .nav-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); margin: 14px 10px 4px; font-weight: 600; }
+  nav .nav-label:first-child { margin-top: 4px; }
+  nav .step { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); font-size: 10.5px; font-weight: 600; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+  nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
+  nav .count.bad { color: var(--red, #f87171); }
+  .caps-inline:empty { display: none; }
+  #mode-card .setting, #t-card .setting, #mt-fail .setting { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+  #mode-card .setting:first-of-type, #t-card .setting:first-of-type, #mt-fail .setting:first-of-type { border-top: 0; }
+  #mode-card .setting .t, #t-card .setting .t, #mt-fail .setting .t { display: flex; flex-direction: column; gap: 2px; max-width: 70ch; }
+  #mode-card .setting .t span, #t-card .setting .t span, #mt-fail .setting .t span { color: var(--muted); font-size: 12.5px; }
+  #mode-card .mt-setc, #t-card .mt-setc, #mt-fail .mt-setc { display: flex; gap: 6px; align-items: center; flex: none; }
+  .caps-inline { margin-bottom: 12px; }
   .subtabs { display: flex; gap: 4px; margin: -4px 0 18px; border-bottom: 1px solid var(--line); }
   .subtabs a { position: relative; padding: 8px 12px 10px; color: var(--muted); text-decoration: none; font-weight: 500; font-size: 13.5px; transition: color .15s; }
   .subtabs a:hover { color: var(--text); }
@@ -907,17 +919,28 @@
     <div class="brand"><span>♥</span> HeartCode <small>settings <span id="version"></span></small></div>
     <div class="update-note" id="update-note" hidden></div>
     <nav id="nav">
-      <div class="nav-group" role="separator"></div>
-      <a href="#models" data-page="models" data-tabs="models providers"><span class="ic">☰</span> Models <span class="count" id="n-mine"></span></a>
-      <div class="nav-group" role="separator"></div>
-      <a href="#general" data-page="general" data-tabs="general statusbar"><span class="ic">⚙</span> General</a>
-      <a href="#notify" data-page="notify"><span class="ic">✉</span> Notifications</a>
-      <div class="nav-group" role="separator"></div>
-      <a href="#skills" data-page="skills"><span class="ic">✦</span> Skills <span class="count" id="n-skills"></span></a>
+      <div class="nav-label">Set up, in order</div>
+      <a href="#providers" data-page="providers"><span class="step" data-step="1">1</span> Providers &amp; CLIs <span class="count" data-count="n-providers"></span></a>
+      <a href="#models" data-page="models"><span class="step" data-step="2">2</span> Models <span class="count" id="n-mine"></span></a>
+      <a href="#tests" data-page="tests"><span class="step" data-step="3">3</span> Test the models <span class="count bad" id="n-testfail"></span></a>
+      <a href="#mode" data-page="mode"><span class="step" data-step="4">4</span> <span id="nav-mode">Mode &amp; workers</span></a>
+      <a href="#permissions" data-page="permissions"><span class="step" data-step="5">5</span> Permissions</a>
+      <div class="nav-label">What the model can use</div>
+      <a href="#web" data-page="web"><span class="ic">◎</span> Web search &amp; browser</a>
       <a href="#mcp" data-page="mcp"><span class="ic">⧉</span> MCP servers <span class="count" id="n-mcp"></span></a>
+      <a href="#skills" data-page="skills"><span class="ic">✦</span> Skills <span class="count" id="n-skills"></span></a>
+      <div class="nav-label">How HeartCode works</div>
+      <a href="#behavior" data-page="behavior"><span class="ic">⚙</span> Behavior</a>
       <a href="#prompts" data-page="prompts"><span class="ic">✎</span> System prompt</a>
-      <div class="nav-group" role="separator"></div>
-      <a href="#logging" data-page="logging" data-tabs="logging files move"><span class="ic">▤</span> Advanced <span class="count" id="n-failed"></span></a>
+      <div class="nav-label">How it looks and tells you</div>
+      <a href="#appearance" data-page="appearance"><span class="ic">◐</span> Appearance</a>
+      <a href="#statusbar" data-page="statusbar"><span class="ic">▭</span> Status bar</a>
+      <a href="#notify" data-page="notify"><span class="ic">✉</span> Notifications</a>
+      <a href="#voice" data-page="voice"><span class="ic">🎙</span> Voice input</a>
+      <div class="nav-label">Keep and move</div>
+      <a href="#logging" data-page="logging"><span class="ic">▤</span> Logs <span class="count" id="n-failed"></span></a>
+      <a href="#move" data-page="move"><span class="ic">⇄</span> Import, export &amp; move</a>
+      <a href="#files" data-page="files"><span class="ic">▦</span> Settings files</a>
     </nav>
     <div class="using" id="using"></div>
   </aside>
@@ -955,9 +978,36 @@
     <section class="page" id="page-models">
       <div class="head"><div><h1>Models</h1><p class="lead" id="mt-lead"></p></div><div class="mt-actions" id="mt-actions"></div></div>
       <div class="card mt-card" id="mt"></div>
+      <div class="settings-col" style="margin-top:16px">
+        <div class="card">
+          <h2>For every model</h2>
+          <div class="setting">
+            <label class="t" for="g-effort"><b>Thinking effort</b><span>How hard a thinking model thinks before it answers.</span></label>
+            <select id="g-effort"></select>
+          </div>
+          <div class="setting">
+            <label class="t" for="g-context"><b>Context window</b><span>How many tokens the model can hold. Leave it on auto unless HeartCode gets it wrong: a number here is used for every model, over each model's own.</span></label>
+            <input type="number" id="g-context" min="1" placeholder="Auto">
+          </div>
+        </div>
+        <div class="card">
+          <h2>When a model fails</h2>
+          <p class="sub">In real work: what happens when the model answering errors, doesn't answer in time, or is rate-limited.</p>
+          <div id="mt-fail"></div>
+          <div id="g-toggles-models"></div>
+        </div>
+      </div>
     </section>
 
     <!-- Notifications -->
+    <section class="page" id="page-tests">
+      <div class="head"><div><h1>Test the models</h1><p class="lead">Step 3: each model gets a short message and a tool to call (models said to see images also get a two-colors test), to show it really answers, and how fast. A model that fails isn't taken out of your list: it only moves later.</p></div></div>
+      <div class="card" id="t-card"></div>
+    </section>
+    <section class="page" id="page-mode">
+      <div class="head"><div><h1 id="mode-title">Mode &amp; workers</h1><p class="lead" id="mode-lead">Step 4: how HeartCode works on a task, and which of your models do which jobs.</p></div></div>
+      <div class="card" id="mode-card"></div>
+    </section>
     <section class="page" id="page-notify">
       <div class="head"><div><h1>Notifications</h1><p class="lead">A sound, a desktop notification or a phone message when HeartCode finishes a task, fails, or needs an answer: no need to watch it work. All off until switched on.</p></div></div>
       <div class="cols">
@@ -1017,8 +1067,8 @@
     </section>
 
     <!-- General: one column, a card per topic, every setting saved as it changes -->
-    <section class="page" id="page-general">
-      <div class="head"><div><h1>General</h1><p class="lead">How HeartCode works. Every change saves on its own, and a running HeartCode picks it up right away.</p></div></div>
+    <section class="page" id="page-permissions">
+      <div class="head"><div><h1>Permissions</h1><p class="lead">Step 5: what HeartCode may do without asking first. Every change saves on its own, and a running HeartCode picks it up at once.</p></div></div>
       <div class="settings-col">
         <div class="card">
           <h2>Permissions</h2>
@@ -1027,25 +1077,59 @@
           <div class="switches" id="g-switches" role="group" aria-label="Ask before each kind of action"></div>
         </div>
         <div class="card">
+          <h2>HeartCode's own setup</h2>
+          <div id="g-toggles-perm"></div>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="page-behavior">
+      <div class="head"><div><h1>Behavior</h1><p class="lead">How HeartCode works on a task. Every change saves on its own, and a running HeartCode picks it up at once.</p></div></div>
+      <div class="settings-col">
+        <div class="card">
+          <h2>While it works</h2>
+          <div id="g-toggles"></div>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="page-appearance">
+      <div class="head"><div><h1>Appearance</h1><p class="lead">How HeartCode looks in the terminal, and the design theme for UI work.</p></div></div>
+      <div class="settings-col">
+        <div class="card">
           <h2>Terminal colors</h2>
           <p class="sub">A theme, then any color of it your own (HeartCode takes it at once).</p>
           <div class="choices four" id="g-theme"></div>
           <div class="colors" id="g-colors"></div>
         </div>
         <div class="card">
-          <h2>Behavior</h2>
-          <div id="g-toggles"></div>
+          <h2>The screen</h2>
+          <div id="g-toggles-screen"></div>
         </div>
+        <div class="card" id="g-design-card">
+          <h2>Design theme for UI work</h2>
+          <p class="sub">CSS (like a tweakcn theme) sent with any message about a UI, so what's built uses your colors and fonts. A project can have its own in <span class="mono">.heartcode/design-theme.css</span>. Edit it under Settings files: <a href="#files">design-theme.css</a>.</p>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="page-web">
+      <div class="head"><div><h1>Web search &amp; browser</h1><p class="lead">How the model reads the web: a real browser, and the search engines it asks, in order. None needs a key.</p></div></div>
+      <div class="settings-col">
         <div class="card">
-          <h2>Model</h2>
-          <div class="setting">
-            <label class="t" for="g-effort"><b>Thinking effort</b><span>How hard a thinking model thinks before it answers.</span></label>
-            <select id="g-effort"></select>
-          </div>
-          <div class="setting">
-            <label class="t" for="g-context"><b>Context window</b><span>How many tokens the model can hold. Leave it on auto unless HeartCode gets it wrong: a number here is used for every model, over each model's own.</span></label>
-            <input type="number" id="g-context" min="1" placeholder="Auto">
-          </div>
+          <h2>Browser</h2>
+          <div id="g-caps-web"></div>
+        </div>
+        <div class="card wide">
+          <h2>Search engines</h2>
+          <p class="sub">The engines HeartCode searches with, in this order: it asks the first one, and the next only when that one hasn't found enough, fails, or takes over 3 seconds. None needs a key.</p>
+          <div class="ws-list" id="ws-order"></div>
+        </div>
+      </div>
+    </section>
+    <section class="page" id="page-voice">
+      <div class="head"><div><h1>Voice input</h1><p class="lead">Dictate a message: Space in an empty input box, or /voice.</p></div></div>
+      <div class="settings-col">
+        <div class="card">
+          <h2>Ready?</h2>
+          <div id="g-caps-voice"></div>
         </div>
         <div class="card">
           <h2>Voice input</h2>
@@ -1063,18 +1147,9 @@
             <input type="text" id="v-lang" spellcheck="false" autocomplete="off">
           </div>
         </div>
-        <div class="card">
-          <h2>External tools</h2>
-          <p class="sub">Some features need a tool on this machine. Ready ones are ticked; the rest say what to install.</p>
-          <div id="g-caps"></div>
-        </div>
-        <div class="card wide">
-          <h2>Web search</h2>
-          <p class="sub">The engines HeartCode searches with, in this order: it asks the first one, and the next only when that one hasn't found enough, fails, or takes over 3 seconds. None needs a key.</p>
-          <div class="ws-list" id="ws-order"></div>
-        </div>
       </div>
     </section>
+
 
     <!-- Status bar: visual drag-and-drop editor -->
     <section class="page" id="page-statusbar">
@@ -1129,6 +1204,7 @@
 
     <!-- Skills -->
     <section class="page" id="page-skills">
+      <div id="g-caps-skills" class="caps-inline"></div>
       <div class="head"><div><h1>Skills</h1><p class="lead">Ready-made prompts, typed as <span class="mono">/skill:name</span>, or used by the model when it fits.</p></div><div class="head-actions"><button id="k-import">Import from other tools</button><button class="primary" id="k-new">+ New skill</button></div></div>
       <div class="k-install" id="k-install-card" title="A GitHub repo (owner/repo or its link) or a link to a SKILL.md. Same as /install_skill in HeartCode; installed for every project.">
         <span class="k-install-l">Install a skill</span>
@@ -1391,7 +1467,7 @@ const tile = (name, tone, big = false) => {
   return t
 }
 // each part of the page: its icon and its color (the sidebar, the page's title)
-const PART = { models: ['list', 'blue'], providers: ['server', 'blue'], general: ['sliders', 'slate'], statusbar: ['layout', 'slate'], notify: ['bell', 'amber'], skills: ['sparkles', 'violet'], mcp: ['plug', 'teal'], prompts: ['message', 'pink'], logging: ['wrench', 'gray'], files: ['folder', 'gray'] }
+const PART = { models: ['list', 'blue'], providers: ['server', 'blue'], tests: ['play', 'green'], mode: ['cpu', 'violet'], permissions: ['shield', 'green'], web: ['globe', 'teal'], behavior: ['sliders', 'slate'], appearance: ['palette', 'pink'], voice: ['mic', 'amber'], statusbar: ['layout', 'slate'], notify: ['bell', 'amber'], skills: ['sparkles', 'violet'], mcp: ['plug', 'teal'], prompts: ['message', 'pink'], logging: ['wrench', 'gray'], move: ['swap', 'gray'], files: ['folder', 'gray'] }
 // a button's icon, by what it says: [words it starts with, icon, kind (its color)]
 const BUTTON_ICONS = [
   [/^save|^keep only/i, 'save', 'k-save'], [/^\+|^add|^new /i, 'plus', 'k-add'], [/^install/i, 'download', 'k-save'], [/^import/i, 'download', 'k-info'],
@@ -1597,12 +1673,13 @@ addEventListener('scroll', drawVirtual, { capture: true, passive: true }) // the
 addEventListener('resize', drawVirtual)
 
 // pages: one at a time, from the address (#providers…)
-const PAGES = ['providers', 'models', 'general', 'statusbar', 'notify', 'logging', 'prompts', 'mcp', 'skills', 'files', 'move']
-const page = () => (PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'providers')
+const PAGES = ['providers', 'models', 'tests', 'mode', 'permissions', 'web', 'mcp', 'skills', 'behavior', 'prompts', 'appearance', 'statusbar', 'notify', 'voice', 'logging', 'move', 'files']
+const MOVED = { general: 'permissions' } // older links
+const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return PAGES.includes(h) ? h : 'providers' }
 function showPage() {
   for (const p of PAGES) $('page-' + p).classList.toggle('on', p === page())
   $('page-' + page()).querySelector('.head').after(document.querySelector('.job-slot[data-where="page"]')) // what's loading: under this page's title
-  for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', (a.dataset.tabs?.split(' ') ?? [a.dataset.page]).includes(page()))
+  for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.dataset.page === page())
   for (const a of document.querySelectorAll('.subtabs a')) a.classList.toggle('on', a.dataset.tab === page())
   if (S) drawUsing(S)
   if (page() === 'logging') drawDisk()
@@ -3241,8 +3318,34 @@ function drawMine(s) {
     else if (o === 'works') results.works++
     else (results.fails++, (results[o] = (results[o] ?? 0) + 1))
   }
+  // the bar's settings, each on the page it belongs to, as a row with its name and what it does
+  // (step 4: mode and who does what; this page: when a model fails; step 3: the tests)
+  const asRow = (c) => {
+    if (!c) return null
+    const [label, ...about] = (c.title || '').split('\n')
+    const ctl = c.querySelector('.mt-setc') ?? c.querySelector('select')
+    return h('div', { className: 'setting' }, h('div', { className: 't' }, h('b', { textContent: label }), h('span', { textContent: about.filter(Boolean).join(' ') })), ctl)
+  }
+  const byLabel = Object.fromEntries([...settings.querySelectorAll('.mt-set, .h-order')].map((c) => [(c.title || '').split('\n')[0], c]))
+  const rows = (...names) => names.map((x) => asRow(byLabel[x])).filter(Boolean)
+  put($('mode-card'), F && order.length
+    ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same.` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models', 'Helpers'),
+       h('p', { className: 'sub', textContent: orch ? 'To pick the orchestrator or the workers: tick models on the Models page and press Orchestrator or Workers in the bar above the list.' : 'To pick helpers and their jobs: tick models on the Models page and press Set up….' })]
+    : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (step 2).' }), ...rows('Helpers')])
+  $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: normal & helpers'
+  $('nav-mode').textContent = orch ? 'Mode & workers' : 'Mode & helpers'
+  put($('mt-fail'), ...rows('If one fails', 'Give up', 'Stalled', 'New message'))
+  const tested = results.works + results.fails
+  $('n-testfail').textContent = results.fails ? `${results.fails} failed` : ''
+  put($('t-card'),
+    ...rows('Tests wait'),
+    h('div', { className: 'acts', style: 'margin-top:12px' },
+      h('button', { className: 'primary', textContent: 'Test all', disabled: testingAll || !order.length, title: 'send each model a short message to see which really answer, and how fast', onclick: () => tryAll(order) }),
+      results.fails ? h('button', { textContent: `Test the ${results.fails} that failed`, disabled: testingAll, onclick: () => tryAll(order.filter((t) => { const o = outcome(TRIES[keyOf(t)]); return o && o !== 'works' })) }) : null,
+      results.untested ? h('button', { textContent: `Test the ${results.untested} untested`, disabled: testingAll, onclick: () => tryAll(order.filter((t) => !outcome(TRIES[keyOf(t)]))) }) : null,
+      h('a', { href: '#models', className: 'small', textContent: 'See each model\'s result on the Models page (the Works? column)' })),
+    h('p', { className: 'sub', style: 'margin-top:10px', textContent: order.length ? `${n(order.length)} models: ${n(results.works)} answered · ${n(results.fails)} failed · ${n(results.untested)} not tested yet` : 'Add models first (step 2).' }))
   put($('mt'),
-    order.length ? settings : null, // the time limits count with one model too (Give up: how long it gets to start)
     order.length
       ? h('div', { className: 'mt-tools' },
           h('div', { className: 'mt-row' }, filterBarOf(order, results), line),
@@ -3493,12 +3596,16 @@ function drawGeneral(s) {
   put($('g-effort'), s.choices.effort.map((e) => h('option', { value: e, textContent: { default: 'Low (the default): a little thinking, shown as it comes', low: 'Low: quick, less thinking', medium: 'Medium', high: 'High: thinks the longest' }[e] ?? e })))
   $('g-effort').value = s.settings.effort
   if (document.activeElement !== $('g-context')) $('g-context').value = s.settings.context ?? ''
-  put($('g-toggles'), Object.entries(s.choices.toggles).map(([k, d]) => h('label', { className: 'opt' },
+  // each switch on the page it belongs to
+  const TOGGLE_AT = { director: 'g-toggles-perm', trackRecord: 'g-toggles-models', showThinking: 'g-toggles-screen', mouse: 'g-toggles-screen' }
+  for (const box of ['g-toggles', 'g-toggles-perm', 'g-toggles-models', 'g-toggles-screen']) put($(box), Object.entries(s.choices.toggles).filter(([k]) => (TOGGLE_AT[k] ?? 'g-toggles') === box).map(([k, d]) => h('label', { className: 'opt' },
     h('div', { className: 't' }, h('b', { textContent: TOGGLE_INFO[k] ?? k }), h('span', { textContent: d[0].toUpperCase() + d.slice(1) })),
     sw({ checked: s.settings[k], onchange: (e) => act('/api/setting', { name: k, value: e.target.checked }, `${TOGGLE_INFO[k] ?? k}: ${e.target.checked ? 'on' : 'off'}`) }))))
   drawVoice(s)
   drawSearch(s)
-  put($('g-caps'), ...(s.capabilities || []).map((c) =>
+  // each outside tool where it's used: the browser with the web, voice with voice, the rest with skills
+  const capAt = (c) => (/browser/i.test(c.name) ? 'g-caps-web' : /voice/i.test(c.name) ? 'g-caps-voice' : 'g-caps-skills')
+  for (const box of ['g-caps-web', 'g-caps-voice', 'g-caps-skills']) put($(box), ...(s.capabilities || []).filter((c) => capAt(c) === box).map((c) =>
     h('div', { className: 'cap' + (c.ok ? '' : ' cap-off') },
       h('div', { className: 'cap-h' }, h('span', { className: 'cap-mark', textContent: c.ok ? '✓' : '✗' }), h('b', { textContent: c.name }), h('span', { className: c.ok ? 'tag ok' : 'tag need', textContent: c.ok ? 'ready' : 'needs setup' })),
       h('div', { className: 'cap-what', textContent: c.what }),

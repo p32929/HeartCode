@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.237 (2026-12-18)
+
+- **Settings page, rebuilt in the order you set things up** (part 1): the sidebar is the 5 setup steps, numbered
+  (1 Providers & CLIs, 2 Models, 3 Test the models, 4 Mode & workers or helpers, 5 Permissions), then the rest
+  grouped by what it's for. General is split into Permissions, Behavior, Appearance, Web search & browser and Voice
+  input; Advanced into Logs, Import, export & move and Settings files. The Models page's unlabeled bar is gone:
+  mode, orchestrator and workers (or helpers) are on step 4, the tests and their wait on step 3, and what happens
+  when a model fails on Models, each with its name and what it does. Old links (#general) still open their page.
+
 ## 0.1.236 (2026-12-17)
 
 - **/rewind in a long session is quick again** (0.1.235 made it read the whole log first): from the pick to a working
