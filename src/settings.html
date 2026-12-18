@@ -83,6 +83,12 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
+  .pick-table .pt-h, .pick-table .pt-r { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, 110px); align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+  .pick-table .pt-h { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 12px; z-index: 1; }
+  .pick-table .pt-r span b { font-weight: 600; } .pick-table .pt-r > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nextbar { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .nextbar a { text-decoration: none; }
   .m-drawer { position: fixed; z-index: 40; top: 16px; right: 16px; bottom: 16px; width: 360px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 24px 60px rgb(0 0 0 / .4); }
   .m-drawer[hidden] { display: none; }
   .m-drawer .md-h { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 10px; } .m-drawer .md-h b { font-size: 15px; word-break: break-all; }
@@ -1700,12 +1706,24 @@ addEventListener('resize', drawVirtual)
 const PAGES = ['providers', 'models', 'tests', 'mode', 'permissions', 'web', 'mcp', 'skills', 'behavior', 'prompts', 'appearance', 'statusbar', 'notify', 'voice', 'logging', 'move', 'files']
 const MOVED = { general: 'permissions' } // older links
 const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return PAGES.includes(h) ? h : 'providers' }
+const STEP_PAGES = ['providers', 'models', 'tests', 'mode', 'permissions']
+function stepBar() {
+  for (const el of document.querySelectorAll('.nextbar')) el.remove()
+  const i = STEP_PAGES.indexOf(page())
+  if (i < 0) return
+  const name = (k) => document.querySelector(`nav a[data-page="${k}"]`)?.textContent.replace(/\s*\d+( failed)?\s*$/, '').replace(/^[\d✓]\s*/, '').trim()
+  $('page-' + page()).append(h('div', { className: 'nextbar' },
+    i > 0 ? h('button', { type: 'button', onclick: () => (location.hash = STEP_PAGES[i - 1]), className: 'small', textContent: `← ${i}. ${name(STEP_PAGES[i - 1])}` }) : h('span'),
+    h('span', { className: 'muted', textContent: `Step ${i + 1} of ${STEP_PAGES.length}` }),
+    i < STEP_PAGES.length - 1 ? h('button', { type: 'button', onclick: () => (location.hash = STEP_PAGES[i + 1]), className: 'small primary', textContent: `Next: ${i + 2}. ${name(STEP_PAGES[i + 1])} →` }) : h('span', { className: 'muted', textContent: '✓ Set up. The rest is optional.' })))
+}
 function showPage() {
   for (const p of PAGES) $('page-' + p).classList.toggle('on', p === page())
   $('page-' + page()).querySelector('.head').after(document.querySelector('.job-slot[data-where="page"]')) // what's loading: under this page's title
   for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.dataset.page === page())
   for (const a of document.querySelectorAll('.subtabs a')) a.classList.toggle('on', a.dataset.tab === page())
   if (S) drawUsing(S)
+  stepBar()
   if (page() === 'logging') drawDisk()
   scrollTo(0, 0)
   fillHeight()
@@ -3271,7 +3289,7 @@ function drawMine(s) {
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
-         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nOrchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (tick models in the table and press Workers above it).",
+         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nOrchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (the Worker switches below).",
            h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: all of your models') },
              [['all', 'all'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
@@ -3371,8 +3389,23 @@ function drawMine(s) {
   const rows = (...names) => names.map((x) => asRow(byLabel[x])).filter(Boolean)
   put($('mode-card'), F && order.length
     ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same.` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models', 'Helpers'),
-       h('p', { className: 'sub', textContent: orch ? 'To pick the orchestrator or the workers: tick models on the Models page and press Orchestrator or Workers in the bar above the list.' : 'To pick helpers and their jobs: tick models on the Models page and press Set up….' })]
+       orch ? null : h('p', { className: 'sub', textContent: 'Helpers and their jobs: on the Models page, the Helper column (or tick several and press Set up…).' })]
     : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (step 2).' }), ...rows('Helpers')])
+  // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
+  if (F && order.length) {
+    const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
+    const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...(Array.isArray(F[k]) ? F[k] : []), { provider: t.provider, model: t.model }] : (F[k] ?? []).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
+    const pickTable = (cols) => h('div', { className: 'pick-table' },
+      h('div', { className: 'pt-h' }, h('span', { textContent: 'Model' }), ...cols.map(([, label]) => h('span', { textContent: label }))),
+      // the picked first (also ones no longer in the list), then the rest of the list in order
+      ...(() => { const seen = new Set(); return [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) })().map((t) => h('div', { className: 'pt-r' },
+        h('span', {}, h('b', { textContent: t.model }), ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
+        ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) })))))
+    $('mode-card').append(orch
+      ? h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Who does what' }), h('p', { className: 'sub', textContent: 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' }),
+          pickTable([['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']]))
+      : h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Which models answer' }), h('p', { className: 'sub', textContent: 'None picked: the whole list, in order.' }), pickTable([['session', 'Answers', 'answering']])))
+  }
   $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: normal & helpers'
   $('nav-mode').textContent = orch ? 'Mode & workers' : 'Mode & helpers'
   put($('mt-fail'), ...rows('If one fails', 'Give up', 'Stalled', 'New message'))

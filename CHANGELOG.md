@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.240 (2026-12-18)
+
+- **Settings page, part 4**: step 4 has a switch per model for who does what (orchestrator and worker, or the
+  models that answer in manual mode), the picked ones first; each setup step ends with Back and Next.
+
 ## 0.1.239 (2026-12-18)
 
 - **Settings page, part 3: the Models list in words.** The narrow icon columns are named (Tools, Thinks, Sees,
