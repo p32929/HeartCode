@@ -2,6 +2,44 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.242 (2026-12-19)
+
+- **README**: the settings walkthrough follows the new page (the five setup steps, then the groups), with new
+  screenshots of each step and of search (in docs/screenshots; provider addresses and local paths blurred).
+
+## 0.1.241 (2026-12-18)
+
+- **Settings page**: a page with one card (Behavior…) uses the whole width, like every other page.
+
+## 0.1.240 (2026-12-18)
+
+- **Settings page, part 4**: step 4 has a switch per model for who does what (orchestrator and worker, or the
+  models that answer in manual mode), the picked ones first; each setup step ends with Back and Next.
+
+## 0.1.239 (2026-12-18)
+
+- **Settings page, part 3: the Models list in words.** The narrow icon columns are named (Tools, Thinks, Sees,
+  and the LMArena ranks Code, Web, Vision), and clicking a model opens its details beside the list: whether it
+  works and how fast, context, what it can do, price, ranks, track record, its role in this folder (or its helper
+  jobs), where its info comes from, and its actions (test, a raw request, edit, make it #1, remove).
+
+## 0.1.238 (2026-12-18)
+
+- **Settings page, part 2**: Providers & CLIs is about providers only (switch, URL and key, refetch, edit, models
+  they don't list); picking models is step 2's: Models' "+ Add models" opens your providers' models there, with
+  model search, free only, sort by price and "Update model info" (models.dev). The setup steps get a tick when
+  done; a "Needs attention" line shows failed tests, providers that can't list their models, or a missing step;
+  a search box on every page (or press /) finds any setting, provider or model and jumps to it.
+
+## 0.1.237 (2026-12-18)
+
+- **Settings page, rebuilt in the order you set things up** (part 1): the sidebar is the 5 setup steps, numbered
+  (1 Providers & CLIs, 2 Models, 3 Test the models, 4 Mode & workers or helpers, 5 Permissions), then the rest
+  grouped by what it's for. General is split into Permissions, Behavior, Appearance, Web search & browser and Voice
+  input; Advanced into Logs, Import, export & move and Settings files. The Models page's unlabeled bar is gone:
+  mode, orchestrator and workers (or helpers) are on step 4, the tests and their wait on step 3, and what happens
+  when a model fails on Models, each with its name and what it does. Old links (#general) still open their page.
+
 ## 0.1.236 (2026-12-17)
 
 - **/rewind in a long session is quick again** (0.1.235 made it read the whole log first): from the pick to a working

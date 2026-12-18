@@ -33,7 +33,7 @@ has none, so there's nothing for anyone to poison.
   down.
 5. It remembers how each model does in real work (tasks finished; handed over, reviews that said
   no, broken replies). A model that keeps doing well comes first when HeartCode picks by ranking; one
-  that fails most of its work goes last and doesn't start a message while another can (*Settings →
+  that fails most of its work goes last and doesn't start a message while another can (*Models → When a model fails →
   Learn from each model's track record*; the Models list shows each one's record on hover).
 6. Models are told to say when they're stuck, and believed: first a different approach, then a
   second opinion from another of your models, then the next model takes over (not another version
@@ -141,79 +141,95 @@ Type `/settings`. The page opens in your browser. It's served to this machine on
 runs over SSH, its link uses the address you reached the server at, so it opens on your own
 computer. Only that link works: it has a secret key. A running HeartCode picks up your changes right away.
 
-<img width="1920" height="1083" alt="Image" src="https://github.com/user-attachments/assets/b51c5884-1da3-4fc9-9a0c-de119d8bb15e" />
+The sidebar starts with the five setup steps, in order (each gets a ✓ when it's done, and each page ends
+with **Next**), then the rest, grouped by what it's for. A search box on every page (or press `/`) finds
+any setting, provider or model and jumps to it; a *Needs attention* line says what's broken (a failed test,
+a provider that can't list its models).
 
-### 4. Add your providers and pick their models
+<img width="1440" alt="The settings page: search finds any setting, provider or model" src="docs/screenshots/settings-search.webp" />
 
-On **Models → Providers**:
+### 4. Step 1: add your providers
 
-1. **+ Add a provider**: its name, base URL and API key. A preset fills in the URL.
-   Coding CLIs on this machine (Claude Code, CCode, Codex, opencode, Kilo Code, SparrowCodes, GitHub
-   Copilot, Cursor, Antigravity, Kiro, CodeBuddy, Qoder, Mistral Vibe, and the free ones: free-code,
-   Neuron, Omi and Clixad): **+ Add CLIs**, tick the ones you want, **Add**. One that isn't installed
-   installs from there (npm or uv first); no key, each uses its own sign-in. Its models are listed, marked
-   free or paid as the CLI says, and tested like any provider's, and a message answered by one is worked
-   on by that CLI with its own tools and your MCP servers, its steps shown in HeartCode. Clixad runs as
-   [Clixad-pow](https://github.com/p32929/Clixad-pow), a fork with a headless mode
-   (`npm install -g https://github.com/p32929/Clixad-pow/archive/refs/heads/main.tar.gz`, then
-   `clixad-pow login`).
-2. **Pick models.** I take all of them: tick the box at the top (*select every model shown*), then
-   **Add N to the list**. Or click a model to add just that one.
-3. Do the same for every provider you have.
+On **Providers & CLIs**, **+ Add a provider**: its name, base URL and API key. A preset fills in the URL.
+Each provider has a switch (off: its models are skipped, nothing is deleted), **Refetch** (its model list
+again), **Edit** (URL, key, delete) and a box for models it has but doesn't list.
 
-### 5. Update model info
+Coding CLIs on this machine (Claude Code, CCode, Codex, opencode, Kilo Code, SparrowCodes, GitHub
+Copilot, Cursor, Antigravity, Kiro, CodeBuddy, Qoder, Mistral Vibe, and the free ones: free-code,
+Neuron, Omi and Clixad): **+ Add CLIs**, tick the ones you want, **Add**. One that isn't installed
+installs from there (npm or uv first); no key, each uses its own sign-in. Its models are listed, marked
+free or paid as the CLI says, and tested like any provider's, and a message answered by one is worked
+on by that CLI with its own tools and your MCP servers, its steps shown in HeartCode. Clixad runs as
+[Clixad-pow](https://github.com/p32929/Clixad-pow), a fork with a headless mode
+(`npm install -g https://github.com/p32929/Clixad-pow/archive/refs/heads/main.tar.gz`, then
+`clixad-pow login`).
 
-On **Models → List**, click **Update model info**. It fetches what each model can do and costs
-(from [models.dev](https://models.dev)) and its places in LMArena's public rankings for coding, web
-apps and vision. The rankings become columns you can sort by (step 9).
+<img width="1440" alt="Step 1: Providers & CLIs" src="docs/screenshots/settings-1-providers.webp" />
 
-### 6. Test all
+### 5. Step 2: pick their models
 
-Click **Test all**. It sends each model a short message and shows in the *Works?* column which ones
-answer, and how fast. The providers are tested side by side, one model at a time from each: models
-named "auto" first, then those named "free", then the rest, each A to Z.
+On **Models**, **+ Add models** opens every model of your providers: search them, show only the free
+ones, sort by price, and click a model to add it to the end of your list (or tick several). I take all of
+them: tick the box at the top (*select every model shown*), then **Add N to the list**.
+
+Then **Update model info**: it fetches what each model can do and costs (from [models.dev](https://models.dev))
+and its places in LMArena's public rankings for coding, web apps and vision, as columns you can sort by.
+Click a model to see everything about it beside the list (whether it works and how fast, context, what it
+can do, price, ranks, its track record, its role) and its actions.
+
+<img width="1440" alt="Step 2: Models, with a model's details" src="docs/screenshots/settings-2-models.webp" />
+
+### 6. Step 3: test them
+
+On **Test the models**, **Test all** sends each model a short message and a tool to call, and shows which
+ones answer, and how fast (the *Works?* column on Models). The providers are tested side by side, one model
+at a time from each: models named "auto" first, then those named "free", then the rest, each A to Z.
+**Tests wait** is how long each model gets to answer the test.
 
 Why: most providers have free and paid models side by side, and not every model they list works
 for your key. The test shows which ones really answer for you. (A paid model charges for its few
-tokens.)
+tokens.) A model that fails isn't taken out: it only moves later.
 
-The three time limits next to the buttons are already set the way I use them:
+<img width="1440" alt="Step 3: Test the models" src="docs/screenshots/settings-3-tests.webp" />
+
+With many models this takes a while. When it's done, a message says how many work. Then, on **Models**:
+
+1. In the filters above the list, set *Result* to **✓ Works**: only the models that answered show.
+2. Click the **Code** column header: the models best placed in LMArena's coding ranking come first. #1 is
+   the one HeartCode uses first, so the best coder answers, and the next ones take over when it fails.
+3. **Use only these N**: HeartCode uses just these models, in the order shown. The others stay under their
+   providers, and the sort and filter stay as they are for next time.
+
+*When a model fails* (on Models) is already set the way I use it:
 
 | Setting | Default | What it does |
 |---|---|---|
 | **Give up** | 45 s | How long a model gets to start answering (its first word, thought or tool call). Nothing by then: it counts as failed and the next model takes over. |
 | **Stalled** | 60 s | How long a reply may go quiet once it has started. A model that keeps sending is never cut off; one silent for this long is asked again, or another takes over. |
-| **Tests wait** | 60 s | Only for the Test buttons: how long each model gets to answer the test message. No answer by then shows as *no answer*. |
 
-Give up and Stalled apply to real work too. They're kept consistent: Stalled and Tests wait are
-never shorter than Give up. Change one so they would clash and the other moves with it (the page
-says so). Hover any setting for what it does.
+### 7. Step 4: the mode, and who does what
 
-### 7. Wait for every test to finish
+On **Mode**, for the folder HeartCode was opened in: **orchestrator** (one model plans and checks, and each
+job goes to the best worker for it) or **manual** (your models answer themselves, in turn). Then a switch per
+model: **Orchestrator** and **Worker** (none picked: HeartCode picks the best of yours), or, in manual mode,
+the models that answer. The terminal's `/mode` and `/workers` change the same.
 
-With many models this takes a while. When it's done, a message says how many work.
+<img width="1440" alt="Step 4: Mode, orchestrator and workers" src="docs/screenshots/settings-4-mode.webp" />
 
-### 8. Keep only the ones that work
+### 8. Step 5: permissions
 
-In the filters above the list, set *Result* to **✓ Works**. Only the models that answered show.
+On **Permissions**: what HeartCode may do without asking first (everything, edits only, or ask first), then a
+switch per kind of action (edits, read-only commands, other commands, web, MCP tools, writing outside the
+project), and whether the model may set HeartCode itself up when you ask it to (it never sees API keys).
 
-### 9. Sort by coding
+<img width="1440" alt="Step 5: Permissions" src="docs/screenshots/settings-5-permissions.webp" />
 
-Click the **`</>`** column header (*Coding*): the 9th header counting from *#*, right after the
-wrench, bulb and image icons, before the globe and eye. The models best placed in LMArena's coding ranking come first. #1 is
-the one HeartCode uses first, so the best coder answers, and the next ones take over when it fails.
-
-### 10. Save
-
-Click **Use only these N**. HeartCode uses just these models, in the order shown. The others stay
-under Providers, and the sort and filter stay as they are for next time.
-
-### 11. Back to HeartCode
+### 9. Back to HeartCode
 
 Go back to the terminal. While the settings page is on, HeartCode shows a dialog and waits.
 **Turn off** is selected: press Enter to stop the settings page. Your changes are already in.
 
-### 12. Start coding
+### 10. Start coding
 
 Ask it to read, change, run and fix things in your project, like any coding agent.
 
@@ -233,34 +249,34 @@ Ask it to read, change, run and fix things in your project, like any coding agen
 
 ## Taking your setup to another computer
 
-`/settings` → Advanced → **Import & export**: export your providers, model list, MCP servers, skills and
+`/settings` → **Import, export & move**: export your providers, model list, MCP servers, skills and
 prompt changes to a file (API keys only if you tick them), and import it on the other computer. It
 merges into what's there. CLIs that computer doesn't have come in switched off; switching one on
 installs it first.
 
 ## More on the settings page
 
-What's in the sidebar:
+After the setup steps, the sidebar is grouped by what each page is for:
 
-1. **Models**: *List* (the models HeartCode uses, in order) and *Providers* (where they come from).
-2. **General**: what it may do without asking, colors, thinking effort, voice input, web search,
-  and the *Status bar* (drag and drop what it shows). **Notifications**: a sound, a desktop notification, Telegram.
-3. **Skills**, **MCP servers** and **System prompt**: what HeartCode can do and what it's told.
-4. **Advanced**: *Logs* and *Files* (the rest of the settings, as files).
+1. **What the model can use**: *Web search & browser* (the engines it searches, in order, and the real
+   browser it opens pages in), *MCP servers* and *Skills*.
+2. **How HeartCode works**: *Behavior* (compacting, formatting after edits, language server checks, updates)
+   and *System prompt* (every text HeartCode sends the model; change any of them, or reset it).
+3. **How it looks and tells you**: *Appearance* (terminal colors, showing the thinking, the mouse, and the
+   design theme for UI work), *Status bar* (drag and drop what it shows), *Notifications* (a sound, a desktop
+   notification, Telegram) and *Voice input*.
+4. **Keep and move**: *Logs*, *Import, export & move* and *Settings files* (the rest of the settings, as files).
 
-On **Models → List**, also:
+On **Models**, also:
 
 1. **Drag rows** to fine-tune the order. **Clear sort** puts the list back in its own order; **Clear
   all** turns off the filters too.
 2. **Filter** by name, provider, test result, context, abilities or free.
-3. **Helpers**: the models #1 can hand parts of a task to. In the *Helper* column, switch a model on
-  and pick what it's good at: **UI & visuals**, **Code & logic**, **Big & hard**, **Quick & cheap**
-  (hover an icon to see what it covers). *Helpers* (at the top): **Automatic** picks them and their
-  jobs for you (again after **Update model info** or **Test all**), and a job goes to the fastest
-  helper that's good at it (from its test); if it can't do it, the best-ranked of the others takes
-  over. **My picks**: yours; **Update model info** also marks helpers, from the rankings and the tests
-  (added to yours: what you picked stays; a model whose test failed isn't marked). A job goes to the
-  best-ranked helper good at it.
+3. **Helpers** (manual mode): the models #1 can hand parts of a task to. In the *Helper* column, switch a model
+  on and pick what it's good at: **UI & visuals**, **Code & logic**, **Big & hard**, **Quick & cheap**
+  (hover an icon to see what it covers). On **Mode**, *Helpers*: **Automatic** picks them and their jobs for
+  you (again after **Update model info** or **Test all**), and a job goes to the fastest helper that's good
+  at it (from its test); if it can't do it, the best-ranked of the others takes over. **My picks**: yours.
 4. A model *not found* in models.dev: **Retry** looks it up again, or **Set up** tells HeartCode what
   it can do.
 
@@ -305,7 +321,7 @@ hands the looking to the first of your models that can.
 1. **Notifications**: a sound and/or a desktop notification on this computer, or a Telegram message,
   when a task finishes, fails or waits for you (each event on its own; *Try it* plays it). For Telegram, make a bot with
   [@BotFather](https://t.me/BotFather), paste its token, press Start in the bot; HeartCode finds your chat.
-2. **Advanced → Logs**: switch on only the kinds you need and read them there (by run, searched,
+2. **Logs**: switch on only the kinds you need and read them there (by run, searched,
   live). Logs older than 3 days are deleted.
 
 ## Thanks
