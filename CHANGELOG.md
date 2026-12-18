@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.241 (2026-12-18)
+
+- **Settings page**: a page with one card (Behavior…) uses the whole width, like every other page.
+
 ## 0.1.240 (2026-12-18)
 
 - **Settings page, part 4**: step 4 has a switch per model for who does what (orchestrator and worker, or the

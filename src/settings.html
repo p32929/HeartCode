@@ -924,6 +924,7 @@
   .settings-col { display: block; columns: 2; column-gap: 16px; }
   .settings-col > .card { break-inside: avoid; display: block; width: 100%; margin: 0 0 16px; }
   .settings-col > .card.wide { column-span: all; }
+  .settings-col:has(> .card:only-child) { columns: 1; } /* one card: the whole width */
   @media (max-width: 1280px) { .settings-col { columns: 1; } }
   /* Your models: a row's actions as icon buttons */
   .mtable li .acts .ib { width: 30px; height: 28px; padding: 0; justify-content: center; }
