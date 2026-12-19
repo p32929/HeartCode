@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.245 (2026-12-20)
+
+- **Settings page, one page per thing**: the sidebar is ten plain items, no groups: Providers, Models, Tests,
+  When a model fails, Mode & workers, Permissions, Tools (web search & browser, MCP servers, skills), Behavior
+  & prompt, Look & notifications (appearance, status bar, notifications, voice), Logs & data (logs, import &
+  export, settings files). Old links (#mcp, #statusbar…) open the page their part is on, scrolled to it.
+- **Models are picked on Providers only**: open a provider and its models show as a checkbox, the name, and
+  "+ Add" or "in your list" (and "custom" for one added by its name); tick some and **Add N to the list**, or
+  add a model by its name. Models' **+ Add models** goes there.
+- **No prices anywhere**: no Price column, no price in a model's details or info, no Free filter, no sort by price.
+
 ## 0.1.244 (2026-12-19)
 
 - **Fixed: Refetch (and Refetch all) failed for every provider** with "The path argument must be of type

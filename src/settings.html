@@ -83,6 +83,7 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  section.page.on + section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
   .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
   .pick-table .pt-h, .pick-table .pt-r { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, 110px); align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
   .pick-table .pt-h { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 12px; z-index: 1; }
@@ -104,7 +105,7 @@
   .hit-flash { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; transition: outline-color 1.2s; }
   .attn { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px solid color-mix(in srgb, var(--red, #f87171) 55%, transparent); background: color-mix(in srgb, var(--red, #f87171) 9%, transparent); border-radius: 12px; padding: 9px 14px; margin: 0 0 14px; font-size: 13px; }
   .attn b { color: var(--red, #f87171); } .attn a { color: var(--text); }
-  .catalog.prov-view .model-only, .catalog.prov-view section > .rows { display: none !important; }
+  .catalog .model-only#dev-all { display: none !important; }
   .m-add { margin-bottom: 16px; } .catalog .who .name { white-space: nowrap; } .m-add-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
   .m-add .catalog { border: 0; padding: 0; margin: 0; background: transparent; box-shadow: none; }
   #mode-card .setting, #t-card .setting, #mt-fail .setting { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -517,7 +518,7 @@
   .pill .again:hover:not(:disabled) { color: var(--text); }
   .pill.on { border-color: var(--accent); background: var(--accent-soft); }
   .pill.on .again { border-left-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 148px 52px 40px 46px 40px 46px 40px 50px 94px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
+  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 148px 52px 40px 46px 40px 46px 40px 50px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
   .mt-h button.mid, .mtable .mid { text-align: center; }
   @media (min-width: 861px) and (max-width: 1400px) { .mt-h, .mtable li { padding-left: 6px; padding-right: 6px; } .mt, .mt-h.mt-hpick { min-width: 1012px; } } /* a small laptop (1280): narrower rows */
   .mt-h > :nth-child(15), .mtable .try { padding-left: 12px; } /* Works?: a little room after the right-aligned price */
@@ -944,28 +945,16 @@
     <div class="brand"><span>♥</span> HeartCode <small>settings <span id="version"></span></small></div>
     <div class="update-note" id="update-note" hidden></div>
     <nav id="nav">
-      <div class="nav-label">Set up, in order</div>
-      <a href="#providers" data-page="providers"><span class="step" data-step="1">1</span> Providers &amp; CLIs <span class="count" data-count="n-providers"></span></a>
-      <a href="#models" data-page="models"><span class="step" data-step="2">2</span> Models <span class="count" id="n-mine"></span></a>
-      <a href="#tests" data-page="tests"><span class="step" data-step="3">3</span> Test the models <span class="count bad" id="n-testfail"></span></a>
-      <a href="#mode" data-page="mode"><span class="step" data-step="4">4</span> <span id="nav-mode">Mode &amp; workers</span></a>
-      <a href="#permissions" data-page="permissions"><span class="step" data-step="5">5</span> Permissions</a>
-      <div class="nav-label">What the model can use</div>
-      <a href="#web" data-page="web"><span class="ic">◎</span> Web search &amp; browser</a>
-      <a href="#mcp" data-page="mcp"><span class="ic">⧉</span> MCP servers <span class="count" id="n-mcp"></span></a>
-      <a href="#skills" data-page="skills"><span class="ic">✦</span> Skills <span class="count" id="n-skills"></span></a>
-      <div class="nav-label">How HeartCode works</div>
-      <a href="#behavior" data-page="behavior"><span class="ic">⚙</span> Behavior</a>
-      <a href="#prompts" data-page="prompts"><span class="ic">✎</span> System prompt</a>
-      <div class="nav-label">How it looks and tells you</div>
-      <a href="#appearance" data-page="appearance"><span class="ic">◐</span> Appearance</a>
-      <a href="#statusbar" data-page="statusbar"><span class="ic">▭</span> Status bar</a>
-      <a href="#notify" data-page="notify"><span class="ic">✉</span> Notifications</a>
-      <a href="#voice" data-page="voice"><span class="ic">🎙</span> Voice input</a>
-      <div class="nav-label">Keep and move</div>
-      <a href="#logging" data-page="logging"><span class="ic">▤</span> Logs <span class="count" id="n-failed"></span></a>
-      <a href="#move" data-page="move"><span class="ic">⇄</span> Import, export &amp; move</a>
-      <a href="#files" data-page="files"><span class="ic">▦</span> Settings files</a>
+      <a href="#providers" data-page="providers"><span class="ic">◫</span> Providers <span class="count" data-count="n-providers"></span></a>
+      <a href="#models" data-page="models"><span class="ic">☰</span> Models <span class="count" id="n-mine"></span></a>
+      <a href="#tests" data-page="tests"><span class="ic">▷</span> Tests <span class="count bad" id="n-testfail"></span></a>
+      <a href="#failing" data-page="failing"><span class="ic">⇄</span> When a model fails</a>
+      <a href="#mode" data-page="mode"><span class="ic">◇</span> <span id="nav-mode">Mode &amp; workers</span></a>
+      <a href="#permissions" data-page="permissions"><span class="ic">⛨</span> Permissions</a>
+      <a href="#tools" data-page="tools"><span class="ic">⧉</span> Tools <span class="count" id="n-mcp"></span></a>
+      <a href="#behavior" data-page="behavior"><span class="ic">⚙</span> Behavior &amp; prompt</a>
+      <a href="#look" data-page="look"><span class="ic">◐</span> Look &amp; notifications</a>
+      <a href="#data" data-page="data"><span class="ic">▤</span> Logs &amp; data <span class="count" id="n-failed"></span></a>
     </nav>
     <div class="using" id="using"></div>
   </aside>
@@ -977,27 +966,27 @@
     <!-- Providers & models -->
     <section class="page" id="page-providers">
       <div class="head">
-        <div><h1>Providers &amp; CLIs</h1><p class="lead" id="p-lead">Step 1: where models come from. Add an API (its URL and key), or use a coding CLI on this computer (Claude Code, Codex…). Turn one off to skip its models without losing them.</p></div>
+        <div><h1>Providers &amp; CLIs</h1><p class="lead" id="p-lead">Where models come from: an API (its URL and key), or a coding CLI on this computer (Claude Code, Codex…). Open a provider to tick the models you want and add them to your list, or add one by its name. Turn one off to skip its models without losing them.</p></div>
         <div class="head-actions"><button id="p-mine" type="button"></button><button id="cli-open" type="button" title="Claude Code, Codex, opencode, Copilot, Cursor… on this machine">+ Add CLIs</button><button class="primary" id="p-open">+ Add a provider</button></div>
       </div>
       <div class="steps" id="steps"></div>
       <div class="work" id="p-work" hidden>
         <div class="card catalog">
           <div class="cat-top">
-            <input type="checkbox" id="pick-shown" class="model-only" aria-label="select every model shown">
+            <input type="checkbox" id="pick-shown" aria-label="select every model shown">
             <input type="search" id="m-search" placeholder="Search all models…">
-            <label class="free-only model-only" title="only the models their provider lists at $0 (a provider whose list has no prices can't say)"><input type="checkbox" id="free-only">Free only</label>
+            <input type="checkbox" id="free-only" hidden>
             <label class="free-only" title="only the providers that are on (their switch): the ones off are hidden"><input type="checkbox" id="on-only">On only</label>
             <select id="m-kind" aria-label="which providers to show" title="all of them, only the API providers, or only the coding CLIs"><option value="all">All</option><option value="api">Providers only</option><option value="cli">CLIs only</option></select>
-            <select id="m-sort" class="model-only" aria-label="sort the models"><option value="name">Sort by name</option><option value="price">Sort by price (free first)</option></select>
-            <button class="small ghost model-only" id="fold-all" type="button">Collapse all</button>
+            <select id="m-sort" hidden aria-label="sort the models"><option value="name">Sort by name</option></select>
+            <button class="small ghost" id="fold-all" type="button">Collapse all</button>
             <button class="small" id="refetch-all" type="button" title="ask every provider that's on for its model list again, side by side (one with its list switched off isn't asked)">Refetch all</button>
             <button class="small ghost" id="on-all" type="button" title="switch every provider on or off (off: kept, but HeartCode skips its models)"></button>
             <button class="small model-only" id="dev-all" type="button" title="ask models.dev what each listed model can do: tool calls, context, thinking, images, price">Update model info</button>
           </div>
           <div class="job-slot" data-where="catalog"></div>
           <div class="cat-list" id="p-list"></div>
-          <div class="picks model-only" id="picks" hidden></div>
+          <div class="picks" id="picks" hidden></div>
         </div>
       </div>
     </section>
@@ -1005,12 +994,13 @@
     <!-- Your models: all at once, sortable -->
     <section class="page" id="page-models">
       <div class="head"><div><h1>Models</h1><p class="lead" id="mt-lead"></p></div><div class="mt-actions" id="mt-actions"></div></div>
-      <div class="card m-add" id="m-add" hidden>
-        <div class="m-add-h"><div><h2 style="margin:0">Add models from your providers</h2><p class="sub" style="margin:4px 0 0">Click a model to add it to the end of your list, or tick several. Open a provider to see its models.</p></div><button class="small ghost" id="m-add-close" type="button">Close</button></div>
-        <div id="m-add-slot"></div>
-      </div>
       <div class="card mt-card" id="mt"></div>
-      <div class="settings-col" style="margin-top:16px">
+    </section>
+
+    <!-- Notifications -->
+    <section class="page" id="page-failing">
+      <div class="head"><div><h1>When a model fails</h1><p class="lead">What happens when the model answering errors, doesn't answer in time, or is rate-limited, and the defaults every model gets.</p></div></div>
+      <div class="settings-col">
         <div class="card">
           <h2>For every model</h2>
           <div class="setting">
@@ -1030,14 +1020,12 @@
         </div>
       </div>
     </section>
-
-    <!-- Notifications -->
     <section class="page" id="page-tests">
-      <div class="head"><div><h1>Test the models</h1><p class="lead">Step 3: each model gets a short message and a tool to call (models said to see images also get a two-colors test), to show it really answers, and how fast. A model that fails isn't taken out of your list: it only moves later.</p></div></div>
+      <div class="head"><div><h1>Test the models</h1><p class="lead">Each model gets a short message and a tool to call (models said to see images also get a two-colors test), to show it really answers, and how fast. A model that fails isn't taken out of your list: it only moves later.</p></div></div>
       <div class="card" id="t-card"></div>
     </section>
     <section class="page" id="page-mode">
-      <div class="head"><div><h1 id="mode-title">Mode &amp; workers</h1><p class="lead" id="mode-lead">Step 4: how HeartCode works on a task, and which of your models do which jobs.</p></div></div>
+      <div class="head"><div><h1 id="mode-title">Mode &amp; workers</h1><p class="lead" id="mode-lead">How HeartCode works on a task, and which of your models do which jobs.</p></div></div>
       <div class="card" id="mode-card"></div>
     </section>
     <section class="page" id="page-notify">
@@ -1100,7 +1088,7 @@
 
     <!-- General: one column, a card per topic, every setting saved as it changes -->
     <section class="page" id="page-permissions">
-      <div class="head"><div><h1>Permissions</h1><p class="lead">Step 5: what HeartCode may do without asking first. Every change saves on its own, and a running HeartCode picks it up at once.</p></div></div>
+      <div class="head"><div><h1>Permissions</h1><p class="lead">What HeartCode may do without asking first. Every change saves on its own, and a running HeartCode picks it up at once.</p></div></div>
       <div class="settings-col">
         <div class="card">
           <h2>Permissions</h2>
@@ -1235,7 +1223,7 @@
     </section>
 
     <!-- Skills -->
-    <section class="page" id="page-skills">
+    <section class="page" id="page-skills"><span id="n-skills" hidden></span>
       <div id="g-caps-skills" class="caps-inline"></div>
       <div class="head"><div><h1>Skills</h1><p class="lead">Ready-made prompts, typed as <span class="mono">/skill:name</span>, or used by the model when it fits.</p></div><div class="head-actions"><button id="k-import">Import from other tools</button><button class="primary" id="k-new">+ New skill</button></div></div>
       <div class="k-install" id="k-install-card" title="A GitHub repo (owner/repo or its link) or a link to a SKILL.md. Same as /install_skill in HeartCode; installed for every project.">
@@ -1499,7 +1487,7 @@ const tile = (name, tone, big = false) => {
   return t
 }
 // each part of the page: its icon and its color (the sidebar, the page's title)
-const PART = { models: ['list', 'blue'], providers: ['server', 'blue'], tests: ['play', 'green'], mode: ['cpu', 'violet'], permissions: ['shield', 'green'], web: ['globe', 'teal'], behavior: ['sliders', 'slate'], appearance: ['palette', 'pink'], voice: ['mic', 'amber'], statusbar: ['layout', 'slate'], notify: ['bell', 'amber'], skills: ['sparkles', 'violet'], mcp: ['plug', 'teal'], prompts: ['message', 'pink'], logging: ['wrench', 'gray'], move: ['swap', 'gray'], files: ['folder', 'gray'] }
+const PART = { failing: ['swap', 'amber'], tools: ['tool', 'teal'], look: ['palette', 'pink'], data: ['folder', 'gray'], models: ['list', 'blue'], providers: ['server', 'blue'], tests: ['play', 'green'], mode: ['cpu', 'violet'], permissions: ['shield', 'green'], web: ['globe', 'teal'], behavior: ['sliders', 'slate'], appearance: ['palette', 'pink'], voice: ['mic', 'amber'], statusbar: ['layout', 'slate'], notify: ['bell', 'amber'], skills: ['sparkles', 'violet'], mcp: ['plug', 'teal'], prompts: ['message', 'pink'], logging: ['wrench', 'gray'], move: ['swap', 'gray'], files: ['folder', 'gray'] }
 // a button's icon, by what it says: [words it starts with, icon, kind (its color)]
 const BUTTON_ICONS = [
   [/^save|^keep only/i, 'save', 'k-save'], [/^\+|^add|^new /i, 'plus', 'k-add'], [/^install/i, 'download', 'k-save'], [/^import/i, 'download', 'k-info'],
@@ -1705,29 +1693,24 @@ addEventListener('scroll', drawVirtual, { capture: true, passive: true }) // the
 addEventListener('resize', drawVirtual)
 
 // pages: one at a time, from the address (#providers…)
-const PAGES = ['providers', 'models', 'tests', 'mode', 'permissions', 'web', 'mcp', 'skills', 'behavior', 'prompts', 'appearance', 'statusbar', 'notify', 'voice', 'logging', 'move', 'files']
+const GROUPS = { providers: ['providers'], models: ['models'], tests: ['tests'], failing: ['failing'], mode: ['mode'], permissions: ['permissions'], tools: ['web', 'mcp', 'skills'], behavior: ['behavior', 'prompts'], look: ['appearance', 'statusbar', 'notify', 'voice'], data: ['logging', 'move', 'files'] }
+const PAGES = Object.values(GROUPS).flat() // every section
+const groupOf = (sec) => Object.keys(GROUPS).find((g) => GROUPS[g].includes(sec))
 const MOVED = { general: 'permissions' } // older links
-const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return PAGES.includes(h) ? h : 'providers' }
-const STEP_PAGES = ['providers', 'models', 'tests', 'mode', 'permissions']
-function stepBar() {
-  for (const el of document.querySelectorAll('.nextbar')) el.remove()
-  const i = STEP_PAGES.indexOf(page())
-  if (i < 0) return
-  const name = (k) => document.querySelector(`nav a[data-page="${k}"]`)?.textContent.replace(/\s*\d+( failed)?\s*$/, '').replace(/^[\d✓]\s*/, '').trim()
-  $('page-' + page()).append(h('div', { className: 'nextbar' },
-    i > 0 ? h('button', { type: 'button', onclick: () => (location.hash = STEP_PAGES[i - 1]), className: 'small', textContent: `← ${i}. ${name(STEP_PAGES[i - 1])}` }) : h('span'),
-    h('span', { className: 'muted', textContent: `Step ${i + 1} of ${STEP_PAGES.length}` }),
-    i < STEP_PAGES.length - 1 ? h('button', { type: 'button', onclick: () => (location.hash = STEP_PAGES[i + 1]), className: 'small primary', textContent: `Next: ${i + 2}. ${name(STEP_PAGES[i + 1])} →` }) : h('span', { className: 'muted', textContent: '✓ Set up. The rest is optional.' })))
-}
+// the sidebar item shown: from the address (#tools, or a part of a page: #mcp, #statusbar…)
+const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return GROUPS[h] ? h : groupOf(h) ?? 'providers' }
+const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return !GROUPS[h] && groupOf(h) ? h : null }
+const stepBar = () => {}
 function showPage() {
-  for (const p of PAGES) $('page-' + p).classList.toggle('on', p === page())
-  $('page-' + page()).querySelector('.head').after(document.querySelector('.job-slot[data-where="page"]')) // what's loading: under this page's title
+  for (const p of PAGES) $('page-' + p).classList.toggle('on', GROUPS[page()].includes(p))
+  $('page-' + GROUPS[page()][0]).querySelector('.head').after(document.querySelector('.job-slot[data-where="page"]')) // what's loading: under this page's title
   for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.dataset.page === page())
   for (const a of document.querySelectorAll('.subtabs a')) a.classList.toggle('on', a.dataset.tab === page())
   if (S) drawUsing(S)
   stepBar()
-  if (page() === 'logging') drawDisk()
+  if (page() === 'data') drawDisk()
   scrollTo(0, 0)
+  if (partAsked()) setTimeout(() => $('page-' + partAsked()).scrollIntoView({ block: 'start' }), 0) // #mcp: the Tools page, at MCP servers
   fillHeight()
   drawVirtual() // the lists on the page now shown
   document.querySelector('nav a.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }) // on a phone the pages scroll sideways
@@ -1735,18 +1718,7 @@ function showPage() {
 addEventListener('hashchange', showPage)
 // the catalog of the providers' models: on Providers it's the providers (their switches, URLs, keys,
 // model names they don't list); on Models, "+ Add models" opens it there to pick models from
-let ADDING = false
-function placeCatalog() {
-  const cat = document.querySelector('.catalog')
-  const onModels = page() === 'models' && ADDING
-  $('m-add').hidden = !onModels
-  ;(onModels ? $('m-add-slot') : $('p-work')).append(cat)
-  cat.classList.toggle('prov-view', !onModels)
-  if (S) drawProviders?.(S)
-}
-$('m-add-close').onclick = () => ((ADDING = false), placeCatalog())
-addEventListener('hashchange', placeCatalog)
-addEventListener('DOMContentLoaded', placeCatalog)
+const placeCatalog = () => {} // the providers' models are picked on Providers only
 // A sidebar item with several pages (data-tabs): a tab bar on top of each of them. Each page keeps
 // its own address (#providers, #statusbar, #files…), so links to one still open it.
 const TAB_NAMES = { models: 'List', providers: 'Providers', general: 'Settings', statusbar: 'Status bar', logging: 'Logs', files: 'Files', move: 'Import & export' }
@@ -2582,7 +2554,7 @@ function drawProviders(s) {
   // your list, at the top: how many, and the way to its page
   const shown = shownOrder()
   $('p-mine').hidden = !shown.length
-  $('p-mine').textContent = `Next: 2. Models (${shown.length}) →`
+  $('p-mine').textContent = `Next: Models (${shown.length}) →`
   $('p-mine').title = shown.length ? `HeartCode uses ${shown[0].provider} · ${shown[0].model}. Open Models: the order, and what happens when one fails` : ''
   for (const el of document.querySelectorAll('[data-count="n-providers"]')) el.textContent = s.providers.length || ''
   // each provider's models: asked for once (its list switched off: never; switched on again: now)
@@ -2600,7 +2572,7 @@ function drawProviders(s) {
   markCatalog(s)
   applyFolds()
   drawPicks(view)
-  $('m-search').placeholder = $('m-add').hidden ? 'Search providers…' : `Search ${Object.values(MODELS).reduce((n, m) => n + (m.list?.length ?? 0), 0) || 'all'} models of your providers…`
+  $('m-search').placeholder = `Search providers and their ${Object.values(MODELS).reduce((n, m) => n + (m.list?.length ?? 0), 0) || ''} models…`.replace('  ', ' ')
   fillHeight()
 }
 // Your models: pick one up (anywhere on it with a mouse, by its ⋮⋮ on a touch screen) and the
@@ -2739,7 +2711,7 @@ function canCell(d, mine) {
   if (mine?.tested) d = { tested: mine.tested }
   const k = d?.known
   const can = d?.tested?.source === 'assumed' ? 'not in models.dev' : d?.tested ? testedText(d.tested) : k ? testedText({ mode: k.tools ? 'tools' : '', context: k.context, thinking: k.thinking, vision: k.images }) : d ? 'not in models.dev' : ''
-  const text = [can, priceText(price)].filter(Boolean).join(' · ')
+  const text = [can].filter(Boolean).join(' · ') // no prices: they mislead
   return text ? h('span', { className: 'can', textContent: text }) : null
 }
 // every model added to a provider by name forgotten; the ones in your list leave it too
@@ -2835,8 +2807,8 @@ function buildCatalog(view, s) {
   }
   put(list, view.map(({ p, m, ids, own }) => h('section', { 'data-provider': p.name, className: p.off ? 'off' : '' },
     h('div', { className: 'prov-h', 'data-act': 'fold' },
-      h('button', { className: 'fold model-only', type: 'button', textContent: '▾', 'aria-label': `fold ${p.name}`, 'aria-expanded': 'true', 'data-act': 'fold' }),
-      h('input', { type: 'checkbox', className: 'pick-all model-only', 'aria-label': `select ${p.name}`, title: ids.length ? `select all of ${p.name}'s models shown (or none)` : `select ${p.name}, to load its models` }),
+      h('button', { className: 'fold', type: 'button', textContent: '▾', 'aria-label': `fold ${p.name}`, 'aria-expanded': 'true', 'data-act': 'fold' }),
+      h('input', { type: 'checkbox', className: 'pick-all', 'aria-label': `select ${p.name}`, title: ids.length ? `select all of ${p.name}'s models shown (or none)` : `select ${p.name}, to load its models` }),
       h('label', { className: 'sw', title: p.off ? `switched off: HeartCode skips ${p.name}'s models. Switch it on` : `switch ${p.name} off: HeartCode skips its models (nothing is deleted)` },
         h('input', { type: 'checkbox', className: 'p-on', checked: !p.off, 'aria-label': `${p.name} on` }), h('i')),
       h('div', { className: 'who' },
@@ -2847,19 +2819,16 @@ function buildCatalog(view, s) {
         h('span', { className: 'tag inlist', hidden: true }),
         h('span', { className: 'meta mono', textContent: p.baseUrl, title: `${p.baseUrl} · key ${p.key || 'none'}` })),
       h('form', { className: 'by-name' },
-        h('input', { type: 'text', name: 'name', placeholder: 'unlisted models, by name', 'aria-label': `add models to ${p.name} by their names`, title: `a model's exact name, or several separated by commas: added to ${p.name} (not to the list: click one to put it there), also ones ${p.name} doesn't list` }),
-        h('button', { className: 'small', textContent: 'Add' })),
+        h('input', { type: 'text', name: 'name', placeholder: 'add a model by its name', 'aria-label': `add models to ${p.name} by their names`, title: `a model's exact name, or several separated by commas: added to ${p.name} (not to the list: click one to put it there), also ones ${p.name} doesn't list` }),
+        h('button', { className: 'small', textContent: '+ Add custom' })),
       m.off || m.loading ? null : h('button', { className: 'small', type: 'button', textContent: 'Refetch', title: `ask ${p.name} for its model list again`, 'data-act': 'refetch' }),
       h('button', { className: 'small', type: 'button', textContent: 'Edit', title: 'its address and key, its model list, delete it', 'data-act': 'edit' })),
     ids.length ? h('div', { className: 'rows' }, ids.map((id) => h('div', { className: 'mwrap', 'data-model': id },
       h('input', { type: 'checkbox', className: 'pick', 'aria-label': `select ${id}` }),
       h('button', { className: 'mrow', type: 'button', 'data-act': 'toggle' },
-        h('span', { className: 'id', title: id }, id, canCell(m.details?.[id], S.order[placeOf(p.name, id)])),
-        isFree(m.details?.[id]) ? h('span', { className: 'tag ok', textContent: 'free', title: `${p.name}'s model list says $0` }) : null,
-        m.details?.[id]?.paid ? h('span', { className: 'tag', textContent: 'paid', title: `${p.name} says this model costs: credits, or a paid plan` }) : null,
-        own.has(id) ? h('span', { className: 'tag', textContent: 'not in its list' }) : p.added.includes(id) ? h('span', { className: 'tag', textContent: 'added by name' }) : null,
+        h('span', { className: 'id', title: id }, id),
+        own.has(id) || p.added.includes(id) ? h('span', { className: 'tag', textContent: 'custom', title: 'added by its name (not in the provider\'s own list)' }) : null,
         h('span', { className: 'tail' })),
-      h('button', { className: 'small try', type: 'button', textContent: 'Test', title: `send ${id} "Hello" and see what was sent and what came back`, 'data-act': 'test' }),
       p.added.includes(id) ? h('button', { className: 'forget', type: 'button', textContent: '✕', title: 'forget this model', 'aria-label': `forget ${id}`, 'data-act': 'forget' }) : null))) : null,
     m.error ? h('div', { className: 'cat-note', style: 'color:var(--err)' }, `can't list its models: ${shortError(m.error)} `, h('button', { className: 'small', type: 'button', textContent: 'Try again', 'data-act': 'reload' }), h('div', { className: 'muted', style: 'margin-top:4px', textContent: 'Or add a model by its name, in the box above.' })) : null,
     m.off && !ids.length ? h('div', { className: 'cat-note', textContent: 'Its list is off: add a model by its name, in the box above.' }) : null,
@@ -3151,8 +3120,7 @@ function filterBarOf(order, counts = {}) {
       h('span', { className: 'f-togs' },
         toggle('tools', 'Tools', 'only models that call tools', 'wrench'),
         toggle('thinking', 'Thinking', 'only models that think', 'bulb'),
-        toggle('images', 'Images', 'only models that see images', 'image'),
-        toggle('free', 'Free', 'only models that cost nothing, in and out', 'tag')))
+        toggle('images', 'Images', 'only models that see images', 'image')))
   }
   const bar = filterBar
   const focused = (el) => document.activeElement === el
@@ -3235,7 +3203,7 @@ function drawMine(s) {
   }
 
   // --- the page's header: how a model is picked (left), what's known about the models (right) ---
-  $('mt-lead').textContent = 'Step 2: the models HeartCode uses, from your providers, in order: #1 answers; when a model fails, the next takes over (the best-ranked one not tried yet).'
+  $('mt-lead').textContent = 'The models HeartCode uses, in order: #1 answers; when a model fails, the next takes over (the best-ranked one not tried yet).'
   const busy = locked()
   $('mt-actions').inert = false // Save list works at any time; the rest wait while something runs (below)
   // who chooses the helpers: HeartCode (from the tests and the rankings, again when those change) or you
@@ -3246,9 +3214,9 @@ function drawMine(s) {
   put($('mt-actions'),
     ((why) => h('span', { title: why ?? '' }, h('button', { className: 'small', textContent: 'Order providers', disabled: Boolean(why), title: why ? '' : 'drag the providers into order; the Provider column sorts by it', onclick: openRanking })))( // disabled: why, on a span (a disabled button shows no tooltip in every browser)
       !order.some((t) => t.provider !== order[0]?.provider) ? 'All the models are from one provider: nothing to order' : null),
-    h('button', { className: 'small primary', textContent: '+ Add models', title: 'pick models from your providers to add to the list', onclick: () => ((ADDING = true), placeCatalog(), $('m-add').scrollIntoView({ block: 'start' })) }),
+    h('button', { className: 'small primary', textContent: '+ Add models', title: 'on Providers: open a provider\'s models, tick them, add them', onclick: () => (location.hash = 'providers') }),
     h('button', { className: 'small', textContent: 'Update model info', disabled: !order.length, title: `what each model can do (context, tools, thinking, images, price) from models.dev, and its places in LMArena's public rankings (coding, web apps, vision${S.rankings ? `; rankings from ${new Date(S.rankings.fetched).toLocaleDateString()}` : ''})${sourceTip()}`, onclick: () => lookUp() }),
-    filtered ? h('button', { className: 'small', textContent: `Test ${n(shown.length)}`, disabled: testingAll || !shown.length, title: 'send the models shown a short message to see which really answer, and how fast (all of them: step 3)', onclick: () => tryAll(shown) }) : null,
+    filtered ? h('button', { className: 'small', textContent: `Test ${n(shown.length)}`, disabled: testingAll || !shown.length, title: 'send the models shown a short message to see which really answer, and how fast (all of them: Tests)', onclick: () => tryAll(shown) }) : null,
     // always there: the list as it's shown (sorted, filtered), saved whenever
     h('button', { className: 'small primary' + (drift ? ' attn' : ''), textContent: filtered ? `Use only these ${n(view.length)}` : drift ? 'Save this order' : 'Save list', disabled: !view.length, title: (drift ? `The order shown isn't the one HeartCode uses: its #1 is ${order[0].model}, here at row ${view.indexOf(order[0]) + 1} (sorted ${dirText(SORT[0].key, SORT[0].dir)}). ` : '') + (filtered ? `HeartCode uses only these ${n(view.length)}, in the order shown (the others stay under Providers)` : 'save the list as shown: HeartCode uses them in this order (#1 first)'), onclick: saveList }))
   for (const b of $('mt-actions').children) if (!b.classList.contains('primary')) b.inert = busy // all but Save list wait while something runs
@@ -3355,7 +3323,7 @@ function drawMine(s) {
           h('button', { className: 'small ghost', textContent: 'Invert', title: "select the ones shown that aren't selected, unselect the ones that are", onclick: () => (view.forEach((t) => (PICKED.has(keyOf(t)) ? PICKED.delete(keyOf(t)) : PICKED.add(keyOf(t)))), (lastPicked = null), drawMine(S)) }),
           h('button', { className: 'small ghost', textContent: 'Select none', onclick: () => (PICKED.clear(), drawMine(S)) })))
     : h('div', { className: 'mt mt-h' }, h('span'), selectAll,
-        h('span', { textContent: '#', title: 'its place in the list' }), head('model'), head('provider'), h('span', { textContent: 'Helper', title: '#1 can hand a part of a task to a helper. Switch a model on, and pick what it\'s good at: UI & visuals, Code & logic, Big & hard, Quick & cheap (hover an icon to see what it covers): #1 is told, and picks by it. None switched on: helpers run on the model that answers.' }), head('context', 'num'), head('tools', 'mid', 'wrench'), head('thinking', 'mid', 'bulb'), head('images', 'mid', 'image'), head('coding', 'num', 'code'), head('web', 'num', 'globe'), head('vision', 'num', 'eye'), head('price', 'num'), head('works'), h('span', { className: 'num', textContent: '' }))
+        h('span', { textContent: '#', title: 'its place in the list' }), head('model'), head('provider'), h('span', { textContent: 'Helper', title: '#1 can hand a part of a task to a helper. Switch a model on, and pick what it\'s good at: UI & visuals, Code & logic, Big & hard, Quick & cheap (hover an icon to see what it covers): #1 is told, and picks by it. None switched on: helpers run on the model that answers.' }), head('context', 'num'), head('tools', 'mid', 'wrench'), head('thinking', 'mid', 'bulb'), head('images', 'mid', 'image'), head('coding', 'num', 'code'), head('web', 'num', 'globe'), head('vision', 'num', 'eye'), head('works'), h('span', { className: 'num', textContent: '' }))
   const table = view.length ? h('ol', { className: 'mtable' + (view.length < 2 || busy ? '' : ' drag') }) : null
   // ticked or not; with Shift, every row from the last one ticked to this one
   const pick = (i, e) => {
@@ -3394,7 +3362,7 @@ function drawMine(s) {
   put($('mode-card'), F && order.length
     ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same.` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models', 'Helpers'),
        orch ? null : h('p', { className: 'sub', textContent: 'Helpers and their jobs: on the Models page, the Helper column (or tick several and press Set up…).' })]
-    : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (step 2).' }), ...rows('Helpers')])
+    : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (on Providers: open a provider, tick its models).' }), ...rows('Helpers')])
   // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
   if (F && order.length) {
     const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
@@ -3422,7 +3390,7 @@ function drawMine(s) {
       results.fails ? h('button', { textContent: `Test the ${results.fails} that failed`, disabled: testingAll, onclick: () => tryAll(order.filter((t) => { const o = outcome(TRIES[keyOf(t)]); return o && o !== 'works' })) }) : null,
       results.untested ? h('button', { textContent: `Test the ${results.untested} untested`, disabled: testingAll, onclick: () => tryAll(order.filter((t) => !outcome(TRIES[keyOf(t)]))) }) : null,
       h('a', { href: '#models', className: 'small', textContent: 'See each model\'s result on the Models page (the Works? column)' })),
-    h('p', { className: 'sub', style: 'margin-top:10px', textContent: order.length ? `${n(order.length)} models: ${n(results.works)} answered · ${n(results.fails)} failed · ${n(results.untested)} not tested yet` : 'Add models first (step 2).' }))
+    h('p', { className: 'sub', style: 'margin-top:10px', textContent: order.length ? `${n(order.length)} models: ${n(results.works)} answered · ${n(results.fails)} failed · ${n(results.untested)} not tested yet` : 'Add models first (on Providers: open a provider, tick its models).' }))
   put($('mt'),
     order.length
       ? h('div', { className: 'mt-tools' },
@@ -3624,7 +3592,6 @@ function tableRow(t, at, pick, row = at) {
     h('span', { className: 'num', textContent: ctx ? `${t.tested?.sure === false ? '~' : ''}${kTok(ctx)}` : '–', title: ctx ? `${ctx.toLocaleString()} tokens${t.tested?.sure === false ? ' (assumed: the server and models.dev don\'t say)' : ''}` : '' }),
     yes(c.tools), yes(c.thinking), yes(c.images),
     rankCell(t, 'coding'), rankCell(t, 'web'), rankCell(t, 'vision'),
-    h('span', { className: 'num price', textContent: priceOf(t), title: t.price ? `in ${money(t.price.input)} · out ${money(t.price.output)} per million tokens` : 'price not known' }),
     triedCell(t),
     h('span', { className: 'acts' },
       h('button', { type: 'button', className: 'small ghost ib k-test row-test', disabled: going || busy, title: going ? 'testing…' : 'Test: send it a short message to see that it really answers', 'aria-label': `test ${t.model}`, onclick: () => tryModel(t) }, ic(going ? 'clock' : 'play')),
@@ -3657,18 +3624,17 @@ function openDetails(key) {
     kv('Works?', !tr ? 'not tested yet' : tr.going ? 'testing…' : o === 'works' ? `✓ answered${tr.ms ? ` in ${(tr.ms / 1000).toFixed(1)} s` : ''}` : `✗ ${o}`),
     kv('Context', ctx ? `${ctx.toLocaleString()} tokens${t.tested?.sure === false ? ' (assumed)' : ''}` : 'not known'),
     kv('Can do', [c.tools && 'tool calls', c.thinking && 'thinking', c.images && 'images'].filter(Boolean).join(' · ') || 'text only'),
-    kv('Price', t.price ? `in ${money(t.price.input)} · out ${money(t.price.output)} per million tokens` : 'not known'),
     kv('LMArena ranks', ['coding', 'web', 'vision'].map((k) => (t.ranks?.[k] ? `${k === 'web' ? 'web apps' : k} #${t.ranks[k].rank}` : null)).filter(Boolean).join(' · ') || 'not ranked'),
     kv('Track record', t.record ? `${t.record.done} done · ${t.record.failed} failed${t.record.poor ? ' (failing most of its work)' : ''}` : 'no real work yet'),
     strongAt(t).length ? kv('Strong at', strongAt(t).join(', ')) : null,
-    F && F.mode !== 'manual' ? kv('In this folder', role ?? 'not picked', `Mode, orchestrator and workers: step 4`) : kv('Helper for', jobs.length ? jobs.join(', ') : 'not a helper', 'Helpers: step 4'),
+    F && F.mode !== 'manual' ? kv('In this folder', role ?? 'not picked', 'Mode & workers') : kv('Helper for', jobs.length ? jobs.join(', ') : 'not a helper', 'Helpers: Mode & workers'),
     kv('What it can do comes from', !t.tested ? 'looking it up…' : t.tested.source === 'assumed' ? 'a guess (models.dev doesn\'t know it)' : Object.keys(t.tested.set ?? {}).length ? 'you (edited)' : 'models.dev'),
     h('div', { className: 'acts', style: 'margin-top:12px' },
       h('button', { className: 'small', textContent: 'Test', onclick: click('.row-test') }),
       h('button', { className: 'small', textContent: 'See a raw request', onclick: click('.k-info') }),
       h('button', { className: 'small', textContent: 'Edit what it can do', onclick: click('.k-edit') }),
       at > 0 ? h('button', { className: 'small', textContent: 'Make it #1', onclick: () => saveOrder([t, ...S.order.filter((x) => x !== t)], `${t.model}: #1 now`).then(() => openDetails(key)) }) : null,
-      h('a', { className: 'small', href: '#mode', textContent: 'Its role: step 4' }),
+      h('a', { className: 'small', href: '#mode', textContent: 'Its role: Mode & workers' }),
       h('button', { className: 'small k-del', textContent: 'Remove from the list', onclick: () => { click('.k-del')(); closeDetails() } })))
   d.hidden = false
   for (const li of document.querySelectorAll('.mtable li.sel')) li.classList.remove('sel')
@@ -4036,7 +4002,7 @@ function drawText() {
   if (atEnd) box.scrollTop = box.scrollHeight // following the end, unless you scrolled up to read
 }
 setInterval(() => {
-  if (page() !== 'logging' || VIEW === 'requests' || !LIVE || document.hidden) return
+  if (page() !== 'data' || VIEW === 'requests' || !LIVE || document.hidden) return
   if (LOGRUNS.find((r) => r.run === LOGRUN)?.live || !LOGRUN) readText().then(() => !LOGRUN && showView())
 }, 2000)
 
@@ -4533,8 +4499,8 @@ function drawSteps(s) {
   const off = (s.providers ?? []).filter((p) => MODELS[p.name]?.error && !p.off)
   const parts = [failed.length && h('a', { href: '#tests', textContent: `${failed.length} model${failed.length === 1 ? '' : 's'} failed ${failed.length === 1 ? 'its' : 'their'} test` }),
     off.length && h('a', { href: '#providers', textContent: `${off.map((p) => p.name).slice(0, 3).join(', ')}${off.length > 3 ? ` and ${off.length - 3} more` : ''}: can't list ${off.length === 1 ? 'its' : 'their'} models` }),
-    !order.length && s.providers?.length && h('a', { href: '#models', textContent: 'no models in the list yet: step 2' }),
-    !s.providers?.length && h('a', { href: '#providers', textContent: 'no provider yet: step 1' })].filter(Boolean)
+    !order.length && s.providers?.length && h('a', { href: '#providers', textContent: 'no models in your list yet: open a provider and add some' }),
+    !s.providers?.length && h('a', { href: '#providers', textContent: 'no provider yet: add one' })].filter(Boolean)
   $('attn').hidden = !parts.length
   if (parts.length) put($('attn'), h('b', { textContent: '⚠ Needs attention' }), ...parts.flatMap((x, i) => (i ? [' · ', x] : [x])))
 }
@@ -4574,9 +4540,9 @@ function render(s) {
   if (s.prefs) {
     // the page's choices, as kept (also changed on another page: shown here too)
     const p = s.prefs
-    catSort = p.catSort === 'price' ? 'price' : 'name'
+    catSort = 'name'
     $('m-sort').value = catSort
-    freeOnly = p.freeOnly === true
+    freeOnly = false
     $('free-only').checked = freeOnly
     onOnly = p.onOnly === true
     $('on-only').checked = onOnly
@@ -4639,7 +4605,7 @@ if (token) {
   for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => later && !document.querySelector('dialog[open]') && (render(later), (later = null)))
   events.addEventListener('request', (e) => {
     const r = JSON.parse(e.data)
-    if (page() === 'logging') drawDisk() // the logs grew
+    if (page() === 'data') drawDisk() // the logs grew
     if (!REQS) return
     REQS.unshift(r)
     if (REQS.length === 1 || !reqShown(r)) return drawReqs()
