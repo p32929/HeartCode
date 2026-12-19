@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.243 (2026-12-19)
+
+- **Refetch all** on the settings page's Providers & CLIs: every provider that's on is asked for its model list
+  again, side by side, in one click, with the progress shown (one with its list switched off isn't asked).
+
 ## 0.1.242 (2026-12-19)
 
 - **README**: the settings walkthrough follows the new page (the five setup steps, then the groups), with new

@@ -991,6 +991,7 @@
             <select id="m-kind" aria-label="which providers to show" title="all of them, only the API providers, or only the coding CLIs"><option value="all">All</option><option value="api">Providers only</option><option value="cli">CLIs only</option></select>
             <select id="m-sort" class="model-only" aria-label="sort the models"><option value="name">Sort by name</option><option value="price">Sort by price (free first)</option></select>
             <button class="small ghost model-only" id="fold-all" type="button">Collapse all</button>
+            <button class="small" id="refetch-all" type="button" title="ask every provider that's on for its model list again, side by side (one with its list switched off isn't asked)">Refetch all</button>
             <button class="small ghost" id="on-all" type="button" title="switch every provider on or off (off: kept, but HeartCode skips its models)"></button>
             <button class="small model-only" id="dev-all" type="button" title="ask models.dev what each listed model can do: tool calls, context, thinking, images, price">Update model info</button>
           </div>
@@ -2152,6 +2153,8 @@ const notInstalled = (p) => Boolean(cliIdOf(p) && CLIS && !CLIS.find((k) => k.id
 // on, except the CLIs not installed here: those are said, and left off
 const saidLeft = (r) => r?.notInstalled?.length && toast(`${r.notInstalled.join(', ')} ${r.notInstalled.length === 1 ? "isn't" : "aren't"} installed on this computer: left off (switch one on to install it)`, true, 7000)
 // Load models: only the ticked providers that are on are asked for their lists (one request each, side by side)
+// every provider that's on, its list again, in one click
+addEventListener('DOMContentLoaded', () => ($('refetch-all').onclick = () => S && loadSelected(S.providers.map((p) => p.name))))
 const loadSelected = (names) => {
   const ask = names.filter((n) => S.providers.find((p) => p.name === n && !p.off && p.list))
   if (!ask.length) return toast('those providers are off, or have their list switched off: nothing to load', true)
