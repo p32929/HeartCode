@@ -1120,3 +1120,19 @@ test('"I can\'t" in an answer: found in several phrasings and languages; sent ba
   const t = { ...s, cantTold: false, webUsed: true }
   assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'it searched the web')
 })
+
+test('the settings page fetches a provider\'s model list again (Refetch, Refetch all) and keeps it', async () => {
+  const { start } = await import('./fake.mjs')
+  const { startSettings } = await import('../src/settings.js')
+  const fake = await start()
+  const s = await startSettings({ cfg: { providers: { fake: { baseUrl: fake.url, apiKey: 'x' } } } })
+  try {
+    const r = await s.api('POST /api/models', { name: 'fake', fresh: true }) // threw "path must be a string" when a name hid the lists' file
+    assert.ok(r.models.length > 0, JSON.stringify(r).slice(0, 300))
+    const again = await s.api('POST /api/models', { name: 'fake', saved: true }) // what's kept, without asking
+    assert.deepEqual(again.models, r.models)
+  } finally {
+    s.close()
+    fake.close()
+  }
+})

@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.244 (2026-12-19)
+
+- **Fixed: Refetch (and Refetch all) failed for every provider** with "The path argument must be of type
+  string": the provider answered, but saving its list hit a name the folder picks' code had reused for
+  something else. Lists load and are kept again (a test covers it).
+
 ## 0.1.243 (2026-12-19)
 
 - **Refetch all** on the settings page's Providers & CLIs: every provider that's on is asked for its model list

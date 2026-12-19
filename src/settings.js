@@ -278,10 +278,10 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // The folder HeartCode was opened in (its .heartcode/models.json): orchestrator or manual, the orchestrator's
   // model(s), the workers, manual mode's models. None picked: auto (the best), all, the whole list.
   const FOLDER = path.join(root, '.heartcode', 'models.json')
-  const LISTS = ['orchestrators', 'workers', 'session']
+  const PICK_KINDS = ['orchestrators', 'workers', 'session']
   const folderOf = () => {
     const f = readJson(FOLDER, {})
-    return { root, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(LISTS.map((k) => [k, k === 'workers' && f[k] === 'orchestrators' ? 'orchestrators' : (Array.isArray(f[k]) ? f[k] : []).map(({ provider, model }) => ({ provider, model }))])) } // workers "orchestrators": the orchestrator's model(s)
+    return { root, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(PICK_KINDS.map((k) => [k, k === 'workers' && f[k] === 'orchestrators' ? 'orchestrators' : (Array.isArray(f[k]) ? f[k] : []).map(({ provider, model }) => ({ provider, model }))])) } // workers "orchestrators": the orchestrator's model(s)
   }
   const setFolder = ({ mode, set, list }) => {
     const f = folderOf()
@@ -290,14 +290,14 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       f.mode = mode
     }
     if (set !== undefined) {
-      if (!LISTS.includes(set)) throw new Error(`no list "${set}"`)
+      if (!PICK_KINDS.includes(set)) throw new Error(`no list "${set}"`)
       const same = set === 'workers' && list === 'orchestrators' // only the orchestrator's model(s) do the jobs
       const mine = new Set(orderOf().map((t) => `${t.provider}/${t.model}`))
       const clean = (Array.isArray(list) && !same ? list : []).map((t) => ({ provider: String(t?.provider ?? ''), model: String(t?.model ?? '') }))
       for (const t of clean) if (!mine.has(`${t.provider}/${t.model}`)) throw new Error(`${t.provider} · ${t.model} isn't in your list`)
       f[set] = same ? 'orchestrators' : clean
     }
-    const keep = { ...Object.fromEntries(LISTS.filter((k) => f[k] === 'orchestrators' || f[k].length).map((k) => [k, f[k]])), ...(f.mode === 'manual' && { mode: 'manual' }) }
+    const keep = { ...Object.fromEntries(PICK_KINDS.filter((k) => f[k] === 'orchestrators' || f[k].length).map((k) => [k, f[k]])), ...(f.mode === 'manual' && { mode: 'manual' }) }
     if (Object.keys(keep).length) writeJson(FOLDER, keep), outOfGit(path.dirname(FOLDER), 'models.json')
     else fs.rmSync(FOLDER, { force: true })
     onFolder(root) // the HeartCode open in it takes it now (from the next message while it works)
