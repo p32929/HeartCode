@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.251 (2026-12-21)
+
+- **A provider just added opens its models' dialog at once**, its list asked of it then, to pick from (free,
+  paid, all, by name).
+- **Fixed: a provider just added sometimes showed no models**: a request for only what's kept (when the page is
+  drawn) could be on its way when the real one was asked, and the real one was dropped; it's asked again once
+  that's back.
+
 ## 0.1.250 (2026-12-21)
 
 - **Add free, paid or all models**: a provider's dialog has All · Free · Paid · Price unknown (with counts), and

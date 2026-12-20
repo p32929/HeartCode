@@ -2073,8 +2073,14 @@ const listLoads = { total: 0, done: 0, failed: 0 }
 const LOADING = {}
 function loadModels(name, again = false, fresh = false, kept = false) { // kept: what's saved only, nothing asked of the provider
   if (MODELS[name] && !again) return Promise.resolve()
-  if (MODELS[name]?.loading) return (LOADING[name] ??= new Promise((r) => { const t = setInterval(() => !MODELS[name]?.loading && (clearInterval(t), delete LOADING[name], r()), 150) })) // already on its way
-  MODELS[name] = { loading: true }
+  const wait = () => (LOADING[name] ??= new Promise((r) => { const t = setInterval(() => !MODELS[name]?.loading && (clearInterval(t), delete LOADING[name], r()), 150) }))
+  if (MODELS[name]?.loading) {
+    // on its way already; but only what's kept was asked for (the page drawn) and this one asks the provider
+    // (a provider just added, Refetch): asked again once that's back, else a new provider showed no models
+    if (MODELS[name].kept && !kept) return wait().then(() => loadModels(name, true, fresh, false))
+    return wait()
+  }
+  MODELS[name] = { loading: true, kept }
   if (listLoads.done === listLoads.total) Object.assign(listLoads, { total: 0, done: 0, failed: 0 })
   listLoads.total++
   const show = () => listLoads.done === listLoads.total
@@ -2132,9 +2138,10 @@ $('p-save').onclick = async () => {
   if (!added) return
   if (was && $('p-list-on').checked !== was.list) await act('/api/provider/list', { name: added.name, on: $('p-list-on').checked }) // its list switched on or off
   if (was) delete MODELS[was.name]
-  loadModels(added.name, true) // a new one, or a new URL or key: its models (again)
+  loadModels(added.name, true, true) // a new one, or a new URL or key: its models, asked of it now
   toast(was ? `saved ${added.name}` : `added ${added.name}: its models are loading`)
   closeForm()
+  if (!was) return openPM(added.name) // a new provider: its models, to pick from at once
   document.querySelector(`[data-provider="${added.name}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 $('c-what').addEventListener('keydown', (e) => e.key === 'Enter' && $('c-add').click())
@@ -2776,7 +2783,7 @@ function openPM(name) {
   PM_KIND = 'all'
   PM_TICK.clear()
   $('pm-q').value = ''
-  if (!MODELS[name] || MODELS[name].error) loadModels(name, true)
+  if (!MODELS[name] || MODELS[name].error || MODELS[name].none) loadModels(name, true)
   drawPM()
   if (!$('pm').open) $('pm').showModal()
   setTimeout(() => $('pm-q').focus(), 0)
