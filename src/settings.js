@@ -129,7 +129,7 @@ function mcpServers() {
 
 // The model list: #1 is the model (cfg.provider/model), the rest cfg.rotation.then, in order.
 const ROTATION = { on: ['failure', 'retries', 'any'], next: ['first', 'stay'] }
-const rotationOf = (cfg) => ({ on: 'failure', retries: 2, next: 'first', ...cfg.rotation, then: (cfg.rotation?.then ?? []).filter((t) => cfg.providers[t.provider]) })
+const rotationOf = (cfg) => ({ on: 'failure', retries: 2, next: 'stay', ...cfg.rotation, then: (cfg.rotation?.then ?? []).filter((t) => cfg.providers[t.provider]) })
 
 const mask = (k) => (k ? (k.length > 12 ? `${k.slice(0, 4)}…${k.slice(-4)}` : '…') : '')
 async function schemeFor(address) {

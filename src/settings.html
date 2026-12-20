@@ -96,6 +96,7 @@
   .pm-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
   .pm-row.in .nm { color: var(--muted); } .pm-row .st { font-size: 12.5px; color: var(--muted); } .pm-row.in .st { color: var(--accent); }
   .pm-empty { padding: 22px; text-align: center; color: var(--muted); }
+  .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
   .catalog section > .rows { display: none; } /* a provider's models: in its dialog */
   section.page.on + section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
   .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
@@ -1284,6 +1285,11 @@
     </section>
   </main>
 </div>
+<dialog id="md" class="pm" aria-labelledby="md-title">
+  <div class="pm-h"><div><h2 id="md-title" style="margin:0"></h2><p class="sub" id="md-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="md-close" type="button" aria-label="close">✕</button></div>
+  <div class="pm-bar"><input type="search" id="md-q" placeholder="Search your models…" autocomplete="off"><label class="muted" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="md-only"> Picked only</label></div>
+  <div class="pm-list" id="md-list"></div>
+</dialog>
 <dialog id="pm" class="pm" aria-labelledby="pm-title">
   <div class="pm-h"><div><h2 id="pm-title" style="margin:0"></h2><p class="sub" id="pm-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="pm-close" type="button" aria-label="close">✕</button></div>
   <div class="pm-bar"><input type="search" id="pm-q" placeholder="Search its models…" autocomplete="off"><button class="small" id="pm-tick" type="button">Tick all shown</button><button class="small" id="pm-refetch" type="button">Refetch</button></div>
@@ -1726,6 +1732,29 @@ const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.sl
 const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return !GROUPS[h] && groupOf(h) ? h : null }
 const stepBar = () => {}
 let MODE_STAMP = null // what the Mode page last showed
+let MD = null // the Mode page's model switches: what its dialog shows
+function openMD() { $('md-q').value = ''; drawMD(); $('md').showModal(); setTimeout(() => $('md-q').focus(), 0) }
+function drawMD() {
+  if (!MD) return
+  const { F, order, cols, has, flip } = MD
+  const q = $('md-q').value.trim().toLowerCase()
+  const seen = new Set()
+  const all = [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) // the picked first
+  const shown = all.filter((t) => (!q || `${t.provider}/${t.model}`.toLowerCase().includes(q)) && (!$('md-only').checked || cols.some(([k]) => has(k, t))))
+  const MAX = 200
+  $('md-title').textContent = MD.title
+  $('md-sub').textContent = MD.about
+  put($('md-list'), h('div', { className: 'pm-row md-h' }, h('span'), h('span', { className: 'muted', textContent: `${shown.length} model${shown.length === 1 ? '' : 's'}${shown.length > MAX ? `, the first ${MAX} shown: search to find others` : ''}` }), h('span', { className: 'md-cols' }, ...cols.map(([, label]) => h('span', { className: 'muted', textContent: label })))),
+    ...shown.slice(0, MAX).map((t) => h('div', { className: 'pm-row', style: 'cursor:default' }, h('span'),
+      h('span', { className: 'nm', title: `${t.provider}/${t.model}` }, t.model, ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
+      h('span', { className: 'md-cols' }, ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) }))))),
+    shown.length ? null : h('div', { className: 'pm-empty', textContent: q ? `No model matches "${q}".` : 'None.' }))
+}
+addEventListener('DOMContentLoaded', () => {
+  $('md-close').onclick = () => $('md').close()
+  $('md-q').oninput = drawMD
+  $('md-only').onchange = drawMD
+})
 function showPage() {
   for (const p of PAGES) $('page-' + p).classList.toggle('on', GROUPS[page()].includes(p))
   $('page-' + GROUPS[page()][0]).querySelector('.head').after(document.querySelector('.job-slot[data-where="page"]')) // what's loading: under this page's title
@@ -3462,16 +3491,14 @@ function drawMine(s) {
     if (F && order.length) {
       const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
       const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...(Array.isArray(F[k]) ? F[k] : []), { provider: t.provider, model: t.model }] : (F[k] ?? []).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
-      const pickTable = (cols) => h('div', { className: 'pick-table' },
-        h('div', { className: 'pt-h' }, h('span', { textContent: 'Model' }), ...cols.map(([, label]) => h('span', { textContent: label }))),
-        // the picked first (also ones no longer in the list), then the rest of the list in order
-        ...(() => { const seen = new Set(); return [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) })().map((t) => h('div', { className: 'pt-r' },
-          h('span', {}, h('b', { textContent: t.model }), ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
-          ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) })))))
-      $('mode-card').append(orch
-        ? h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Who does what' }), h('p', { className: 'sub', textContent: 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' }),
-            pickTable([['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']]))
-        : h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Which models answer' }), h('p', { className: 'sub', textContent: 'None picked: the whole list, in order.' }), pickTable([['session', 'Answers', 'answering']])))
+      // the switches per model are in a dialog (a list can have thousands of models): search, and only what matches is drawn
+      const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']] : [['session', 'Answers', 'answering']]
+      const picked = cols.map(([k, label]) => `${Array.isArray(F[k]) ? F[k].length : 0} ${label.toLowerCase()}${label === 'Answers' ? '' : 's'}`).join(' · ')
+      MD = { F, order, cols, has, flip, title: orch ? 'Who does what' : 'Which models answer', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' : 'None picked: the whole list, in order.' }
+      $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
+        h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked} picked. ${MD.about}` })),
+        h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
+      if ($('md').open) drawMD()
     }
   }
   $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: normal & helpers'

@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.247 (2026-12-20)
+
+- **New defaults** (where you haven't set them): Give up 60 s (was 45), and a new message goes to the model
+  that answered last (was #1). Stalled 60 s, "if one fails: switch model" and learning from each model's track
+  record (on) stay the defaults.
+- **Mode & workers: the models are in a dialog** (Choose models…): search them, "picked only", a switch per
+  model (orchestrator and worker, or answers); only what matches is drawn (the first 200), so a list of
+  thousands of models no longer freezes the page.
+
 ## 0.1.246 (2026-12-20)
 
 - **A provider's models open in a dialog**: its **Models** button (or its row's arrow) shows them with a search,

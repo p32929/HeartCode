@@ -204,7 +204,7 @@ With many models this takes a while. When it's done, a message says how many wor
 
 | Setting | Default | What it does |
 |---|---|---|
-| **Give up** | 45 s | How long a model gets to start answering (its first word, thought or tool call). Nothing by then: it counts as failed and the next model takes over. |
+| **Give up** | 60 s | How long a model gets to start answering (its first word, thought or tool call). Nothing by then: it counts as failed and the next model takes over. |
 | **Stalled** | 60 s | How long a reply may go quiet once it has started. A model that keeps sending is never cut off; one silent for this long is asked again, or another takes over. |
 
 ### 7. Step 4: the mode, and who does what
