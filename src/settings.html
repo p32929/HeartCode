@@ -101,6 +101,7 @@
   .pm-row.in .nm { color: var(--muted); } .pm-row .st { font-size: 12.5px; color: var(--muted); } .pm-row.in .st { color: var(--accent); }
   .pm-empty { padding: 22px; text-align: center; color: var(--muted); }
   .pm-kinds { display: flex; gap: 4px; flex: none; }
+  .pm-acts { display: flex; gap: 10px; align-items: center; } .pm-del { color: var(--red, #f87171) !important; padding: 2px 8px; }
   .cat-kind select { width: auto; min-width: 0; } #fold-all { display: none !important; }
   .cat-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
   .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
@@ -2818,8 +2819,18 @@ function drawPM() {
     } },
     h('input', { type: 'checkbox', checked: inList(id) || PM_TICK.has(id), disabled: inList(id), onchange: (e) => (e.target.checked ? PM_TICK.add(id) : PM_TICK.delete(id), drawPMFoot()) }),
     h('span', { className: 'nm', title: id, textContent: id + ((p.added ?? []).includes(id) && !(m.list ?? []).includes(id) ? '  · custom' : '') }),
-    h('span', { className: 'st', textContent: inList(id) ? '✓ in your list' : '+ Add' }))) : h('div', { className: 'pm-empty', textContent: m.loading ? 'Loading…' : q ? `No model matches "${q}".` : PM_KIND !== 'all' ? `None of its models is ${PM_KIND === 'unknown' ? 'without a price' : PM_KIND}.` : 'No models listed. Add one by its name below.' }))
+    h('span', { className: 'pm-acts' },
+      h('span', { className: 'st', textContent: inList(id) ? '✓ in your list' : '+ Add' }),
+      // one added by its name: deleted from the provider (and from your list, if it's there)
+      (p.added ?? []).includes(id) && !(m.list ?? []).includes(id) ? h('button', { type: 'button', className: 'small ghost pm-del', 'data-no-ic': '', textContent: 'Delete', title: `delete ${id}: a model added by its name`, onclick: (e) => (e.stopPropagation(), deleteCustom(PM, id)) }) : null))) : h('div', { className: 'pm-empty', textContent: m.loading ? 'Loading…' : q ? `No model matches "${q}".` : PM_KIND !== 'all' ? `None of its models is ${PM_KIND === 'unknown' ? 'without a price' : PM_KIND}.` : 'No models listed. Add one by its name below.' }))
   drawPMFoot()
+}
+async function deleteCustom(provider, id) {
+  const mine = placeOf(provider, id) !== undefined
+  if (!confirm(`Delete ${id}?${mine ? ' It leaves your list too.' : ''}`)) return
+  PM_TICK.delete(id)
+  if (mine && !(await saveOrder(S.order.filter((t) => t.provider !== provider || t.model !== id), `${id} removed`))) return
+  act('/api/provider/added', { name: provider, model: id, remove: true }, `${id} deleted`)
 }
 function drawPMFoot() {
   $('pm-count').textContent = PM_TICK.size ? `${PM_TICK.size} ticked` : 'Tick models, or click one to add it at once.'

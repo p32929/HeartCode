@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.256 (2026-12-21)
+
+- **A custom model can be deleted**: in a provider's models dialog, a model added by its name has **Delete**
+  (after a confirm; it leaves your list too when it's in it).
+
 ## 0.1.255 (2026-12-21)
 
 - **Providers show whether they use a key**: a key icon after the name (hover: the key, masked), or an open lock
