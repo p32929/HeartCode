@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.249 (2026-12-20)
+
+- **Helpers are workers**: one list for both modes. In orchestrator mode the workers take the orchestrator's
+  jobs; in manual mode #1's side jobs (a screenshot to look at, a review, a part of the plan). Every model is a
+  worker unless you pick some (Mode & workers → Choose models…, now with an Answers and a Worker switch in manual
+  mode); HeartCode gives each job to the best of them (tests, rankings, track record). The Helper column, its
+  on/off switches and the job tags are gone; a run pinned with -m still has no other model.
+- **README**: the settings walkthrough and screenshots follow the page as it is now (one page per thing, a
+  provider's models in a dialog, Tests, When a model fails with its defaults, Mode & workers, the status bar's
+  preview). **SKILL.md**: workers, the Tests page, a new message starting on the last working model.
+
 ## 0.1.248 (2026-12-20)
 
 - **Reset to defaults** on each settings page with settings (Tests, When a model fails, Mode & workers,

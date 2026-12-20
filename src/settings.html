@@ -534,7 +534,7 @@
   .pill .again:hover:not(:disabled) { color: var(--text); }
   .pill.on { border-color: var(--accent); background: var(--accent-soft); }
   .pill.on .again { border-left-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 148px 52px 40px 46px 40px 46px 40px 50px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
+  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 52px 40px 46px 40px 46px 40px 50px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
   .mt-h button.mid, .mtable .mid { text-align: center; }
   @media (min-width: 861px) and (max-width: 1400px) { .mt-h, .mtable li { padding-left: 6px; padding-right: 6px; } .mt, .mt-h.mt-hpick { min-width: 1012px; } } /* a small laptop (1280): narrower rows */
   .mt-h > :nth-child(15), .mtable .try { padding-left: 12px; } /* Works?: a little room after the right-aligned price */
@@ -2443,9 +2443,6 @@ function openBulk(list) {
   const mine = helpers()
   const ctx = [...new Set(list.map((t) => t.tested?.set?.context ?? null))]
   put($('mb-body'),
-    h('div', { className: 'g', textContent: 'Helper' }),
-    ...pick('mb-on', 'Is a helper', list.map((t) => Boolean(mine[keyOf(t)]))),
-    ...Object.entries(S.jobs ?? {}).flatMap(([j, [label]]) => pick(`mb-job-${j}`, `Picked for ${label}`, list.map((t) => Boolean(mine[keyOf(t)]?.includes(j))))),
     h('div', { className: 'g', textContent: 'What they can do' }),
     ...BULK.flatMap(([k, label, of]) => pick(`mb-${k}`, label, list.map((t) => of(t.tested ?? {})))),
     h('label', { for: 'mb-context', textContent: 'Context window (tokens)' }),
@@ -2456,7 +2453,7 @@ $('mb-cancel').onclick = (e) => (e.preventDefault(), $('mb').close())
 $('mb').querySelector('form').onsubmit = (e) => (e.preventDefault(), $('mb-save').click())
 $('mb-save').onclick = async (e) => {
   e.preventDefault()
-  const val = (id) => ($(id).value === '' ? null : $(id).value === '1')
+  const val = (id) => (($(id)?.value ?? '') === '' ? null : $(id).value === '1') // a field not on the dialog: kept
   const raw = $('mb-context').value.trim()
   if (raw && !(Number.isInteger(Number(raw)) && Number(raw) >= 512)) return toast('the context window: a whole number of tokens, 512 or more, or empty', true)
   const list = bulkFor
@@ -3424,7 +3421,7 @@ function drawMine(s) {
     // the sorting off in one click (the filters stay); with filters on too, Clear all turns both off
     SORT.length ? h('button', { className: 'small ghost', textContent: 'Clear sort', title: 'every sort off: the list in its own order again (the filters stay)', onclick: () => setSort([]) }) : null,
     filtering() ? h('button', { className: 'small ghost', textContent: 'Clear all', title: 'every filter and the sort off: the whole list, in order', onclick: clearView }) : null,
-    order.length > 1 ? Object.assign(drawHelperBar(), { inert: busy }) : null) // a run going: sorting and filtering still work, changes wait
+    null)
 
   // --- the table ---
   const all = view.length > 0 && view.every((t) => PICKED.has(keyOf(t)))
@@ -3441,7 +3438,7 @@ function drawMine(s) {
         h('div', { className: 'mt-pickbar' },
           h('b', { textContent: `${n(PICKED.size)} selected` }),
           h('button', { className: 'small', textContent: 'Test', disabled: testingAll, title: 'send each a short message to see that it really answers', onclick: () => tryAll(pickedList) }),
-          h('button', { className: 'small', textContent: 'Set up…', title: 'helper, jobs, tool calls, thinking, images, streaming and context window: set on all selected at once', onclick: () => openBulk(pickedList) }),
+          h('button', { className: 'small', textContent: 'Set up…', title: 'tool calls, thinking, images, streaming and context window: set on all selected at once', onclick: () => openBulk(pickedList) }),
           // who does what in the folder HeartCode was opened in
           ...(S.folder ? (S.folder.mode === 'manual'
             ? [h('button', { className: 'small', textContent: 'Use these', title: `manual mode in ${S.folder.root}: these answer, in turn`, onclick: () => act('/api/folder', { set: 'session', list: pickedList }, `${pickedList.length} model${pickedList.length === 1 ? '' : 's'} answer in this folder`) })]
@@ -3453,7 +3450,7 @@ function drawMine(s) {
           h('button', { className: 'small ghost', textContent: 'Invert', title: "select the ones shown that aren't selected, unselect the ones that are", onclick: () => (view.forEach((t) => (PICKED.has(keyOf(t)) ? PICKED.delete(keyOf(t)) : PICKED.add(keyOf(t)))), (lastPicked = null), drawMine(S)) }),
           h('button', { className: 'small ghost', textContent: 'Select none', onclick: () => (PICKED.clear(), drawMine(S)) })))
     : h('div', { className: 'mt mt-h' }, h('span'), selectAll,
-        h('span', { textContent: '#', title: 'its place in the list' }), head('model'), head('provider'), h('span', { textContent: 'Helper', title: '#1 can hand a part of a task to a helper. Switch a model on, and pick what it\'s good at: UI & visuals, Code & logic, Big & hard, Quick & cheap (hover an icon to see what it covers): #1 is told, and picks by it. None switched on: helpers run on the model that answers.' }), head('context', 'num'), head('tools', 'mid', 'wrench'), head('thinking', 'mid', 'bulb'), head('images', 'mid', 'image'), head('coding', 'num', 'code'), head('web', 'num', 'globe'), head('vision', 'num', 'eye'), head('works'), h('span', { className: 'num', textContent: '' }))
+        h('span', { textContent: '#', title: 'its place in the list' }), head('model'), head('provider'), head('context', 'num'), head('tools', 'mid', 'wrench'), head('thinking', 'mid', 'bulb'), head('images', 'mid', 'image'), head('coding', 'num', 'code'), head('web', 'num', 'globe'), head('vision', 'num', 'eye'), head('works'), h('span', { className: 'num', textContent: '' }))
   const table = view.length ? h('ol', { className: 'mtable' + (view.length < 2 || busy ? '' : ' drag') }) : null
   // ticked or not; with Shift, every row from the last one ticked to this one
   const pick = (i, e) => {
@@ -3494,25 +3491,24 @@ function drawMine(s) {
   if (page() === 'mode' && modeStamp !== MODE_STAMP) {
     MODE_STAMP = modeStamp
     put($('mode-card'), F && order.length
-      ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same.` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models', 'Helpers'),
-         orch ? null : h('p', { className: 'sub', textContent: 'Helpers and their jobs: on the Models page, the Helper column (or tick several and press Set up…).' })]
-      : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (on Providers: open a provider, tick its models).' }), ...rows('Helpers')])
+      ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same. Workers take jobs in both modes: the orchestrator's, or #1's side jobs (a screenshot to look at, a review, a part of the plan); HeartCode gives each job to the best of them (tests, rankings, track record).` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models')]
+      : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (on Providers: open a provider, tick its models).' })])
     // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
     if (F && order.length) {
       const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
       const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...(Array.isArray(F[k]) ? F[k] : []), { provider: t.provider, model: t.model }] : (F[k] ?? []).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
       // the switches per model are in a dialog (a list can have thousands of models): search, and only what matches is drawn
-      const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']] : [['session', 'Answers', 'answering']]
-      const picked = cols.map(([k, label]) => `${Array.isArray(F[k]) ? F[k].length : 0} ${label.toLowerCase()}${label === 'Answers' ? '' : 's'}`).join(' · ')
-      MD = { F, order, cols, has, flip, title: orch ? 'Who does what' : 'Which models answer', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' : 'None picked: the whole list, in order.' }
+      const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']] : [['session', 'Answers', 'answering'], ['workers', 'Worker', 'a worker']]
+      const picked = cols.map(([k, label]) => { const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'}` }).join(' · ')
+      MD = { F, order, cols, has, flip, title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none: all of your models).' }
       $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
         h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked} picked. ${MD.about}` })),
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
       if ($('md').open) drawMD()
     }
   }
-  $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: normal & helpers'
-  $('nav-mode').textContent = orch ? 'Mode & workers' : 'Mode & helpers'
+  $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: manual & workers'
+  $('nav-mode').textContent = 'Mode & workers'
   put($('mt-fail'), ...rows('If one fails', 'Give up', 'Stalled', 'New message'))
   const tested = results.works + results.fails
   $('n-testfail').textContent = results.fails ? `${results.fails} failed` : ''
@@ -3721,7 +3717,6 @@ function tableRow(t, at, pick, row = at) {
       strongAt(t).length ? h('span', { className: 'tag', textContent: `★ ${strongAt(t)[0]}`, title: `Strong at ${strongAt(t).join(' and ')}: ${strengthsTip(t).trim()}\nThe orchestrator gives it these kinds of job first, then goes by the rankings.` }) : null,
       t.record?.poor ? h('span', { className: 'tag warn', textContent: '⚠', 'aria-label': 'failing', title: `Failing: it failed most of its recent work (${t.record.failed} failed, ${t.record.done} done: handed over, reviews that said no, broken replies). HeartCode picks it last and doesn't start a message with it while another can. Turn off "Learn from each model's track record" in Settings to use your order only.` }) : null),
     h('span', { className: 'p', title: t.provider }, provIcon(t.provider), isOff(t.provider) ? `${t.provider} · off` : t.provider),
-    helperCell(t, at),
     h('span', { className: 'num', textContent: ctx ? `${t.tested?.sure === false ? '~' : ''}${kTok(ctx)}` : '–', title: ctx ? `${ctx.toLocaleString()} tokens${t.tested?.sure === false ? ' (assumed: the server and models.dev don\'t say)' : ''}` : '' }),
     yes(c.tools), yes(c.thinking), yes(c.images),
     rankCell(t, 'coding'), rankCell(t, 'web'), rankCell(t, 'vision'),
@@ -3745,7 +3740,7 @@ function openDetails(key) {
   const o = outcome(tr)
   const F = S.folder
   const inFolder = (k) => (Array.isArray(F?.[k]) ? F[k] : []).some((x) => keyOf(x) === key)
-  const role = !F ? null : F.mode === 'manual' ? (inFolder('session') ? 'answers in this folder (picked)' : null) : [inFolder('orchestrators') && 'orchestrator', inFolder('workers') && 'worker'].filter(Boolean).join(' and ') || (F.workers === 'orchestrators' ? null : 'can take jobs (all models are workers)')
+  const role = !F ? null : [F.mode === 'manual' ? inFolder('session') && 'answers' : inFolder('orchestrators') && 'orchestrator', inFolder('workers') ? 'worker' : F.workers === 'orchestrators' ? null : (F.workers?.length ? null : 'worker (all models are)')].filter(Boolean).join(' and ') || null
   const hv = helpers()[key]
   const jobs = Array.isArray(hv) ? hv : Object.entries(hv ?? {}).filter(([, v]) => v).map(([k]) => k)
   const kv = (k, v, title) => h('div', { className: 'md-kv', title: title ?? '' }, h('span', { className: 'k', textContent: k }), h('span', {}, v))
@@ -3760,7 +3755,7 @@ function openDetails(key) {
     kv('LMArena ranks', ['coding', 'web', 'vision'].map((k) => (t.ranks?.[k] ? `${k === 'web' ? 'web apps' : k} #${t.ranks[k].rank}` : null)).filter(Boolean).join(' · ') || 'not ranked'),
     kv('Track record', t.record ? `${t.record.done} done · ${t.record.failed} failed${t.record.poor ? ' (failing most of its work)' : ''}` : 'no real work yet'),
     strongAt(t).length ? kv('Strong at', strongAt(t).join(', ')) : null,
-    F && F.mode !== 'manual' ? kv('In this folder', role ?? 'not picked', 'Mode & workers') : kv('Helper for', jobs.length ? jobs.join(', ') : 'not a helper', 'Helpers: Mode & workers'),
+    F ? kv('In this folder', role ?? 'not picked', 'Mode & workers') : null,
     kv('What it can do comes from', !t.tested ? 'looking it up…' : t.tested.source === 'assumed' ? 'a guess (models.dev doesn\'t know it)' : Object.keys(t.tested.set ?? {}).length ? 'you (edited)' : 'models.dev'),
     h('div', { className: 'acts', style: 'margin-top:12px' },
       h('button', { className: 'small', textContent: 'Test', onclick: click('.row-test') }),

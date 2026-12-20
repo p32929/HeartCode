@@ -48,7 +48,7 @@ With `--json`:
 `id` is exactly what to pass to `-m`:
 
 - **`auto`** (always first): the user's list. `fallbacks: true` when it has more than one model:
-  #1 is used, and the next one in order when it fails. No `-m` means `auto` too, unless the user
+  #1 is used, and the next one in order when it fails (within one run of several messages, a new message starts on the model that answered last, unless the user set it to #1). No `-m` means `auto` too, unless the user
   chose a set of models for that folder in HeartCode (`/select_model`): then that set. (`default`
   is its old name and still works.)
 - **the user's models** (`place` 1, 2, …), as `provider/model`: #1 is the one `auto` starts with.
@@ -302,14 +302,12 @@ doesn't know works with plain assumptions, and the user can set it up on the set
 tools still work, in a slower guided mode.
 
 In normal mode the model in use knows the user's other models and works with them through its `agent` tool.
-When the user picked helpers (on *Your models*: a switch per model and what it's good at: UI &
-visuals, Code & logic, Big & hard, Quick & cheap), it knows only those, and a job goes to the
-helper good at it (no model named: the best-ranked helper good at it; with helpers picked
-automatically, the fastest in its test that's good at the job, and the best-ranked of the others if
-it fails); else it knows all of them, best-ranked first. For each model it's told what it can do (context, tools, images,
-thinking), its places in LMArena's rankings, how fast it answered its test, its price and its track
+The models it can hand a job to are the workers, the same list as orchestrator mode's: the ones the user picked
+on the settings page's *Mode & workers* (or `/workers`), else this run's models (a run pinned with `-m`: none
+besides it), best-ranked first. For each model it's told what it can do (context, tools, images,
+thinking), its places in LMArena's rankings, how fast it answered its test and its track
 record in HeartCode, and picks with that. A helper that fails is handed to the best-ranked capable model not tried yet
-(rankings and track record; with helpers picked: the next helper, then the model in use) until one does the job; the
+(rankings and track record, among the workers, then the model in use) until one does the job; the
 next one is told what the one before it found, did and changed, and goes on from there. A helper works until its job
 is done (no step limit; `--max-turns` applies to it too). Their tokens are in `usage`, and each model's in `modelUsage`.
 
@@ -339,7 +337,7 @@ HEART_API_KEY=… heart -u https://api.groq.com/openai/v1 -m openai/gpt-oss-120b
 A model server on this machine (Ollama on :11434, LM Studio on :1234, llama.cpp on :8080) is
 found on its own while no provider is set up yet. The user can also set everything up in a browser: `heart settings` (served to this machine
 only; over SSH its link has the address you reached the server at, so it opens on your computer), where
-**Test all** under *Models → List* sends each model a short message to show it really answers, and how fast (many at once:
+**Test all** on the *Tests* page sends each model a short message to show it really answers, and how fast (many at once:
 thousands of models take minutes). A failed test only puts a model later in the order. A run that fails with a wrong
 key or an unknown model: ask the user to test it there.
 
