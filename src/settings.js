@@ -604,6 +604,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     version: VERSION,
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
     colors: colorsOf(), // each kind of thing's color: the theme's, or yours (theme.json)
+    palette: Object.fromEntries([...Object.entries(THEMES[cfg.theme] ?? THEMES.dark).map(([k, v]) => [k, v?.[0] ?? null]), ...colorsOf().filter((x) => x.own).map((x) => [x.role, x.own])]), // every role's color now: the status bar's preview draws with them
     folder: folderOf(), // the folder HeartCode was opened in: its mode and picks (/mode, /select_model, /workers)
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
     order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),

@@ -83,6 +83,20 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  .sb-widths { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; font: 13px/1.4 var(--font, -apple-system, system-ui, sans-serif); }
+  #sb-preview { overflow-x: auto; }
+  .sb-term { font: 13px/1.5 "SF Mono", ui-monospace, Menlo, Consolas, monospace; padding: 10px 0; border-radius: 10px; border: 1px solid var(--line); white-space: pre; box-sizing: content-box; }
+  .sb-tline { white-space: pre; min-height: 1.5em; } .sb-cur { display: inline-block; width: 1ch; }
+  dialog.pm { width: min(760px, 92vw); padding: 18px 20px; display: none; flex-direction: column; gap: 12px; } dialog.pm[open] { display: flex; }
+  .pm-h { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .pm-bar, .pm-custom, .pm-foot { display: flex; gap: 8px; align-items: center; } .pm-bar input, .pm-custom input { flex: 1; min-width: 0; }
+  .pm-list { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 52vh; min-height: 120px; }
+  .pm-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .pm-row:last-child { border-bottom: 0; } .pm-row:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .pm-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
+  .pm-row.in .nm { color: var(--muted); } .pm-row .st { font-size: 12.5px; color: var(--muted); } .pm-row.in .st { color: var(--accent); }
+  .pm-empty { padding: 22px; text-align: center; color: var(--muted); }
+  .catalog section > .rows { display: none; } /* a provider's models: in its dialog */
   section.page.on + section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
   .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
   .pick-table .pt-h, .pick-table .pt-r { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, 110px); align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
@@ -832,14 +846,14 @@
     .prov-head, .prov-body { padding-left: 14px; padding-right: 14px; }
   }
   /* Status-bar editor */
-  .sb-wrap { display: flex; flex-direction: column; gap: 18px; max-width: 940px; }
+  .sb-wrap { display: flex; flex-direction: column; gap: 18px; }
   .sb-onoff { padding-top: 0; padding-bottom: 16px; cursor: default; }
   .sb-onoff #sb-switch { display: inline-flex; align-items: center; flex: none; } /* so the switch inside is a flex item and gets its width/height */
   .sb-cardhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
   .sb-cardhead .sub { margin-bottom: 0; }
   .sb-cardhead button { flex: none; }
   .sb-hint { font-size: 11px; color: var(--faint); margin-bottom: 7px; text-transform: uppercase; letter-spacing: .04em; }
-  .sb-preview { background: #0c0d10; color: #ececf0; border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: 11px 13px; font-family: var(--mono); font-size: 13px; line-height: 1.75; overflow-x: auto; white-space: pre; }
+  .sb-preview { overflow-x: auto; } /* the terminal itself is drawn inside (.sb-term) */
   .sb-preview .sb-row { display: flex; }
   .sb-preview .sb-grow { flex: 1; }
   .sb-preview .sb-sep { color: #4b4e57; }
@@ -954,7 +968,8 @@
       <a href="#tools" data-page="tools"><span class="ic">⧉</span> Tools <span class="count" id="n-mcp"></span></a>
       <a href="#behavior" data-page="behavior"><span class="ic">⚙</span> Behavior &amp; prompt</a>
       <a href="#look" data-page="look"><span class="ic">◐</span> Look &amp; notifications</a>
-      <a href="#data" data-page="data"><span class="ic">▤</span> Logs &amp; data <span class="count" id="n-failed"></span></a>
+      <a href="#logs" data-page="logs"><span class="ic">▤</span> Logs <span class="count" id="n-failed"></span></a>
+      <a href="#data" data-page="data"><span class="ic">⇄</span> Import, export &amp; files</a>
     </nav>
     <div class="using" id="using"></div>
   </aside>
@@ -979,7 +994,7 @@
             <label class="free-only" title="only the providers that are on (their switch): the ones off are hidden"><input type="checkbox" id="on-only">On only</label>
             <select id="m-kind" aria-label="which providers to show" title="all of them, only the API providers, or only the coding CLIs"><option value="all">All</option><option value="api">Providers only</option><option value="cli">CLIs only</option></select>
             <select id="m-sort" hidden aria-label="sort the models"><option value="name">Sort by name</option></select>
-            <button class="small ghost" id="fold-all" type="button">Collapse all</button>
+            <button class="small ghost" id="fold-all" type="button" hidden>Collapse all</button>
             <button class="small" id="refetch-all" type="button" title="ask every provider that's on for its model list again, side by side (one with its list switched off isn't asked)">Refetch all</button>
             <button class="small ghost" id="on-all" type="button" title="switch every provider on or off (off: kept, but HeartCode skips its models)"></button>
             <button class="small model-only" id="dev-all" type="button" title="ask models.dev what each listed model can do: tool calls, context, thinking, images, price">Update model info</button>
@@ -1269,6 +1284,13 @@
     </section>
   </main>
 </div>
+<dialog id="pm" class="pm" aria-labelledby="pm-title">
+  <div class="pm-h"><div><h2 id="pm-title" style="margin:0"></h2><p class="sub" id="pm-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="pm-close" type="button" aria-label="close">✕</button></div>
+  <div class="pm-bar"><input type="search" id="pm-q" placeholder="Search its models…" autocomplete="off"><button class="small" id="pm-tick" type="button">Tick all shown</button><button class="small" id="pm-refetch" type="button">Refetch</button></div>
+  <div class="pm-list" id="pm-list"></div>
+  <form class="pm-custom" id="pm-custom"><span class="muted">A model it has but doesn't list:</span><input type="text" name="name" placeholder="its exact name (several: commas)" autocomplete="off" spellcheck="false"><button class="small" type="submit">Add custom model</button></form>
+  <div class="pm-foot"><span id="pm-count" class="muted"></span><span style="flex:1"></span><button class="small ghost" id="pm-clear" type="button">Clear</button><button class="small primary" id="pm-add" type="button"></button></div>
+</dialog>
 <dialog id="ms" aria-labelledby="ms-title">
   <form>
     <h2 id="ms-title"></h2>
@@ -1487,7 +1509,7 @@ const tile = (name, tone, big = false) => {
   return t
 }
 // each part of the page: its icon and its color (the sidebar, the page's title)
-const PART = { failing: ['swap', 'amber'], tools: ['tool', 'teal'], look: ['palette', 'pink'], data: ['folder', 'gray'], models: ['list', 'blue'], providers: ['server', 'blue'], tests: ['play', 'green'], mode: ['cpu', 'violet'], permissions: ['shield', 'green'], web: ['globe', 'teal'], behavior: ['sliders', 'slate'], appearance: ['palette', 'pink'], voice: ['mic', 'amber'], statusbar: ['layout', 'slate'], notify: ['bell', 'amber'], skills: ['sparkles', 'violet'], mcp: ['plug', 'teal'], prompts: ['message', 'pink'], logging: ['wrench', 'gray'], move: ['swap', 'gray'], files: ['folder', 'gray'] }
+const PART = { failing: ['swap', 'amber'], tools: ['tool', 'teal'], look: ['palette', 'pink'], logs: ['wrench', 'gray'], data: ['folder', 'gray'], models: ['list', 'blue'], providers: ['server', 'blue'], tests: ['play', 'green'], mode: ['cpu', 'violet'], permissions: ['shield', 'green'], web: ['globe', 'teal'], behavior: ['sliders', 'slate'], appearance: ['palette', 'pink'], voice: ['mic', 'amber'], statusbar: ['layout', 'slate'], notify: ['bell', 'amber'], skills: ['sparkles', 'violet'], mcp: ['plug', 'teal'], prompts: ['message', 'pink'], logging: ['wrench', 'gray'], move: ['swap', 'gray'], files: ['folder', 'gray'] }
 // a button's icon, by what it says: [words it starts with, icon, kind (its color)]
 const BUTTON_ICONS = [
   [/^save|^keep only/i, 'save', 'k-save'], [/^\+|^add|^new /i, 'plus', 'k-add'], [/^install/i, 'download', 'k-save'], [/^import/i, 'download', 'k-info'],
@@ -1506,6 +1528,7 @@ const TITLE_ICONS = [
 // Icons put where they belong, as things are drawn (one pass: a button or title that has one is left alone)
 function decorate(root = document.body) {
   for (const b of root.querySelectorAll('button:not([data-ic])')) {
+    b.dataset.ic = '0' // looked at once: not again on every change (thousands of buttons in the lists)
     if (b.closest('.acts, .mt-h:not(.mt-hpick), .chip, .pill, .seg, .subtabs, .theme-btn, .f-tog, .sw, nav, .md .it, .r-var, [data-no-ic]') || b.querySelector('.icon')) continue
     const text = b.textContent.trim()
     const hit = BUTTON_ICONS.find(([re]) => re.test(text))
@@ -1521,12 +1544,13 @@ function decorate(root = document.body) {
     t.prepend(tile(hit[1], hit[2]))
   }
 }
-let decorating = false
-new MutationObserver(() => {
-  if (decorating) return
-  decorating = true
-  queueMicrotask(() => ((decorating = false), decorate()))
-}).observe(document.documentElement, { childList: true, subtree: true, characterData: true })
+// only what was just added is looked at (not the whole page on every change)
+let added = new Set()
+new MutationObserver((recs) => {
+  const first = !added.size
+  for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1) added.add(n)
+  if (first && added.size) queueMicrotask(() => { const now = added; added = new Set(); for (const n of now) if (n.isConnected) decorate(n.matches?.('button') ? n.parentElement ?? n : n) })
+}).observe(document.documentElement, { childList: true, subtree: true })
 // the sidebar's parts and the pages' titles: their tiles
 // a phone (or a narrow window): said once that the page is made for a desktop; dismissed, not again in this browser
 addEventListener('DOMContentLoaded', () => {
@@ -1693,7 +1717,7 @@ addEventListener('scroll', drawVirtual, { capture: true, passive: true }) // the
 addEventListener('resize', drawVirtual)
 
 // pages: one at a time, from the address (#providers…)
-const GROUPS = { providers: ['providers'], models: ['models'], tests: ['tests'], failing: ['failing'], mode: ['mode'], permissions: ['permissions'], tools: ['web', 'mcp', 'skills'], behavior: ['behavior', 'prompts'], look: ['appearance', 'statusbar', 'notify', 'voice'], data: ['logging', 'move', 'files'] }
+const GROUPS = { providers: ['providers'], models: ['models'], tests: ['tests'], failing: ['failing'], mode: ['mode'], permissions: ['permissions'], tools: ['web', 'mcp', 'skills'], behavior: ['behavior', 'prompts'], look: ['appearance', 'statusbar', 'notify', 'voice'], logs: ['logging'], data: ['move', 'files'] }
 const PAGES = Object.values(GROUPS).flat() // every section
 const groupOf = (sec) => Object.keys(GROUPS).find((g) => GROUPS[g].includes(sec))
 const MOVED = { general: 'permissions' } // older links
@@ -1701,6 +1725,7 @@ const MOVED = { general: 'permissions' } // older links
 const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return GROUPS[h] ? h : groupOf(h) ?? 'providers' }
 const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return !GROUPS[h] && groupOf(h) ? h : null }
 const stepBar = () => {}
+let MODE_STAMP = null // what the Mode page last showed
 function showPage() {
   for (const p of PAGES) $('page-' + p).classList.toggle('on', GROUPS[page()].includes(p))
   $('page-' + GROUPS[page()][0]).querySelector('.head').after(document.querySelector('.job-slot[data-where="page"]')) // what's loading: under this page's title
@@ -1708,7 +1733,8 @@ function showPage() {
   for (const a of document.querySelectorAll('.subtabs a')) a.classList.toggle('on', a.dataset.tab === page())
   if (S) drawUsing(S)
   stepBar()
-  if (page() === 'data') drawDisk()
+  if (page() === 'logs') drawDisk()
+  if (page() === 'mode' && S) ((MODE_STAMP = null), drawMine(S))
   scrollTo(0, 0)
   if (partAsked()) setTimeout(() => $('page-' + partAsked()).scrollIntoView({ block: 'start' }), 0) // #mcp: the Tools page, at MCP servers
   fillHeight()
@@ -2541,6 +2567,7 @@ document.addEventListener('mousedown', hideHint)
 addEventListener('scroll', hideHint, true)
 
 function drawProviders(s) {
+  if ($('pm').open) drawPM() // a provider's models, open in its dialog
   const order = s.order
   const none = !s.providers.length
   // the steps: always on the page (nothing jumps when one is done), ticked off as you go
@@ -2676,6 +2703,69 @@ function showRow(provider, id, said) {
   row.classList.add('flash')
 }
 // Off your list, the one in use too: the next one becomes #1, or none is left (asked first, then).
+// A provider's models, in a dialog: search, tick (or click one to add or take it off), add the ticked, add one by name
+let PM = null // the provider shown
+const PM_TICK = new Set()
+function openPM(name) {
+  PM = name
+  PM_TICK.clear()
+  $('pm-q').value = ''
+  if (!MODELS[name] || MODELS[name].error) loadModels(name, true)
+  drawPM()
+  if (!$('pm').open) $('pm').showModal()
+  setTimeout(() => $('pm-q').focus(), 0)
+}
+function drawPM() {
+  if (!PM) return
+  const p = S.providers.find((x) => x.name === PM)
+  if (!p) return $('pm').close()
+  const m = MODELS[PM] ?? {}
+  const q = $('pm-q').value.trim().toLowerCase()
+  const ids = [...new Set([...(m.list ?? []), ...(p.added ?? [])])].filter((id) => !q || id.toLowerCase().includes(q))
+  const inList = (id) => placeOf(PM, id) !== undefined
+  $('pm-title').textContent = `${PM}'s models`
+  $('pm-sub').textContent = m.loading ? 'Loading its models…' : m.error ? `Can't list its models: ${shortError(m.error)}` : `${(m.list?.length ?? 0) + (p.added?.length ?? 0)} models · ${S.order.filter((t) => t.provider === PM).length} in your list`
+  put($('pm-list'), ids.length ? ids.map((id) => h('div', { className: 'pm-row' + (inList(id) ? ' in' : ''), onclick: (e) => {
+      if (e.target.matches('input')) return
+      inList(id) ? removeMine(PM, id) : addModel(PM, id)
+    } },
+    h('input', { type: 'checkbox', checked: inList(id) || PM_TICK.has(id), disabled: inList(id), onchange: (e) => (e.target.checked ? PM_TICK.add(id) : PM_TICK.delete(id), drawPMFoot()) }),
+    h('span', { className: 'nm', title: id, textContent: id + ((p.added ?? []).includes(id) && !(m.list ?? []).includes(id) ? '  · custom' : '') }),
+    h('span', { className: 'st', textContent: inList(id) ? '✓ in your list' : '+ Add' }))) : h('div', { className: 'pm-empty', textContent: m.loading ? 'Loading…' : q ? `No model matches "${q}".` : 'No models listed. Add one by its name below.' }))
+  drawPMFoot()
+}
+function drawPMFoot() {
+  $('pm-count').textContent = PM_TICK.size ? `${PM_TICK.size} ticked` : 'Tick models, or click one to add it at once.'
+  $('pm-add').textContent = `Add ${PM_TICK.size || ''} to your list`.replace('  ', ' ')
+  $('pm-add').disabled = !PM_TICK.size
+}
+addEventListener('DOMContentLoaded', () => {
+  $('pm-close').onclick = () => $('pm').close()
+  $('pm').addEventListener('close', () => { PM = null; PM_TICK.clear() })
+  $('pm-q').oninput = drawPM
+  $('pm-refetch').onclick = () => PM && loadModels(PM, true, true)
+  $('pm-clear').onclick = () => (PM_TICK.clear(), drawPM())
+  $('pm-tick').onclick = () => { for (const r of $('pm-list').querySelectorAll('.pm-row:not(.in) .nm')) PM_TICK.add(r.title); drawPM() }
+  $('pm-add').onclick = () => {
+    const add = [...PM_TICK].filter((id) => placeOf(PM, id) === undefined).map((model) => ({ provider: PM, model }))
+    if (!add.length) return
+    PM_TICK.clear()
+    saveOrder([...S.order, ...add], `${add.length} of ${PM}'s models added to your list`)
+  }
+  $('pm-custom').onsubmit = (e) => {
+    e.preventDefault()
+    const p = S.providers.find((x) => x.name === PM)
+    const box = e.target.elements.name
+    const ids = [...new Set(box.value.split(',').map((x) => x.trim()).filter(Boolean))]
+    if (!p || !ids.length) return
+    const has = new Set([...(MODELS[PM]?.list ?? []), ...(p.added ?? [])])
+    const add = ids.filter((id) => !has.has(id))
+    for (const id of ids) PM_TICK.add(id)
+    box.value = ''
+    if (!add.length) return drawPM()
+    act('/api/provider/added', { name: PM, models: add }, `${add.join(', ')}: added to ${PM}, and ticked`)
+  }
+})
 const removeMine = (provider, id) => {
   const rest = S.order.filter((t) => t.provider !== provider || t.model !== id)
   if (!rest.length && !confirm(`Take off ${id}? It's the only model: HeartCode then has none to use until one is chosen.`)) return
@@ -2818,10 +2908,11 @@ function buildCatalog(view, s) {
         m.off ? h('span', { className: 'tag', textContent: 'list off', title: "its list isn't loaded: add a model by its name, in the box on the right" }) : m.loading ? h('span', { className: 'tag', textContent: 'loading…' }) : m.error ? h('span', { className: 'tag err', textContent: "can't list its models", title: m.error }) : m.none ? h('span', { className: 'tag', textContent: 'not loaded', title: p.off ? `${p.name} is off: its list isn't asked for` : 'tick it and press Load models' }) : h('span', { className: 'tag', textContent: `${m.list.length} model${m.list.length === 1 ? '' : 's'}` }),
         h('span', { className: 'tag inlist', hidden: true }),
         h('span', { className: 'meta mono', textContent: p.baseUrl, title: `${p.baseUrl} · key ${p.key || 'none'}` })),
-      h('form', { className: 'by-name' },
+      h('form', { className: 'by-name', hidden: true },
         h('input', { type: 'text', name: 'name', placeholder: 'add a model by its name', 'aria-label': `add models to ${p.name} by their names`, title: `a model's exact name, or several separated by commas: added to ${p.name} (not to the list: click one to put it there), also ones ${p.name} doesn't list` }),
         h('button', { className: 'small', textContent: '+ Add custom' })),
       m.off || m.loading ? null : h('button', { className: 'small', type: 'button', textContent: 'Refetch', title: `ask ${p.name} for its model list again`, 'data-act': 'refetch' }),
+      h('button', { className: 'small primary', type: 'button', textContent: 'Models', title: `${p.name}'s models: tick the ones you want, add them to your list, or add one by its name`, 'data-act': 'models' }),
       h('button', { className: 'small', type: 'button', textContent: 'Edit', title: 'its address and key, its model list, delete it', 'data-act': 'edit' })),
     ids.length ? h('div', { className: 'rows' }, ids.map((id) => h('div', { className: 'mwrap', 'data-model': id },
       h('input', { type: 'checkbox', className: 'pick', 'aria-label': `select ${id}` }),
@@ -2941,7 +3032,7 @@ function drawPicks(view = catView()) {
     const id = w?.dataset.model
     const act_ = e.target.closest('[data-act]')?.dataset.act
     if (e.target.closest('input, label, form, .cat-note button') && act_ !== 'reload') return // their own (change, submit)
-    if (act_ === 'fold') return fold(name)
+    if (act_ === 'fold' || act_ === 'models') return openPM(name)
     if (act_ === 'edit') return openForm(provOf(sec))
     if (act_ === 'reload' || act_ === 'refetch') return loadModels(name, true, true)
     if (act_ === 'test') return hello(name, id)
@@ -3359,24 +3450,29 @@ function drawMine(s) {
   }
   const byLabel = Object.fromEntries([...settings.querySelectorAll('.mt-set, .h-order')].map((c) => [(c.title || '').split('\n')[0], c]))
   const rows = (...names) => names.map((x) => asRow(byLabel[x])).filter(Boolean)
-  put($('mode-card'), F && order.length
-    ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same.` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models', 'Helpers'),
-       orch ? null : h('p', { className: 'sub', textContent: 'Helpers and their jobs: on the Models page, the Helper column (or tick several and press Set up…).' })]
-    : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (on Providers: open a provider, tick its models).' }), ...rows('Helpers')])
-  // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
-  if (F && order.length) {
-    const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
-    const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...(Array.isArray(F[k]) ? F[k] : []), { provider: t.provider, model: t.model }] : (F[k] ?? []).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
-    const pickTable = (cols) => h('div', { className: 'pick-table' },
-      h('div', { className: 'pt-h' }, h('span', { textContent: 'Model' }), ...cols.map(([, label]) => h('span', { textContent: label }))),
-      // the picked first (also ones no longer in the list), then the rest of the list in order
-      ...(() => { const seen = new Set(); return [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) })().map((t) => h('div', { className: 'pt-r' },
-        h('span', {}, h('b', { textContent: t.model }), ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
-        ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) })))))
-    $('mode-card').append(orch
-      ? h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Who does what' }), h('p', { className: 'sub', textContent: 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' }),
-          pickTable([['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']]))
-      : h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Which models answer' }), h('p', { className: 'sub', textContent: 'None picked: the whole list, in order.' }), pickTable([['session', 'Answers', 'answering']])))
+  // the Mode page: built only while it's shown, and only when what it shows changed (a big table of switches)
+  const modeStamp = JSON.stringify([F, order.map(keyOf), orch, S.helpersAuto])
+  if (page() === 'mode' && modeStamp !== MODE_STAMP) {
+    MODE_STAMP = modeStamp
+    put($('mode-card'), F && order.length
+      ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same.` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models', 'Helpers'),
+         orch ? null : h('p', { className: 'sub', textContent: 'Helpers and their jobs: on the Models page, the Helper column (or tick several and press Set up…).' })]
+      : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (on Providers: open a provider, tick its models).' }), ...rows('Helpers')])
+    // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
+    if (F && order.length) {
+      const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
+      const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...(Array.isArray(F[k]) ? F[k] : []), { provider: t.provider, model: t.model }] : (F[k] ?? []).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
+      const pickTable = (cols) => h('div', { className: 'pick-table' },
+        h('div', { className: 'pt-h' }, h('span', { textContent: 'Model' }), ...cols.map(([, label]) => h('span', { textContent: label }))),
+        // the picked first (also ones no longer in the list), then the rest of the list in order
+        ...(() => { const seen = new Set(); return [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) })().map((t) => h('div', { className: 'pt-r' },
+          h('span', {}, h('b', { textContent: t.model }), ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
+          ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) })))))
+      $('mode-card').append(orch
+        ? h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Who does what' }), h('p', { className: 'sub', textContent: 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' }),
+            pickTable([['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']]))
+        : h('div', { style: 'margin-top:14px' }, h('h2', { textContent: 'Which models answer' }), h('p', { className: 'sub', textContent: 'None picked: the whole list, in order.' }), pickTable([['session', 'Answers', 'answering']])))
+    }
   }
   $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: normal & helpers'
   $('nav-mode').textContent = orch ? 'Mode & workers' : 'Mode & helpers'
@@ -4002,7 +4098,7 @@ function drawText() {
   if (atEnd) box.scrollTop = box.scrollHeight // following the end, unless you scrolled up to read
 }
 setInterval(() => {
-  if (page() !== 'data' || VIEW === 'requests' || !LIVE || document.hidden) return
+  if (page() !== 'logs' || VIEW === 'requests' || !LIVE || document.hidden) return
   if (LOGRUNS.find((r) => r.run === LOGRUN)?.live || !LOGRUN) readText().then(() => !LOGRUN && showView())
 }, 2000)
 
@@ -4464,15 +4560,69 @@ function sbRenderPalette() {
   pal.ondrop = (e) => { if (sbDrag && sbDrag.from !== 'palette') { e.preventDefault(); sbLines[sbDrag.from.line][sbDrag.from.side].splice(sbDrag.from.idx, 1); sbDrag = null; sbRenderAll(); sbSave() } }
 }
 
+// The preview: the terminal's own status bar, drawn the way HeartCode draws it (bin/heartcode.js App.status):
+// the theme's colors, the same items with sample values, " │ " between them, the right group pushed to the
+// edge, too wide: the same items dropped first, one row too long: split in two, never more than two rows.
+// Under the input box, as it sits in the terminal; the width is a terminal's columns.
+const SB_DROP_FIRST = ['cache', 'tps', 'images', 'thinking', 'autocompact', 'provider', 'cost', 'mode', 'ctx', 'worktree']
+let SB_COLS = 120
+function sbParts() {
+  const s = S ?? {}
+  const t = s.order?.[0]
+  const name = t ? `${t.provider}/${t.model.length > 28 ? t.model.slice(0, 14) + '…' + t.model.slice(-12) : t.model}` : 'local/qwen4-35b-a3b'
+  const F = s.folder
+  const orch = F ? F.mode !== 'manual' : true
+  const n = (F?.orchestrators?.length) || 1
+  const seg = (role, text) => ({ role, text })
+  return {
+    provider: [seg('brand', '●')],
+    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'all'}`)] : [seg('info', name)],
+    mode: null, // only for a model that can't call tools
+    thinking: [seg('think', `thinking${s.settings?.effort && s.settings.effort !== 'default' ? ` · ${s.settings.effort}` : ''}`)],
+    images: [seg('muted', 'images')],
+    ctx: [seg('faint', 'ctx'), seg(null, ' '), seg('ok', '57k/262k'), seg(null, ' '), seg('faint', '22%')],
+    tps: [seg('muted', '48'), seg(null, ' '), seg('faint', 'tok/s')],
+    cache: [seg('faint', 'cache'), seg(null, ' '), seg('ok', '82%')],
+    cost: [seg('muted', '$0.14')],
+    autocompact: s.settings?.autoCompact === false ? [seg('faint', 'auto-compact off')] : null,
+    worktree: [seg('info', '⎇ heartcode/feature')],
+    background: [seg('info', '⚙ 1 running'), seg('faint', ' Alt+B')],
+    jobs: [seg('job', '2 jobs'), seg(null, ' '), seg('faint', 'qwen4…, glm-5.3…')],
+    update: null, // only when a newer HeartCode is out
+    permissions: [{ all: seg('ok', 'runs everything'), commands: seg('warn', 'asks before commands'), ask: seg('warn', 'asks before changes'), plan: seg('info', 'plan mode') }[s.settings?.permissions] ?? seg('ok', 'runs everything')],
+  }
+}
+function sbRows(cols) {
+  const parts = sbParts()
+  const sep = [{ role: 'ghost', text: ' │ ' }]
+  const len = (segs) => segs.reduce((n, x) => n + [...x.text].length, 0)
+  const join = (ids, gone = new Set()) => ids.filter((id) => !gone.has(id) && parts[id]).flatMap((id, i) => (i ? [...sep, ...parts[id]] : parts[id]))
+  let layout = sbLines.filter((l) => l.left.length || l.right.length)
+  const fits = (row) => len([...join(row.left), ...(row.left.length && row.right.length ? sep : []), ...join(row.right)]) <= cols - 2
+  if (layout.length === 1 && layout[0].right.length && !fits(layout[0])) layout = [{ left: layout[0].left, right: [] }, { left: layout[0].right, right: [] }]
+  return layout.map((row) => {
+    const gone = new Set()
+    const all = () => [...join(row.left, gone), ...(join(row.left, gone).length && join(row.right, gone).length ? sep : []), ...join(row.right, gone)]
+    for (const id of SB_DROP_FIRST) if (len(all()) > cols - 2 && parts[id]) gone.add(id)
+    const left = join(row.left, gone)
+    const right = join(row.right, gone)
+    if (!right.length || !left.length) return left.length ? left : right
+    const pad = cols - 1 - len(left) - len(right) - 1
+    return pad > 0 ? [...left, { role: null, text: ' '.repeat(pad) }, ...right] : [...left, ...sep, ...right]
+  }).filter((r) => r.some((x) => x.text.trim())).slice(0, 2)
+}
 function sbRenderPreview() {
   const box = $('sb-preview')
-  if (!sbOn) return put(box, h('span', { className: 'sb-empty', textContent: '(the status bar is off)' }))
-  const lines = sbLines.filter((l) => l.left.length || l.right.length)
-  if (!lines.length) return put(box, h('span', { className: 'sb-empty', textContent: '(no items — the bar will be empty)' }))
-  const sepJoin = (ids) => ids.flatMap((id, i) => [i ? h('span', { className: 'sb-sep', textContent: ' │ ' }) : null, document.createTextNode(sbSample(id))].filter(Boolean))
-  put(box, ...lines.map((l) => (l.right.length
-    ? h('div', { className: 'sb-row' }, h('span', { className: 'sb-grow' }, ...sepJoin(l.left)), h('span', {}, ...sepJoin(l.right)))
-    : h('div', { className: 'sb-row' }, ...sepJoin(l.left)))))
+  const pal = S?.palette ?? {}
+  const term = (...rows) => h('div', { className: 'sb-term', style: `background:${pal.background || '#16161e'};color:${pal.text || '#d4d4d8'};width:${SB_COLS + 2}ch` }, ...rows)
+  const rule = () => h('div', { style: `color:${pal.ghost || '#3f4451'}`, textContent: '─'.repeat(SB_COLS) })
+  const line = (segs) => h('div', { className: 'sb-tline' }, ' ', ...segs.map((x) => h('span', { style: x.role ? `color:${pal[x.role] || 'inherit'}` : '', textContent: x.text })))
+  const input = () => h('div', { className: 'sb-tline' }, ' ', h('span', { style: `color:${pal.brand || '#ff6b9d'}`, textContent: '♥' }), ' ', h('span', { className: 'sb-cur', style: `background:${pal.brand || '#ff6b9d'}` }, ' '))
+  const widths = h('div', { className: 'sb-widths' }, h('span', { className: 'muted', textContent: 'Terminal width:' }), ...[80, 100, 120, 160].map((w) => h('button', { type: 'button', className: 'small' + (SB_COLS === w ? ' primary' : ''), textContent: `${w} columns`, onclick: () => ((SB_COLS = w), sbRenderPreview()) })))
+  if (!sbOn) return put(box, widths, term(rule(), input(), rule(), h('div', { className: 'sb-tline', style: `color:${pal.faint || '#6b7280'}`, textContent: ' (the status bar is off: nothing under the input)' })))
+  const rows = sbRows(SB_COLS)
+  put(box, widths, term(rule(), input(), rule(), ...(rows.length ? rows.map(line) : [h('div', { className: 'sb-tline', style: `color:${pal.faint || '#6b7280'}`, textContent: ' (no items: the bar is empty)' })])),
+    h('p', { className: 'sub', style: 'margin:8px 0 0', textContent: 'Sample values; the model, mode and permission are yours. Items that don\'t apply at a moment (a model that can\'t call tools, a newer version) aren\'t shown. Too narrow: the least needed items go first; a row too long becomes two; never more than two rows.' }))
 }
 
 function sbPayload() {
@@ -4605,7 +4755,7 @@ if (token) {
   for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => later && !document.querySelector('dialog[open]') && (render(later), (later = null)))
   events.addEventListener('request', (e) => {
     const r = JSON.parse(e.data)
-    if (page() === 'data') drawDisk() // the logs grew
+    if (page() === 'logs') drawDisk() // the logs grew
     if (!REQS) return
     REQS.unshift(r)
     if (REQS.length === 1 || !reqShown(r)) return drawReqs()

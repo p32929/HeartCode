@@ -2,6 +2,20 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.246 (2026-12-20)
+
+- **A provider's models open in a dialog**: its **Models** button (or its row's arrow) shows them with a search,
+  each as a checkbox, the name and "+ Add" or "✓ in your list"; click one to add it, or tick several and
+  **Add N to your list**; add a model it doesn't list by its name. The Providers page stays a list of providers.
+- **The settings page no longer slows the browser**: the icons for buttons were looked for again in the whole
+  page (thousands of buttons in the lists) on every change; now only what's new is looked at, once. The Mode &
+  workers page's table is built only while it's open, and only when what it shows changed.
+- **The status bar's preview is the terminal's**: drawn the way HeartCode draws it (the theme's colors, the
+  same items, " │ " between them, the right group at the edge, the least needed items dropped first when it's
+  too narrow, a row too long split in two, never more than two rows), under the input, at 80 to 160 columns.
+  The status bar's page uses the whole width.
+- **Logs on a page of their own**; Import, export & files on another.
+
 ## 0.1.245 (2026-12-20)
 
 - **Settings page, one page per thing**: the sidebar is ten plain items, no groups: Providers, Models, Tests,
