@@ -1761,6 +1761,7 @@ export function listedPrice(m) {
     [num(m.input_price), num(m.output_price), () => 1e6],
     [num(m.pricepermilliontokens), num(m.output_pricepermilliontokens), () => 0.01],
     [num(cfPrice(m, /^per M input tokens$/i)), num(cfPrice(m, /^per M output tokens$/i)), () => 1],
+    [num(m.cost?.text?.input?.price ?? m.cost?.input), num(m.cost?.text?.output?.price ?? m.cost?.output), () => 1], // opencode Zen and models.dev-shaped lists: $ per million
   ]) {
     if (i === undefined && o === undefined) continue
     const per = (x) => (x === undefined ? undefined : Number((x * k(x)).toPrecision(6)))

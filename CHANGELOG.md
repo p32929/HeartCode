@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.250 (2026-12-21)
+
+- **Add free, paid or all models**: a provider's dialog has All · Free · Paid · Price unknown (with counts), and
+  Tick all shown takes what's shown; the Providers page has "Add the [free ▾] models of the ticked providers (or
+  all that are on) to your list", which loads the lists it needs first. Free: the provider lists it at $0, or its
+  name says free; paid: a price above $0, or the provider says it costs; the rest: price unknown.
+- **opencode Zen's prices are read** from its model list (cost.text.input/output), like OpenRouter's and others'.
+
 ## 0.1.249 (2026-12-20)
 
 - **Helpers are workers**: one list for both modes. In orchestrator mode the workers take the orchestrator's

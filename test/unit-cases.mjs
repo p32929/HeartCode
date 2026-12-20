@@ -1154,3 +1154,11 @@ test('Reset to defaults on a settings page drops only that page\'s settings; the
     s.close()
   }
 })
+
+test('a provider\'s own price is read from its model list, opencode Zen\'s shape too', async () => {
+  const { listedPrice } = await import('../src/settings.js')
+  assert.deepEqual(listedPrice({ cost: { text: { input: { price: 0, cache: { read: 0 } }, output: { price: 0 } } } }), { input: 0, output: 0 }, 'Zen: free')
+  assert.deepEqual(listedPrice({ cost: { text: { input: { price: 1.25 }, output: { price: 10 } } } }), { input: 1.25, output: 10 }, 'Zen: $ per million')
+  assert.deepEqual(listedPrice({ pricing: { prompt: '0.000001', completion: '0.000002' } }), { input: 1, output: 2 }, 'OpenRouter: per token')
+  assert.equal(listedPrice({ id: 'x' }), undefined, 'no price said')
+})
