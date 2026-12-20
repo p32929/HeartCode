@@ -1170,9 +1170,12 @@ class App {
     const key = `${now?.provider}/${now?.model}`
     if (this.teamMemo?.key === key && this.teamMemo.cfg === this.cfg && Date.now() - this.teamMemo.at < 2000) return this.teamMemo.list.slice()
     const tested = readJson(path.join(HOME, 'model-tests.json'), {}) // the settings page's tests
-    const list = this.sessionModels()
+    // the workers take side jobs too (one list for both modes: the ones picked, else all of yours); who gets a
+    // job is picked by tests, rankings and the track record (no helper picks or job tags of your own)
+    const picked = this.cfg.workers === 'orchestrators' || (Array.isArray(this.cfg.workers) && this.cfg.workers.length)
+    const list = (picked ? this.workers() : this.sessionModels()) // none picked: this session's models (a pinned -m: none besides it)
       .filter((t) => !(t.provider === now?.provider && t.model === now?.model))
-      .map((t) => ({ ...t, ...this.abilities(t), jobs: jobsOf(this.cfg.helpers?.[`${t.provider}/${t.model}`]), ms: tested[`${t.provider}/${t.model}`]?.ms, price: priceOf(t.provider, this.cfg.providers[t.provider]?.baseUrl, t.model), auto: this.cfg.helpersAuto === true })) // price: models.dev's, $ per million tokens // jobs: ticked as a helper on Your models (what for); ms: how fast it answered its test; auto: helpers picked for you (a job goes to the fastest that's good at it)
+      .map((t) => ({ ...t, ...this.abilities(t), jobs: undefined, ms: tested[`${t.provider}/${t.model}`]?.ms, price: priceOf(t.provider, this.cfg.providers[t.provider]?.baseUrl, t.model), auto: this.cfg.helpersAuto === true })) // price: models.dev's, $ per million tokens // jobs: ticked as a helper on Your models (what for); ms: how fast it answered its test; auto: helpers picked for you (a job goes to the fastest that's good at it)
       .sort(this.byScore()) // best-ranked first
     this.teamMemo = { key, cfg: this.cfg, at: Date.now(), list }
     return list.slice()

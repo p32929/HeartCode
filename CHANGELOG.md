@@ -2,6 +2,69 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.249 (2026-12-20)
+
+- **Helpers are workers**: one list for both modes. In orchestrator mode the workers take the orchestrator's
+  jobs; in manual mode #1's side jobs (a screenshot to look at, a review, a part of the plan). Every model is a
+  worker unless you pick some (Mode & workers → Choose models…, now with an Answers and a Worker switch in manual
+  mode); HeartCode gives each job to the best of them (tests, rankings, track record). The Helper column, its
+  on/off switches and the job tags are gone; a run pinned with -m still has no other model.
+- **README**: the settings walkthrough and screenshots follow the page as it is now (one page per thing, a
+  provider's models in a dialog, Tests, When a model fails with its defaults, Mode & workers, the status bar's
+  preview). **SKILL.md**: workers, the Tests page, a new message starting on the last working model.
+
+## 0.1.248 (2026-12-20)
+
+- **Reset to defaults** on each settings page with settings (Tests, When a model fails, Mode & workers,
+  Permissions, Web search, Behavior, Appearance, Status bar, Notifications, Voice input, Logs): that page's
+  settings go back to their defaults, after a confirm. What's yours stays: the model list and its order,
+  providers, MCP servers, skills, prompts, Telegram's bot and chat, your SearXNG address.
+
+## 0.1.247 (2026-12-20)
+
+- **New defaults** (where you haven't set them): Give up 60 s (was 45), and a new message goes to the model
+  that answered last (was #1). Stalled 60 s, "if one fails: switch model" and learning from each model's track
+  record (on) stay the defaults.
+- **Mode & workers: the models are in a dialog** (Choose models…): search them, "picked only", a switch per
+  model (orchestrator and worker, or answers); only what matches is drawn (the first 200), so a list of
+  thousands of models no longer freezes the page.
+
+## 0.1.246 (2026-12-20)
+
+- **A provider's models open in a dialog**: its **Models** button (or its row's arrow) shows them with a search,
+  each as a checkbox, the name and "+ Add" or "✓ in your list"; click one to add it, or tick several and
+  **Add N to your list**; add a model it doesn't list by its name. The Providers page stays a list of providers.
+- **The settings page no longer slows the browser**: the icons for buttons were looked for again in the whole
+  page (thousands of buttons in the lists) on every change; now only what's new is looked at, once. The Mode &
+  workers page's table is built only while it's open, and only when what it shows changed.
+- **The status bar's preview is the terminal's**: drawn the way HeartCode draws it (the theme's colors, the
+  same items, " │ " between them, the right group at the edge, the least needed items dropped first when it's
+  too narrow, a row too long split in two, never more than two rows), under the input, at 80 to 160 columns.
+  The status bar's page uses the whole width.
+- **Logs on a page of their own**; Import, export & files on another.
+
+## 0.1.245 (2026-12-20)
+
+- **Settings page, one page per thing**: the sidebar is ten plain items, no groups: Providers, Models, Tests,
+  When a model fails, Mode & workers, Permissions, Tools (web search & browser, MCP servers, skills), Behavior
+  & prompt, Look & notifications (appearance, status bar, notifications, voice), Logs & data (logs, import &
+  export, settings files). Old links (#mcp, #statusbar…) open the page their part is on, scrolled to it.
+- **Models are picked on Providers only**: open a provider and its models show as a checkbox, the name, and
+  "+ Add" or "in your list" (and "custom" for one added by its name); tick some and **Add N to the list**, or
+  add a model by its name. Models' **+ Add models** goes there.
+- **No prices anywhere**: no Price column, no price in a model's details or info, no Free filter, no sort by price.
+
+## 0.1.244 (2026-12-19)
+
+- **Fixed: Refetch (and Refetch all) failed for every provider** with "The path argument must be of type
+  string": the provider answered, but saving its list hit a name the folder picks' code had reused for
+  something else. Lists load and are kept again (a test covers it).
+
+## 0.1.243 (2026-12-19)
+
+- **Refetch all** on the settings page's Providers & CLIs: every provider that's on is asked for its model list
+  again, side by side, in one click, with the progress shown (one with its list switched off isn't asked).
+
 ## 0.1.242 (2026-12-19)
 
 - **README**: the settings walkthrough follows the new page (the five setup steps, then the groups), with new

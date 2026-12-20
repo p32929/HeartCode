@@ -1120,3 +1120,37 @@ test('"I can\'t" in an answer: found in several phrasings and languages; sent ba
   const t = { ...s, cantTold: false, webUsed: true }
   assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'it searched the web')
 })
+
+test('the settings page fetches a provider\'s model list again (Refetch, Refetch all) and keeps it', async () => {
+  const { start } = await import('./fake.mjs')
+  const { startSettings } = await import('../src/settings.js')
+  const fake = await start()
+  const s = await startSettings({ cfg: { providers: { fake: { baseUrl: fake.url, apiKey: 'x' } } } })
+  try {
+    const r = await s.api('POST /api/models', { name: 'fake', fresh: true }) // threw "path must be a string" when a name hid the lists' file
+    assert.ok(r.models.length > 0, JSON.stringify(r).slice(0, 300))
+    const again = await s.api('POST /api/models', { name: 'fake', saved: true }) // what's kept, without asking
+    assert.deepEqual(again.models, r.models)
+  } finally {
+    s.close()
+    fake.close()
+  }
+})
+
+test('Reset to defaults on a settings page drops only that page\'s settings; the model list, providers and Telegram\'s bot stay', async () => {
+  const { startSettings } = await import('../src/settings.js')
+  const then = [{ provider: 'p', model: 'b' }]
+  const cfg = { providers: { p: { baseUrl: 'http://127.0.0.1:9/v1' } }, provider: 'p', model: 'a', replyStart: 300, replyIdle: 300, trackRecord: false, effort: 'high', rotation: { on: 'retries', retries: 5, next: 'first', then }, permissions: 'ask', autoCompact: false, telegram: { token: 't', chat: 1, events: { done: false } } }
+  const s = await startSettings({ cfg })
+  try {
+    await s.api('POST /api/reset', { part: 'failing' })
+    for (const k of ['replyStart', 'replyIdle', 'trackRecord', 'effort']) assert.equal(cfg[k], undefined, k)
+    assert.deepEqual(cfg.rotation, { then }, 'the order stays; how a failure is handled goes')
+    assert.equal(cfg.permissions, 'ask', 'another page\'s setting is untouched')
+    await s.api('POST /api/reset', { part: 'notify' })
+    assert.deepEqual(cfg.telegram, { token: 't', chat: 1 }, 'the bot stays connected')
+    await assert.rejects(() => s.api('POST /api/reset', { part: 'providers' }))
+  } finally {
+    s.close()
+  }
+})
