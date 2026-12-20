@@ -83,6 +83,8 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  button.busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg) } }
   .head .reset-btn { margin-left: auto; align-self: flex-start; flex: none; } .head:has(.reset-btn) { display: flex; gap: 14px; align-items: flex-start; }
   .sb-widths { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; font: 13px/1.4 var(--font, -apple-system, system-ui, sans-serif); }
   #sb-preview { overflow-x: auto; }
@@ -2133,7 +2135,13 @@ $('p-save').onclick = async () => {
   const name = $('p-name').value.trim()
   const k = $('p-key').value.trim()
   const was = editing
-  const r = await act('/api/provider', { name, baseUrl: $('p-url').value, apiKey: k, keepKey: Boolean(was?.key && !k), was: was?.name })
+  const btn = $('p-save')
+  if (btn.disabled) return // already on its way
+  const label = btn.innerHTML
+  btn.disabled = true
+  btn.textContent = was ? 'Saving…' : 'Adding…'
+  btn.classList.add('busy')
+  const r = await act('/api/provider', { name, baseUrl: $('p-url').value, apiKey: k, keepKey: Boolean(was?.key && !k), was: was?.name }).finally(() => ((btn.disabled = false), (btn.innerHTML = label), btn.classList.remove('busy')))
   if (!r) return
   const added = r.providers.find((p) => p.name === name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''))
   if (!added) return

@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.253 (2026-12-21)
+
+- **Add provider shows it's working**: the button turns into a spinner and "Adding…" ("Saving…" when editing)
+  until the provider is saved, and can't be pressed twice.
+
 ## 0.1.252 (2026-12-21)
 
 - **Dialogs close with a Dismiss button**, no cross: a provider's models, Mode & workers' models, a model's
