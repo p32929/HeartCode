@@ -2195,10 +2195,12 @@ function catView(s = S) {
     const listed = m.list ?? []
     const has = new Set(listed)
     const extra = [...new Set([...p.added, ...s.order.filter((t) => t.provider === p.name).map((t) => t.model)])].filter((id) => !has.has(id))
+    // the search: a provider whose name (or address) matches shows with all its models; else the ones that match
+    const named = q && (p.name.toLowerCase().includes(q) || String(p.baseUrl ?? '').toLowerCase().includes(q))
     const ids = [...listed, ...extra]
-      .filter((id) => (!q || id.toLowerCase().includes(q)) && (!freeOnly || isFree(m.details?.[id])))
+      .filter((id) => (!q || named || id.toLowerCase().includes(q)) && (!freeOnly || isFree(m.details?.[id])))
       .sort((a, b) => TOP.test(b) - TOP.test(a) || (catSort === 'price' && costOf(m.details?.[a]) - costOf(m.details?.[b])) || byName(a, b))
-    if ((q || freeOnly) && !ids.length) return [] // searching or free only: the providers with one
+    if (((q && !named) || freeOnly) && !ids.length) return [] // searching or free only: the providers with one (or named so)
     return [{ p, m, ids, own: new Set(extra.filter((id) => !p.added.includes(id))) }]
   })
 }

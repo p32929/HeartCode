@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.257 (2026-12-21)
+
+- **Fixed: searching Providers for a provider's name found nothing** when none of its models had the word in
+  them ("local"); a provider whose name or address matches now shows, as do the ones with a model that matches.
+
 ## 0.1.256 (2026-12-21)
 
 - **A custom model can be deleted**: in a provider's models dialog, a model added by its name has **Delete**
