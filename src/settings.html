@@ -83,6 +83,7 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  .keyed { display: inline-flex; align-items: center; color: var(--c-amber, #e0af68); } .keyed.open { color: var(--muted); opacity: .75; } .keyed .icon { width: 14px; height: 14px; }
   button.busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
   @keyframes spin { to { transform: rotate(360deg) } }
   .head .reset-btn { margin-left: auto; align-self: flex-start; flex: none; } .head:has(.reset-btn) { display: flex; gap: 14px; align-items: flex-start; }
@@ -1486,6 +1487,7 @@ const ICON = {
   swap: 'M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',
   filter: 'M3 4h18l-7 8v6l-4 2v-8z',
   key: 'M15 7a4 4 0 1 1-3.9 4.9L3 20v1h3l1-1v-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7zM16 8h.01',
+  unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.9-.9',
   clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2',
   tool: 'M4 20l6-6M14 4l6 6-8 8-6-6zM15 9l-6 6',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
@@ -3000,6 +3002,8 @@ function buildCatalog(view, s) {
         h('input', { type: 'checkbox', className: 'p-on', checked: !p.off, 'aria-label': `${p.name} on` }), h('i')),
       h('div', { className: 'who' },
         h('span', { className: 'name' }, provIcon(p.name), p.name),
+        // uses an API key, or needs none (a server on this computer, a free endpoint, a coding CLI's own sign-in)
+        /^cli:/i.test(p.baseUrl) ? null : h('span', { className: 'keyed' + (p.key ? '' : ' open'), title: p.key ? `uses an API key (${p.key})` : 'no API key: it answers without one' }, ic(p.key ? 'key' : 'unlock')),
         p.off ? h('span', { className: 'tag', textContent: 'off' }) : null,
         notInstalled(p) ? h('span', { className: 'tag err', textContent: 'not installed', title: `${p.name}'s CLI isn't installed on this computer: switch it on to install it` }) : null,
         m.off ? h('span', { className: 'tag', textContent: 'list off', title: "its list isn't loaded: add a model by its name, in the box on the right" }) : m.loading ? h('span', { className: 'tag', textContent: 'loading…' }) : m.error ? h('span', { className: 'tag err', textContent: "can't list its models", title: m.error }) : m.none ? h('span', { className: 'tag', textContent: 'not loaded', title: p.off ? `${p.name} is off: its list isn't asked for` : 'tick it and press Load models' }) : h('span', { className: 'tag', textContent: `${m.list.length} model${m.list.length === 1 ? '' : 's'}` }),

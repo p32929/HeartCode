@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.255 (2026-12-21)
+
+- **Providers show whether they use a key**: a key icon after the name (hover: the key, masked), or an open lock
+  for one that answers without a key (a server on this computer, a free endpoint). Coding CLIs show neither (they
+  use their own sign-in).
+
 ## 0.1.254 (2026-12-21)
 
 - **A provider that's there already isn't added again**: the same name, or the same address with the same key,
