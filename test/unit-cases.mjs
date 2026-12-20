@@ -1162,3 +1162,20 @@ test('a provider\'s own price is read from its model list, opencode Zen\'s shape
   assert.deepEqual(listedPrice({ pricing: { prompt: '0.000001', completion: '0.000002' } }), { input: 1, output: 2 }, 'OpenRouter: per token')
   assert.equal(listedPrice({ id: 'x' }), undefined, 'no price said')
 })
+
+test('adding a provider that\'s there already is refused: the same name, or the same address and key', async () => {
+  const { startSettings } = await import('../src/settings.js')
+  const cfg = { providers: { groq: { baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k1' } } }
+  const s = await startSettings({ cfg })
+  try {
+    await assert.rejects(() => s.api('POST /api/provider', { name: 'groq', baseUrl: 'https://other.example/v1', apiKey: 'k2' }), /named "groq" already/)
+    await assert.rejects(() => s.api('POST /api/provider', { name: 'groq2', baseUrl: 'https://api.groq.com/openai/v1/', apiKey: 'k1' }), /"groq" is this provider already/)
+    assert.deepEqual(Object.keys(cfg.providers), ['groq'], 'nothing added')
+    await s.api('POST /api/provider', { name: 'groq-work', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k2' }) // the same address with another key: another account
+    assert.ok(cfg.providers['groq-work'])
+    await s.api('POST /api/provider', { name: 'groq', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k3', was: 'groq' }) // editing it is fine
+    assert.equal(cfg.providers.groq.apiKey, 'k3')
+  } finally {
+    s.close()
+  }
+})

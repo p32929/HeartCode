@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.254 (2026-12-21)
+
+- **A provider that's there already isn't added again**: the same name, or the same address with the same key,
+  is refused with what to do ("edit it instead"); the same address with another key (another account) is still
+  fine, and editing a provider is too.
+
 ## 0.1.253 (2026-12-21)
 
 - **Add provider shows it's working**: the button turns into a spinner and "Adding…" ("Saving…" when editing)
