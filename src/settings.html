@@ -1291,17 +1291,18 @@
   </main>
 </div>
 <dialog id="md" class="pm" aria-labelledby="md-title">
-  <div class="pm-h"><div><h2 id="md-title" style="margin:0"></h2><p class="sub" id="md-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="md-close" type="button" aria-label="close">✕</button></div>
+  <div class="pm-h"><div><h2 id="md-title" style="margin:0"></h2><p class="sub" id="md-sub" style="margin:4px 0 0"></p></div></div>
   <div class="pm-bar"><input type="search" id="md-q" placeholder="Search your models…" autocomplete="off"><label class="muted" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="md-only"> Picked only</label></div>
   <div class="pm-list" id="md-list"></div>
+  <div class="pm-foot"><span style="flex:1"></span><button class="small" id="md-close" type="button">Dismiss</button></div>
 </dialog>
 <dialog id="pm" class="pm" aria-labelledby="pm-title">
-  <div class="pm-h"><div><h2 id="pm-title" style="margin:0"></h2><p class="sub" id="pm-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="pm-close" type="button" aria-label="close">✕</button></div>
+  <div class="pm-h"><div><h2 id="pm-title" style="margin:0"></h2><p class="sub" id="pm-sub" style="margin:4px 0 0"></p></div></div>
   <div class="pm-bar"><input type="search" id="pm-q" placeholder="Search its models…" autocomplete="off"><button class="small" id="pm-tick" type="button">Tick all shown</button><button class="small" id="pm-refetch" type="button">Refetch</button></div>
   <div class="pm-kinds" id="pm-kinds"></div>
   <div class="pm-list" id="pm-list"></div>
   <form class="pm-custom" id="pm-custom"><span class="muted">A model it has but doesn't list:</span><input type="text" name="name" placeholder="its exact name (several: commas)" autocomplete="off" spellcheck="false"><button class="small" type="submit">Add custom model</button></form>
-  <div class="pm-foot"><span id="pm-count" class="muted"></span><span style="flex:1"></span><button class="small ghost" id="pm-clear" type="button">Clear</button><button class="small primary" id="pm-add" type="button"></button></div>
+  <div class="pm-foot"><span id="pm-count" class="muted"></span><span style="flex:1"></span><button class="small ghost" id="pm-clear" type="button">Clear</button><button class="small" id="pm-close" type="button">Dismiss</button><button class="small primary" id="pm-add" type="button"></button></div>
 </dialog>
 <dialog id="ms" aria-labelledby="ms-title">
   <form>
@@ -1395,13 +1396,13 @@
     <div><h3>Sent</h3><pre id="hello-sent"></pre></div>
     <div><h3>Received <span id="hello-status"></span></h3><pre id="hello-got"></pre></div>
   </div>
-  <div class="actions"><button id="hello-again" type="button">Send again</button><span class="spacer"></span><button class="primary" id="hello-close" type="button">Close</button></div>
+  <div class="actions"><button id="hello-again" type="button">Send again</button><span class="spacer"></span><button class="primary" id="hello-close" type="button">Dismiss</button></div>
 </dialog>
 <dialog id="hellos" aria-labelledby="hellos-title">
   <h2 id="hellos-title"></h2>
   <p class="sub" id="hellos-said"></p>
   <div id="hellos-list"></div>
-  <div class="actions"><button id="hellos-ok" type="button">Tick the ones that answered</button><span class="spacer"></span><button class="primary" id="hellos-close" type="button">Close</button></div>
+  <div class="actions"><button id="hellos-ok" type="button">Tick the ones that answered</button><span class="spacer"></span><button class="primary" id="hellos-close" type="button">Dismiss</button></div>
 </dialog>
 <dialog id="pr" aria-labelledby="pr-title">
   <form>
@@ -1527,7 +1528,7 @@ const BUTTON_ICONS = [
   [/^save|^keep only/i, 'save', 'k-save'], [/^\+|^add|^new /i, 'plus', 'k-add'], [/^install/i, 'download', 'k-save'], [/^import/i, 'download', 'k-info'],
   [/^test|^send a test/i, 'play', 'k-test'], [/^request|^show the raw/i, 'eye', 'k-info'], [/^edit|^set up/i, 'pencil', 'k-edit'],
   [/^remove|^delete|^disconnect/i, 'trash', 'k-del'], [/^stop/i, 'stop', 'k-del'], [/^refresh|^refetch|^retry|^get from models|^look it up|^reset/i, 'refresh', 'k-refresh'],
-  [/^provider ranking/i, 'bars', 'k-info'], [/^clear|^select none/i, 'x', 'k-info'], [/^invert/i, 'swap', 'k-info'], [/^connect|^sign in/i, 'link', 'k-test'],
+  [/^provider ranking/i, 'bars', 'k-info'], [/^invert/i, 'swap', 'k-info'], [/^connect|^sign in/i, 'link', 'k-test'],
   [/^move to top/i, 'upload', 'k-info'], [/^move to bottom/i, 'download', 'k-info'], [/^models \(/i, 'list', 'k-info'], [/^order providers/i, 'bars', 'k-info'], [/^update model info/i, 'refresh', 'k-refresh'], [/^collapse|^expand/i, 'list', 'k-info'], [/^turn off/i, 'x', 'k-del'],
 ]
 // card titles: their icon and color
@@ -3801,7 +3802,7 @@ function openDetails(key) {
   let d = $('m-drawer')
   if (!d) (d = h('aside', { id: 'm-drawer', className: 'm-drawer' })), document.body.append(d)
   put(d,
-    h('div', { className: 'md-h' }, h('div', {}, h('b', { textContent: t.model }), h('div', { className: 'sub', textContent: `${t.provider} · #${at + 1} in your list${isOff(t.provider) ? ' · its provider is off' : ''}` })), h('button', { className: 'small ghost', textContent: '✕', 'aria-label': 'close', onclick: closeDetails })),
+    h('div', { className: 'md-h' }, h('div', {}, h('b', { textContent: t.model }), h('div', { className: 'sub', textContent: `${t.provider} · #${at + 1} in your list${isOff(t.provider) ? ' · its provider is off' : ''}` })), h('button', { className: 'small', textContent: 'Dismiss', onclick: closeDetails })),
     kv('Works?', !tr ? 'not tested yet' : tr.going ? 'testing…' : o === 'works' ? `✓ answered${tr.ms ? ` in ${(tr.ms / 1000).toFixed(1)} s` : ''}` : `✗ ${o}`),
     kv('Context', ctx ? `${ctx.toLocaleString()} tokens${t.tested?.sure === false ? ' (assumed)' : ''}` : 'not known'),
     kv('Can do', [c.tools && 'tool calls', c.thinking && 'thinking', c.images && 'images'].filter(Boolean).join(' · ') || 'text only'),

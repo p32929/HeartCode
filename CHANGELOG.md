@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.252 (2026-12-21)
+
+- **Dialogs close with a Dismiss button**, no cross: a provider's models, Mode & workers' models, a model's
+  details, and the test result dialogs (were "Close"). Clear buttons no longer get an × icon.
+
 ## 0.1.251 (2026-12-21)
 
 - **A provider just added opens its models' dialog at once**, its list asked of it then, to pick from (free,
