@@ -1016,6 +1016,35 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       changed('theme') // HeartCode recolors what's on screen at once
       return state()
     },
+    // A page's settings back to their defaults: what you set there is taken out of config.json (the defaults
+    // apply again). What's yours and not a setting stays: the model list and its order, providers, MCP
+    // servers, skills, prompts, Telegram's bot and chat, your SearXNG address.
+    'POST /api/reset': ({ part }) => {
+      const drop = (...keys) => { for (const k of keys) if (cfg[k] !== undefined) (delete cfg[k], save(`setting:${k}`)) }
+      const parts = {
+        tests: () => drop('testTimeout'),
+        failing: () => {
+          drop('replyStart', 'replyIdle', 'trackRecord', 'effort', 'context')
+          if (cfg.rotation) { const { then } = cfg.rotation; cfg.rotation = then?.length ? { then } : undefined; save('setting:rotation') } // the order stays
+        },
+        mode: () => {
+          setFolder({ mode: 'orchestrator' })
+          for (const k of PICK_KINDS) setFolder({ set: k, list: [] })
+          drop('helpersAuto')
+        },
+        permissions: () => drop('permissions', 'permissionSwitches', 'director'),
+        web: () => { const url = cfg.search?.searxng; cfg.search = url ? { searxng: url } : undefined; save('setting:search') },
+        behavior: () => drop('autoCompact', 'format', 'lsp', 'updateCheck'),
+        appearance: () => { drop('theme', 'showThinking', 'mouse'); writeJson(THEME_FILE, {}); changed('setting:theme') },
+        statusbar: () => drop('statusBar'),
+        notify: () => { drop('alerts'); if (cfg.telegram) { delete cfg.telegram.events; delete cfg.telegram.on; save('setting:telegram') } },
+        voice: () => drop('voice'),
+        logging: () => drop('logs', 'log', 'logRequests', 'logDetail', 'logDays'),
+      }
+      if (!parts[part]) throw new Error(`nothing to reset on "${part}"`)
+      parts[part]()
+      return state()
+    },
     'POST /api/setting': ({ name, value }) => {
       const notes = setSetting(cfg, name, value)
       save(`setting:${name}`)

@@ -83,6 +83,7 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  .head .reset-btn { margin-left: auto; align-self: flex-start; flex: none; } .head:has(.reset-btn) { display: flex; gap: 14px; align-items: flex-start; }
   .sb-widths { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; font: 13px/1.4 var(--font, -apple-system, system-ui, sans-serif); }
   #sb-preview { overflow-x: auto; }
   .sb-term { font: 13px/1.5 "SF Mono", ui-monospace, Menlo, Consolas, monospace; padding: 10px 0; border-radius: 10px; border: 1px solid var(--line); white-space: pre; box-sizing: content-box; }
@@ -1732,6 +1733,15 @@ const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.sl
 const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return !GROUPS[h] && groupOf(h) ? h : null }
 const stepBar = () => {}
 let MODE_STAMP = null // what the Mode page last showed
+// Each page with settings: Reset to defaults, for its own settings only (what's yours, like the model list, stays)
+const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'this folder\'s mode and picks (orchestrator, all models), and helpers', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays)', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
+addEventListener('DOMContentLoaded', () => {
+  for (const [part, what] of Object.entries(RESETS)) {
+    const head = $('page-' + part)?.querySelector('.head')
+    if (!head) continue
+    head.append(h('button', { type: 'button', className: 'small reset-btn', 'data-no-ic': '', textContent: '↺ Reset to defaults', title: `Back to the defaults: ${what}`, onclick: () => confirm(`Reset ${what} to the defaults?`) && act('/api/reset', { part }, `${what}: back to the defaults`).then(() => ((MODE_STAMP = null), S && drawMine(S))) }))
+  }
+})
 let MD = null // the Mode page's model switches: what its dialog shows
 function openMD() { $('md-q').value = ''; drawMD(); $('md').showModal(); setTimeout(() => $('md-q').focus(), 0) }
 function drawMD() {

@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.248 (2026-12-20)
+
+- **Reset to defaults** on each settings page with settings (Tests, When a model fails, Mode & workers,
+  Permissions, Web search, Behavior, Appearance, Status bar, Notifications, Voice input, Logs): that page's
+  settings go back to their defaults, after a confirm. What's yours stays: the model list and its order,
+  providers, MCP servers, skills, prompts, Telegram's bot and chat, your SearXNG address.
+
 ## 0.1.247 (2026-12-20)
 
 - **New defaults** (where you haven't set them): Give up 60 s (was 45), and a new message goes to the model
