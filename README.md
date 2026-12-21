@@ -234,7 +234,8 @@ takes Quick's jobs when no Quick model can). The terminal's `/mode` and `/worker
 <img width="1440" alt="Who does what" src="docs/screenshots/settings-7-who-does-what.webp" />
 
 **Permissions**: what HeartCode may do without asking first (everything, edits only, or ask first), a switch
-per kind of action (edits, read-only commands, other commands, web, MCP tools, writing outside the project),
+per kind of action (edits, read-only commands, other commands, web, MCP tools; a file anywhere on the computer is an edit like any,
+only HeartCode's own folder with your keys is never touched),
 and whether the model may set HeartCode itself up when you ask it to (it never sees API keys).
 
 <img width="1440" alt="Permissions" src="docs/screenshots/settings-8-permissions.webp" />

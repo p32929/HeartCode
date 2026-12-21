@@ -431,7 +431,8 @@ test('/permissions: a level, or a switch each; Space ticks, Enter saves, kept fo
   assert.match(t.since(), /Everything[\s\S]*Edits only[\s\S]*Ask first[\s\S]*Switches/)
   await t.type(KEY.down + KEY.down + KEY.down, { quiet: 300 }) // Switches…
   const sw = await t.type(KEY.enter, { quiet: 600 })
-  for (const w of ['edit project files', 'run read-only commands', 'run other commands', 'web fetch and search', 'MCP tools', 'write outside the project']) assert.match(sw, new RegExp(w))
+  for (const w of ['edit project files', 'run read-only commands', 'run other commands', 'web fetch and search', 'MCP tools']) assert.match(sw, new RegExp(w))
+  assert.doesNotMatch(sw, /write outside the project/) // a file anywhere is an edit like any
   // tick "web fetch and search" (the 4th row), whatever the level before ticked: at the level "all" none is
   await t.type(KEY.down + KEY.down + KEY.down, { quiet: 300 })
   await t.type(' ', { quiet: 300 })
@@ -443,7 +444,6 @@ test('/permissions: a level, or a switch each; Space ticks, Enter saves, kept fo
   assert.match(done, /web asks/)
   assert.match(done, /edit allowed/)
   assert.match(done, /shell allowed/)
-  assert.match(done, /outside never/)
   assert.ok(!t.all().includes(OWN_ERROR))
   await t.close()
 })
@@ -457,7 +457,7 @@ test('the settings page sets permission switches (config.json); a bad one is ref
   assert.equal(r.status, 200)
   assert.deepEqual(config().permissionSwitches, { web: 'ask', shell: 'ask' })
   assert.deepEqual(r.json.settings.permissionSwitches, { web: 'ask', shell: 'ask' })
-  assert.ok(r.json.choices.switches.length === 6)
+  assert.ok(r.json.choices.switches.length === 5)
   assert.equal((await api({ name: 'permissionSwitches', value: { web: 'sometimes' } })).status, 400)
   assert.equal((await api({ name: 'permissionSwitches', value: { nope: 'ask' } })).status, 400)
   r = await api({ name: 'permissionSwitches', value: {} })

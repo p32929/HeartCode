@@ -3893,14 +3893,13 @@ function choices(id, list, cur, name) {
     colors ? h('div', { className: 'swatch' }, colors.map((c) => h('i', { style: `background:${c}` }))) : null,
     h('b', { textContent: title }), h('span', { textContent: desc }))))
 }
-const SWITCH_VALUES = { outside: [['no', 'never'], ['ask', 'ask'], ['allow', 'allow']] }
 function drawSwitches(s) {
   const level = s.choices.levels[s.settings.permissions] ?? s.choices.levels.ask
   const mine = s.settings.permissionSwitches ?? {}
   put($('g-switches'), s.choices.switches.map(([k, title]) => h('label', { className: 'sw-row' },
     h('span', { textContent: title }),
     h('select', { 'aria-label': title, onchange: (e) => act('/api/setting', { name: 'permissionSwitches', value: { ...mine, [k]: e.target.value } }, `${title}: ${e.target.value}`) },
-      (SWITCH_VALUES[k] ?? [['allow', 'allow'], ['ask', 'ask']]).map(([v, t]) => h('option', { value: v, selected: (mine[k] ?? level[k]) === v, textContent: t }))))),
+      [['allow', 'allow'], ['ask', 'ask']].map(([v, t]) => h('option', { value: v, selected: (mine[k] ?? level[k]) === v, textContent: t }))))),
     Object.keys(mine).length ? h('button', { type: 'button', className: 'small ghost', textContent: "The level's own", onclick: () => act('/api/setting', { name: 'permissionSwitches', value: {} }, "permissions: the level's own") }) : null)
 }
 function drawGeneral(s) {

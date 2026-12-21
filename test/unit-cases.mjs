@@ -367,7 +367,8 @@ test('permission switches: the levels are presets of today\'s behavior; a switch
   assert.deepEqual(['edit', 'command', 'readcmd', 'read', 'mcp'].map((k) => asks('ask', {}, k)), [true, true, true, true, true])
   assert.equal(asks('all', {}, 'setup'), false)
   assert.equal(asks('commands', {}, 'setup'), true)
-  assert.equal(effective('all').outside, 'no') // nothing outside the project is written, as before
+  assert.equal(effective('all').outside, undefined) // no "outside" switch: a file anywhere is an edit
+  assert.equal(asks('ask', { outside: 'no' }, 'outside'), true) // an old saved one is ignored; outside asks as an edit does
   // a switch flipped
   assert.equal(asks('all', { web: 'ask' }, 'read'), true)
   assert.equal(asks('all', { web: 'ask' }, 'command'), false)
@@ -376,27 +377,28 @@ test('permission switches: the levels are presets of today\'s behavior; a switch
   assert.deepEqual(fromLists('edit,web', 'shell'), { edit: 'allow', web: 'allow', shell: 'ask' })
   assert.throws(() => fromLists('nothing', ''), /no permission switch/)
   assert.throws(() => checkSwitches({ web: 'maybe' }), /allow or ask/)
-  assert.deepEqual(checkSwitches({ outside: 'no', edit: 'ask' }), { outside: 'no', edit: 'ask' })
+  assert.deepEqual(checkSwitches({ outside: 'no', edit: 'ask' }), { edit: 'ask' }) // the old outside switch is dropped
 })
 
-test('write outside the project: refused as before, until the switch says ask or allow; plan mode still blocks edits', async () => {
+test('files anywhere: read and written outside the project without asking; HeartCode\'s own folder never; plan mode still blocks edits', async () => {
   const { runTool } = await import('../src/tools.js')
+  const { HOME } = await import('../src/config.js')
   const dir = project()
   const other = project()
   const target = path.join(other, 'out.txt')
   const asked = []
   const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm(q, kind) { asked.push(kind); return true } }
   const s = { workflow: true, root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true }
-  assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /outside the project/)
-  assert.ok(!fs.existsSync(target))
-  ui.overrides = { outside: 'ask' }
   assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /out\.txt/)
   assert.equal(fs.readFileSync(target, 'utf8'), 'x')
-  assert.ok(asked.includes('outside'))
-  ui.overrides = { outside: 'allow', edit: 'allow' }
-  const target2 = path.join(other, 'two.txt')
-  await runTool('write_file', { path: target2, content: 'y' }, s)
-  assert.equal(fs.readFileSync(target2, 'utf8'), 'y')
+  assert.ok(!asked.includes('outside'), 'no separate question for a place outside the project: it is an edit like any')
+  assert.match(await runTool('read_file', { path: target }, s), /1\| x/)
+  assert.match(await runTool('list_files', { path: other }, s), /out\.txt/)
+  fs.mkdirSync(HOME, { recursive: true })
+  fs.writeFileSync(path.join(HOME, 'secret.json'), '{}')
+  assert.match(await runTool('read_file', { path: path.join(HOME, 'secret.json') }, s), /HeartCode's own folder/)
+  assert.match(await runTool('write_file', { path: path.join(HOME, 'x.txt'), content: 'x' }, s), /HeartCode's own folder/)
+  assert.ok(!fs.existsSync(path.join(HOME, 'x.txt')))
   ui.permission = 'plan'
   const target3 = path.join(dir, 'plan.txt')
   assert.match(await runTool('write_file', { path: target3, content: 'z' }, s), /plan mode/i)
@@ -414,10 +416,12 @@ test('the system prompt says when the model\'s training data ends (models.dev) a
   const s = { workflow: true, root: project(), strat: {}, ui: {}, client: { provider: 'prov', baseUrl: '', model: 'm-1' } }
   const text = systemParts(s)[0][1]
   assert.match(text, /training data ends around 2024-06/)
-  assert.match(text, /you look up, never recall/)
+  assert.match(text, /look them up when they matter/)
+  assert.doesNotMatch(text, /You can see images/) // said only beside an image that's really there
+  assert.doesNotMatch(text, /Stay inside it/)
   s.client.model = 'unknown-model'
   assert.doesNotMatch(systemParts(s)[0][1], /training data ends/) // not listed: no date, the rule stays
-  assert.match(systemParts(s)[0][1], /you look up, never recall/)
+  assert.match(systemParts(s)[0][1], /look them up when they matter/)
 })
 
 test('docs for the installed version: packages found in code, the version from the lock file or manifest, local docs with the changes since the cutoff first, saved once', async () => {
@@ -473,7 +477,8 @@ test('the same error twice: found by its message (paths, line numbers and counts
   assert.equal(run('exit code 1\n/a/x.js:3:1: SyntaxError: bad token'), '') // once: nothing yet
   const second = run('exit code 1\n/b/y.js:40:9: SyntaxError: bad token') // other file and line, the same error
   assert.match(second, /came back: "SyntaxError: bad token"/)
-  assert.match(second, /web_search that exact message in quotes/)
+  assert.match(second, /Read it before the next try/) // read first; the web only when it isn't understood
+  assert.match(second, /web_search the exact message in quotes/)
   assert.doesNotMatch(run('exit code 1\n/b/y.js:41:9: SyntaxError: bad token'), /came back/) // said once
   assert.doesNotMatch(run('exit code 1\nError: something else'), /came back/) // a different error
   assert.equal(g.after('run_command', { command: 'x' }, 'ok\n'), '') // a command that worked
@@ -500,11 +505,11 @@ test('stuck: the same error 3 times, an edit going back and forth, or 8 calls fi
   assert.match(h.after('read_file', { path: 'x' }, 'error: nope'), /look stuck/)
 })
 
-test('the code guide tells to find a working example for a new library, and to try an uncertain call in a scratch folder first', async () => {
+test('the code guide tells to copy from a working example for a new library (no Unix-only scratch-folder detour)', async () => {
   const { prompt } = await import('../src/prompts.js')
   const guide = prompt('agent/guide-code', { memory: false, noUser: false })
-  assert.match(guide, /find a working example before you write against it/)
-  assert.match(guide, /scratch file in a temp folder outside the project/)
+  assert.match(guide, /copy from a working example/)
+  assert.doesNotMatch(guide, /mktemp/)
 })
 
 test('a step this model can not do goes to the best-ranked of your models that can: images, audio, making images, thinking, a huge text; who did it is shown', async () => {
@@ -562,8 +567,9 @@ test('a step this model can not do goes to the best-ranked of your models that c
   assert.deepEqual(seen.at(-1).modalities, ['image', 'text'])
   assert.equal(fs.readFileSync(path.join(root, 'art', 'dot.png')).toString(), 'fake png bytes')
   assert.match(await s.handOff({ ability: 'image-making', prompt: 'again', save_as: 'art/dot.png' }, null), /exists already/)
-  // a file outside the project isn't sent; an ability it has itself isn't handed off
-  assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x', files: ['/etc/hosts'] }, null).catch((e) => `error: ${e.message}`), /outside the project/)
+  // a file in HeartCode's own folder isn't sent; an ability it has itself isn't handed off
+  const { HOME } = await import('../src/config.js')
+  assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x', files: [path.join(HOME, 'config.json')] }, null).catch((e) => `error: ${e.message}`), /HeartCode's own folder/)
   s.strat.thinking = true
   assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x' }, null), /you can do this yourself/)
   assert.match(await s.handOff({ ability: 'telepathy', prompt: 'x' }, null), /no ability "telepathy"/)
@@ -593,20 +599,23 @@ test('models.dev: hearing audio and making images are read from a model\'s modal
   assert.equal(limitsOf('prov', '', 'draws-1').audio, false)
 })
 
-test('installing what a task needs: the system prompt says which installers this machine has, uv for Python, the project\'s own Node manager; not under a program\'s own instructions', async () => {
-  const { systemParts } = await import('../src/agent.js')
-  const mk = (files, extra = {}) => ({ workflow: true, root: project(files), strat: {}, ui: {}, client: {}, ...extra })
+test('installing what a task needs: one line in the system prompt (uv, the project\'s own Node manager); the whole rules (this machine\'s installers, this OS) with the first result that shows an install is near, once', async () => {
+  const { systemParts, installFor } = await import('../src/agent.js')
+  const mk = (files, extra = {}) => ({ workflow: true, root: project(files), strat: {}, ui: {}, client: {}, chat: { sentNotes: [] }, ...extra })
   const part = (s) => systemParts(s).find(([n]) => n === 'installing')?.[1]
-  const text = part(mk({ 'pnpm-lock.yaml': '' }))
-  assert.match(text, /Installers found here: [a-z0-9, ]*npm/) // npm is what runs these tests
-  assert.match(text, /uv, never a bare pip into the system Python/)
-  assert.match(text, /Node: the project's own manager \(pnpm\)/)
-  assert.match(part(mk({ 'yarn.lock': '' })), /\(yarn\)/)
-  assert.match(part(mk({})), /Node: the project's own manager, not another/) // no lock file: no name
-  assert.match(text, process.platform === 'darwin' ? /macOS: brew/ : process.platform === 'linux' ? /Linux: the distro/ : /Windows: winget/)
-  assert.doesNotMatch(text, process.platform === 'darwin' ? /Windows: winget/ : /macOS: brew/) // only this OS's line
+  const s = mk({ 'pnpm-lock.yaml': '' })
+  assert.match(part(s), /uv \(never a bare pip\)/)
+  assert.match(part(s), /own manager \(pnpm\)/)
+  assert.doesNotMatch(part(s), /Installers found here/) // the whole rules aren't in every message
+  assert.equal(installFor(s, 'read_file', { path: 'a' }, '1|x'), '') // nothing near an install
+  const rules = installFor(s, 'find_command', { names: ['ffmpeg'] }, 'ffmpeg: not installed')
+  assert.match(rules, /Installers found here: [a-z0-9, ]*npm/) // npm is what runs these tests
+  assert.match(rules, /uv, never a bare pip into the system Python/)
+  assert.match(rules, process.platform === 'darwin' ? /macOS: brew/ : process.platform === 'linux' ? /Linux: the distro/ : /Windows: winget/)
+  assert.equal(installFor(s, 'run_command', { command: 'pip install x' }, 'exit code 0'), '') // once a conversation
+  assert.match(installFor(mk({}), 'run_command', { command: 'ffmpeg -i a' }, 'exit code 127\nsh: ffmpeg: command not found'), /Installers found here/)
   assert.equal(part(mk({}, { appendSystem: 'You are a bot' })), undefined)
-  assert.match(part(mk({}, { memory: { tagSummary: () => '' } })), /Note each install in memory/)
+  assert.equal(installFor(mk({}, { appendSystem: 'You are a bot' }), 'find_command', {}, 'x: not installed'), '')
 })
 
 test('the browser tool: a real headless Chrome (no packages) opens a project page, reads it, types, clicks, waits, shows console errors, takes a screenshot, and is gone after', async (t) => {
@@ -792,7 +801,7 @@ test('before "done": a plan of 4+ steps with criteria is checked once; cleanup l
   assert.equal(await notDone(s, null, false, 'done'), null)
 })
 
-test('the reviewer: a different family, cheap and fast first; small changes aren\'t reviewed; one started early is used', async () => {
+test('the reviewer: a different family; for a small change cheap and fast, for more the best-ranked; tiny changes aren\'t reviewed; one started early is used', async () => {
   const { reviewersOf, review, startReview } = await import('../src/agent.js')
   const team = [
     { provider: 'a', model: 'claude-big', price: { input: 15, output: 75 }, ms: 3000 },
@@ -806,7 +815,11 @@ test('the reviewer: a different family, cheap and fast first; small changes aren
   assert.deepEqual(order, ['gpt-free', 'gemini-flash', 'claude-worker']) // not claude (the worker's family) first; free before paid; this model last
   team[2].jobs = ['code']
   team.push({ provider: 'f', model: 'llama-x', tools: false })
-  assert.equal(reviewersOf(s)[0].model, 'gpt-free') // ticked for Code & logic comes first; one without tool calls never
+  assert.equal(reviewersOf(s)[0].model, 'gpt-free') // a small change: the cheapest, fastest of another family; one without tool calls never
+  const big = reviewersOf({ ...s, changed: new Set(['a', 'b', 'c']) }) // more than a small change: the best-ranked
+  assert.equal(big.length, 3)
+  assert.equal(big.at(-1).model, 'claude-worker')
+  assert.ok(!big.some((t) => t.model === 'llama-x'))
   // a small change: no review at all; a big one: the early reviewer's answer is used and no second request is made
   const dir = project({ 'a.js': 'x\n' })
   const asked = []
@@ -1112,13 +1125,15 @@ test('"I can\'t" in an answer: found in several phrasings and languages; sent ba
   const { saysCant, notDone } = await import('../src/agent.js')
   for (const t of ["I can't control desktop apps.", 'I am unable to open that file type.', "I don't have a tool for that.", 'Sorry, I cannot do this', 'No puedo hacerlo', 'Je ne peux pas faire ça', 'Ich kann das nicht', '我无法完成', 'できません', 'Не могу этого сделать']) assert.ok(saysCant(t), t)
   for (const t of ['Done: note.docx is made.', "I can see the error in line 3.", '', undefined]) assert.ok(!saysCant(t), String(t))
+  // the thing itself isn't there: an answer, not a missing tool (no web search for it)
+  for (const t of ["I can't describe the image: no image was attached.", "I can't open video.mp4: it doesn't exist.", "I couldn't find report.pdf anywhere, so I can't summarise it."]) assert.ok(!saysCant(t), t)
   const s = { root: process.cwd(), isSub: false, ui: { permission: 'all', noUser: true }, acted: false, changed: new Set(), chat: { todos: [], turns: [] }, ran: [], lastCheckAt: -1, lastChangeAt: -1, lastReview: null, messages: [] }
   const first = await notDone(s, undefined, false, "I can't do that.")
-  assert.match(String(first), /Before you say you can't: search how it's done on/)
+  assert.match(String(first), /If a program or tool you need is missing: search how it's done on/)
   assert.ok(s.cantTold, 'flag set')
-  assert.doesNotMatch(String(await notDone(s, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'once a message')
+  assert.doesNotMatch(String(await notDone(s, undefined, false, "I can't do that.") ?? ''), /a program or tool you need is missing/, 'once a message')
   const t = { ...s, cantTold: false, webUsed: true }
-  assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'it searched the web')
+  assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /a program or tool you need is missing/, 'it searched the web')
 })
 
 test('the settings page fetches a provider\'s model list again (Refetch, Refetch all) and keeps it', async () => {
@@ -1326,4 +1341,40 @@ test('the orchestrator\'s levels: a model no ranking knows serves Quick\'s jobs 
     const lad = ladder(['strong', 'weak', 'nobody-7b'].map((model) => ({ provider: 'p', model, tools: true })))
     assert.deepEqual(Object.fromEntries(Object.entries(lad).map(([l, ms]) => [l, ms.map((m) => m.model)])), { Unrated: ['nobody-7b'], Quick: ['weak'], Everyday: [], Build: [], Expert: ['strong'] })
   })
+})
+
+test('wasted time: empty looks and HeartCode\'s refusals count as finding nothing new (the stuck note at 8); a name that never came up gets a note, nothing refused', async () => {
+  const { newGuard, emptyResult, unseenName } = await import('../src/agent.js')
+  assert.ok(emptyResult('search', { query: 'x' }, 'no matches for x in 3 files searched'))
+  assert.ok(emptyResult('list_files', {}, 'no files'))
+  assert.ok(emptyResult('run_command', { command: 'find . -name "*.mp4"' }, 'exit code 0\n(no output)'))
+  assert.ok(!emptyResult('run_command', { command: 'mkdir out' }, 'exit code 0\n(no output)'), 'a command that changes things says nothing when it works')
+  assert.ok(!emptyResult('search', { query: 'x' }, 'a.js:1: x'))
+  const g = newGuard()
+  let note = ''
+  for (let i = 0; i < 8; i++) note += g.after('run_command', { command: `find / -name "v${i}.mp4"` }, i % 2 ? 'exit code 0\n(no output)' : 'Not run: in plan mode only commands that read run (ls, cat, grep, git status/log/diff). Put this command in the plan.')
+  assert.match(note, /You look stuck: you made 8 calls in a row that found nothing new/)
+  // the made-up name: not in the user's words nor any tool's result (a helper's job, written by a model, doesn't count)
+  const origin = { messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'what do you see in this' }, { role: 'tool', content: 'README.md\nengine/main.rs' }] }
+  const helper = { origin, messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'Find models_faster-2026.mp4 under /Users/me' }] }
+  const empty = 'exit code 1\n(no output)'
+  assert.match(unseenName(helper, 'run_command', { command: 'find ~ -name "models_faster-2026.mp4"' }, empty), /"models_faster-2026\.mp4" never came up/)
+  assert.equal(unseenName(helper, 'run_command', { command: 'find . -name "main.rs"' }, empty), '', 'a name a tool showed')
+  assert.equal(unseenName(helper, 'run_command', { command: 'find ~ -name "x.mp4"' }, 'exit code 0\n./x.mp4'), '', 'found: nothing to say')
+  assert.equal(unseenName({ messages: [{ role: 'user', content: 'open report.pdf' }] }, 'search', { query: 'q', path: 'report.pdf' }, 'no matches for q in 1 file searched'), '', 'the user named it')
+})
+
+test('a worker that looks stuck: the orchestrator\'s model decides (keep going or stop, the next model takes it); with no other model it keeps going, told to change its approach', async () => {
+  const { askDirector } = await import('../src/orchestrator.js')
+  const asked = []
+  const mk = (reply, pool) => ({ client: { chat: async ({ messages }) => (asked.push(messages[0].content), { content: reply }) }, orchestrator: { pool: () => pool }, ui: { print() {}, event() {} } })
+  const m = { provider: 'p', model: 'one', tools: true }
+  const other = { provider: 'p', model: 'two', tools: true }
+  const job = () => ({ n: 1, prompt: 'make x', tried: new Set(), level: 0, stage: 'single', watch: [] })
+  assert.equal(await askDirector(mk('stop: it is going in circles', [m, other]), job(), m, 'got the same error 3 times', 'ran x'), false)
+  assert.match(asked.at(-1), /keep going[\s\S]*or stop so the job runs again on two/)
+  assert.equal(await askDirector(mk('keep: it is close', [m, other]), job(), m, 'why', 'did'), true)
+  const n = asked.length
+  assert.equal(await askDirector(mk('stop', [m]), job(), m, 'why', 'did'), true, 'no other model: keep going')
+  assert.equal(asked.length, n, 'nobody asked then')
 })

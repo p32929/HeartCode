@@ -46,7 +46,7 @@ Done when: the app builds without errors, starts on an emulator or simulator (or
 Guide: desktop app (keep it in mind for this work)
 Done when: it starts with one command on this OS, its window shows what the user asked for (checked with a screenshot), what they asked works, and it closes cleanly.
 1. Start: an existing project: its framework (electron in package.json, src-tauri/, a .pro or CMakeLists.txt…). A new one: the framework's official create command, from its current docs.
-2. Run it in the background (background tool), give it a few seconds, take a screenshot of its window (macOS: screencapture -x; Linux: import -window root or gnome-screenshot; Windows: PowerShell), look at it, then stop it.
+2. Run it in the background (background tool), give it a few seconds, take a screenshot of its own window only, never the whole screen (macOS: screencapture -x -l <its window id>; Linux: import -window <its window id>; Windows: PowerShell on its window), look at it, then stop it.
 3. Check what it does with real input, not only that it opens. Read its log and terminal output for errors.
 4. Package it (installer, .app, .exe) only when the user asks, and last.
 5. Traps: works in dev, fails packaged (paths to files inside the app); a blocked main thread freezes the window; Electron security settings (contextIsolation on, no nodeIntegration in pages).

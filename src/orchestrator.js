@@ -6,7 +6,7 @@
 //   project, after asking) → both fail: the best one level up → … → the top fails too: stopped, with
 //   what each model ran into, for the orchestrator to tell you.
 // A model that's rate-limited, down or out of credit is no failure: the next of the level takes the
-// job, and that model is left out for a while. A coding job waits for a research job first.
+// job, and that model is left out for a while. Research is the orchestrator's call, never a block.
 import fs from 'node:fs'
 import path from 'node:path'
 import { bestFirst, levelOf, categoryScore, freeOf, LEVELS, CATEGORY } from './rankings.js'
@@ -133,7 +133,8 @@ async function attempt(s, job, m, signal, id, root) {
     job.model = m.model
     job.provider = m.provider
     job.self = Boolean(m.self) // the orchestrator doing the job itself
-    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, worker: { provider: m.provider, model: m.model }, root, job, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
+    const onHelper = (h) => ((watch.helper = h), (h.decideStuck = (why, done) => askDirector(s, job, m, why, done, signal)))
+    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, worker: { provider: m.provider, model: m.model }, root, job, onHelper }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
     if (root === s.root) for (const f of watch.helper?.changed ?? []) if (!job.files.includes(f)) job.files.push(f)
     const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : answer.includes(prompt('agent/no-final-answer', { model: m.model }).split('.')[0]) ? 'it stopped without a final answer' : resultBlock(answer)?.failed ? 'its result says it failed' : null
     return bad ? { m, why: bad } : { m, answer }
@@ -146,6 +147,22 @@ async function attempt(s, job, m, signal, id, root) {
   } finally {
     clearInterval(tick)
   }
+}
+
+// A worker looks stuck: the orchestrator's model decides, in a short request of its own, whether it keeps
+// going or stops (the job then runs again on the next model, going on from what was done). With no other
+// model to take the job, it keeps going (told again to change its approach). true: keep going.
+export async function askDirector(s, job, m, why, done, signal) {
+  const others = next({ ...job, tried: new Set([...job.tried, key(m)]) }, s.orchestrator.pool()).filter((x) => key(x) !== key(m))
+  if (!others.length) {
+    note(s, job, `${m.model} looks stuck (${clip(why, 80)}); no other model: told to change its approach`)
+    return true
+  }
+  const said = (await asPurpose(s.client, 'director', () => s.client.chat({ messages: [{ role: 'user', content: prompt('agent/director-stuck', { task: clip(job.prompt, 3000), why, done: clip(done, 6000), next: others[0].model }) }] }, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000), once: true }))).content.trim()
+  const keep = /^\W*keep\b/i.test(said)
+  log('orchestrator', `job #${job.n}: ${m.model} stuck (${why}); the orchestrator says ${keep ? 'keep going' : 'stop and run it again'}`, said)
+  note(s, job, `${m.model} looks stuck (${clip(why, 80)}): the orchestrator says ${keep ? 'keep going' : `stop, ${others[0].model} takes it`}`)
+  return keep
 }
 
 const note = (s, job, text) => {
@@ -176,8 +193,7 @@ async function look(s, job, m, w, own) {
   if (w.busy || Date.now() - w.at < CHECK_MS || w.seen === w.checked) return
   // a cheap model (the best of the lowest level by score, Quick, that isn't this one; Unrated aside) reads what it did
   const lad = ladder(s.orchestrator.pool())
-  const checker = SIZES.flatMap((l) => lad[l]).find((x) => key(x) !== key(m))
-  if (!checker) return
+  const checker = SIZES.flatMap((l) => lad[l]).find((x) => key(x) !== key(m)) ?? m // no other model: the same one judges, in a fresh short request
   ;[w.busy, w.at, w.checked] = [true, Date.now(), w.seen]
   try {
     const { client } = await s.engineFor(checker)
@@ -221,8 +237,6 @@ export async function runJob(s, args, signal, id) {
   } else {
     const task = String(args.prompt ?? '').trim()
     if (!task) return 'error: give the job in "prompt": everything the worker needs (it sees nothing of this conversation)'
-    // research first: a coding job waits until a research job did its part in this message
-    if (CODING.has(kind) && s.researchedTurn !== s.chat.turns.length) return prompt('agent/research-first')
     job = { n: jobs.length + 1, kind, size: asked, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: SIZES.indexOf(asked), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '', turn: s.chat.turns.length, started: Date.now(), steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' }
     jobs.push(job)
   }
@@ -307,5 +321,7 @@ export async function runJob(s, args, signal, id) {
   job.ended = Date.now()
   say(s, `${c.err(`✗ Job #${job.n} stopped`)} ${c.faint(`· every model that could take it failed · ${jobNumbers(job, true)}`)}`)
   event(s, { subtype: 'job_end', job: job.n, ok: false, secs: Math.round((job.ended - job.started) / 1000), steps: job.steps, tokens: job.tok, cost: job.priced ? job.cost : null, files: job.files, tries: job.tries.map((t) => ({ model: t.model, why: t.why })) })
-  return prompt('agent/job-stopped', { n: job.n, kind: job.kind, tries: job.tries.map((t) => `- ${t.model}: ${t.why}`).join('\n') || '- (no model of yours can take this job: none calls tools, or all are left out for now)' })
+  // research is the orchestrator's call (a hint, never a block): said when a coding job failed with none done this message
+  const hint = CODING.has(job.kind) && s.researchedTurn !== s.chat.turns.length ? `\n${prompt('agent/research-first')}` : ''
+  return prompt('agent/job-stopped', { n: job.n, kind: job.kind, tries: job.tries.map((t) => `- ${t.model}: ${t.why}`).join('\n') || '- (no model of yours can take this job: none calls tools, or all are left out for now)' }) + hint
 }

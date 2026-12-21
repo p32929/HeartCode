@@ -62,55 +62,23 @@ export function saveOutput(chatId, name, data, ext = 'txt') {
   }
 }
 
-// Folders (and files) outside the project that the user's messages name ("look at ~/code/other
-// first"): read_file, list_files and search read there, and commands there aren't called a wrong
-// turn. Nothing outside the project is written.
-const namedOutside = new Set()
 const expandHome = (p) => p.replace(/^~(?=[\\/]|$)/, os.homedir())
-export function noteNamedPaths(text) {
-  for (const m of String(text ?? '').matchAll(/(?:^|[\s"'`(<])((?:~|\/|[A-Za-z]:[\\/])[^\s"'`)>]+)/g)) {
-    const abs = path.resolve(expandHome(m[1].replace(/[.,;:!?]+$/, '')))
-    if (abs !== path.parse(abs).root && abs !== os.homedir() && fs.existsSync(abs)) namedOutside.add(abs)
-  }
-}
-const readableOutside = (abs) => [...namedOutside].some((d) => abs === d || abs.startsWith(d + path.sep))
-
-// read: a path the user named outside the project is fine too (for reading only)
-// Paths outside the project the user let a write go to (the "write outside the project" switch)
-const writableOutside = new Set()
-// A write to a path outside the project, when the switch allows it (asked first when it says ask): the path
-// is let through resolveIn. Returns '' (fine, or not outside), or what to tell the model.
-export async function outsideWrite(s, p) {
-  const sw = effective(s.ui.permission, s.ui.overrides).outside
-  let abs
-  try {
-    abs = resolveIn(s.root, p)
-  } catch (e) {
-    if (sw === 'no') return ''
-    abs = path.resolve(s.root, expandHome(String(p ?? '').trim()))
-    if (abs === s.root || abs.startsWith(s.root + path.sep) || writableOutside.has(abs)) return ''
-    if (s.ui.permission === 'plan') return ''
-    if (sw === 'ask' && (await s.ui.confirm(`Write outside the project: ${abs}?`, 'outside')) !== true) return `The user didn't allow writing ${abs} (outside the project).`
-    writableOutside.add(abs)
-  }
-  return ''
-}
+// HeartCode's own folder (~/.heart: the API keys, the settings) is never read or written by a model, whatever the path;
+// its saved tool outputs are the one part it may read
+const ownFolder = (abs) => (abs === HOME || abs.startsWith(HOME + path.sep)) && !isSavedOutput(abs)
+// A path the model gave, as an absolute one: relative ones start at the project; any place on this computer
+// is fine (the user's wish), except HeartCode's own folder. read: kept for callers, the same rule.
 export function resolveIn(root, p, read = false) {
   const clean = expandHome(String(p ?? '').trim().replace(/^["'`]+|["'`]+$/g, ''))
   if (!clean) throw new Error('no path given')
   const bare = root.replace(/^[\\/]+/, '') // the project's own path, its leading "/" left out by a sloppy copy
   let abs = clean === bare || clean.startsWith(bare + '/') ? path.join(root, clean.slice(bare.length)) : path.resolve(root, clean)
-  if (isSavedOutput(abs) || writableOutside.has(abs)) return abs // a saved tool output; a path the user let a write go to
-  if (read && readableOutside(abs) && !(abs === root || abs.startsWith(root + path.sep))) return abs
   // "num.js:" or "num.js," from a sloppy model: the file without the stray mark, if that one exists
   const trimmed = path.resolve(root, clean.replace(/[:;,.]+$/, ''))
   if (trimmed !== abs && !fs.existsSync(abs) && fs.existsSync(trimmed)) abs = trimmed
-  if (abs !== root && !abs.startsWith(root + path.sep)) abs = intoProject(root, clean) ?? abs
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(`${clean} is outside the project; use a path relative to the project folder (${root}), like "index.html" or "src/app.js"`)
-  // where it really is: a link in the project (a repo can hold one to ~) doesn't take reads or writes out of it
-  const real = realOf(abs)
-  const top = realOf(root)
-  if (real !== top && !real.startsWith(top + path.sep) && !(read && readableOutside(real)) && !isSavedOutput(real)) throw new Error(`${clean} is a link to ${real}, outside the project: not read or written through it`)
+  // a small model's mangled copy of the project's long path, meant inside it (that place doesn't exist)
+  if (abs !== root && !abs.startsWith(root + path.sep) && !fs.existsSync(abs)) abs = ((q) => (q && fs.existsSync(path.dirname(q)) ? q : abs))(intoProject(root, clean))
+  if (ownFolder(abs) || ownFolder(realOf(abs))) throw new Error(`${clean} is in HeartCode's own folder (its settings and keys): not read or written by a model`)
   return abs
 }
 // a path whose real place is in the project
@@ -346,7 +314,7 @@ export function searchFiles(root, query, sub = '', limit = 50) {
   }
   const abs = sub ? resolveIn(root, sub, true) : ''
   if (abs && !fs.existsSync(abs)) return `error: ${sub} doesn't exist, so nothing was searched (this is not "no matches"). Give a file or folder that exists, or leave path out to search the whole project.`
-  const away = abs && abs !== root && !abs.startsWith(root + path.sep) && !isSavedOutput(abs) // a folder the user named outside the project
+  const away = abs && abs !== root && !abs.startsWith(root + path.sep) && !isSavedOutput(abs) // a folder outside the project
   let single = false // one file named: searched whatever lists leave out (a saved page, a .gitignored file)
   try {
     single = Boolean(abs) && fs.statSync(abs).isFile()
@@ -662,26 +630,6 @@ async function afterWrite(s, rel, old, res) {
   if (notes.length) res.note = notes.join('\n')
 }
 
-// A search over the whole disk or the home folder ("grep -r x /", "find ~ -name …"): minutes of
-// waiting for nothing, which weak models do when they've lost track. Refused at once instead.
-const SEARCHES = /^(grep|egrep|rgrep|rg|ag|ack|find|fd|locate|mdfind|du|tree)$/
-export function searchesOutside(cmd, root) {
-  const home = process.env.HOME ?? ''
-  const wide = (t) => {
-    const p = t.replace(/^["']|["']$/g, '').replace(/\/+$/, '') || '/'
-    if (['/', '~', '$HOME', '${HOME}'].includes(p) || p === home) return true
-    return p.startsWith('/') && root.startsWith(p + '/') // a folder the project is inside
-  }
-  return String(cmd)
-    .split(/[;&|\n]+/)
-    .some((part) => {
-      const words = part.trim().split(/\s+/).filter((w) => !/^(sudo|nice|timeout|gtimeout|\d+[smh]?)$/.test(w))
-      if (!SEARCHES.test(words[0] ?? '') && !(words[0] === 'ls' && words.some((w) => /^-\w*R/.test(w)))) return false
-      if (words[0].includes('grep') && !words.some((w) => /^-\w*[rR]|^--(recursive|dereference-recursive)$/.test(w))) return false
-      return words.slice(1).some((w) => !w.startsWith('-') && wide(w))
-    })
-}
-
 // Waited on for `wait` seconds (the model's choice): finished by then, its exit code and output;
 // still running, it carries on in the background, and the model checks on it when it likes.
 export async function runConfirmed(s, cmd, signal, background = false, wait) {
@@ -689,11 +637,6 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   if (s.ui.permission === 'plan' && !readOnlyCommand(cmd)) {
     s.ui.result('not run: plan mode', { refused: true })
     return prompt('agent/plan-refused', { command: true })
-  }
-  if (searchesOutside(cmd, s.root)) {
-    log('command', `refused (searches outside the project): ${cmd}`)
-    s.ui.result('not run: searches outside the project', { refused: true })
-    return prompt('agent/outside-project', { root: s.root, wide: true })
   }
   const stops = wouldStop(cmd, s.root) // it would stop HeartCode or what it relies on (guard.js)
   if (stops) {
@@ -874,13 +817,6 @@ export const TOOL_DEFS = [
 // and a command runs only when it only reads (else it's refused, not asked about).
 export const PLAN_HIDDEN = new Set(['edit_file', 'write_file', 'apply_patch', 'browser'])
 const READ_ONLY = /^(cd|ls|cat|head|tail|wc|grep|egrep|rg|find|fd|tree|pwd|file|stat|du|df|which|type|echo|date|diff|cmp|sort|uniq|cut|jq|nl|basename|dirname|realpath|readlink|uname|whoami|(node|npm|python3?|go|cargo) --version|npm (ls|list|view|outdated)|git (status|log|diff|show|ls-files|blame|grep|describe|shortlog|rev-parse|config --get)|git (branch|tag|remote)( -[avlr]+| --list| -v)*$)\b/
-// A command that went into a folder outside the project (a small model copying the project's long
-// path wrong, then lost in what it finds there): told where the project is.
-function outsideNote(root, cmd) {
-  const dirs = [...cmd.matchAll(/(?:^|&&|;|\|\|)\s*cd\s+("[^"]+"|'[^']+'|\S+)/g)].map((m) => m[1].replace(/^["']|["']$/g, '').replace(/^~(?=\/|$)/, os.homedir()))
-  const out = dirs.map((d) => path.resolve(root, d)).find((d) => d !== root && !d.startsWith(root + path.sep) && !readableOutside(d))
-  return out ? `\n\n${prompt('agent/outside-project', { dir: out, root, wide: false })}` : ''
-}
 
 export function readOnlyCommand(cmd) {
   const c = String(cmd).trim()
@@ -1015,7 +951,7 @@ export function extraTools(s) {
   }
   if (!s.isSub && s.subagent) {
     const team = s.team?.() ?? []
-    const model = { type: 'string', description: team.some((t) => t.jobs) ? 'Which helper does the job ("provider model" from "Your helpers"). Left out: the first helper. "list": all of them, nothing started.' : 'Which of your models does the job ("provider model" from "Your other models"). Left out: yours, or with images you can\'t see, the first of yours that can. "list": all of them, nothing started.' }
+    const model = { type: 'string', description: team.some((t) => t.jobs) ? 'Which helper does the job ("provider model"; "list": all of them, nothing started). Left out: the first helper.' : 'Which of your models does the job ("provider model"; "list": all of them, nothing started). Left out: yours, or with images you can\'t see, the first of yours that can.' }
     const images = { type: 'array', items: str, description: 'Image paths or URLs for the helper to look at. Needs a model that sees images.' }
     const job = { type: 'string', enum: ['ui', 'code', 'hard', 'quick'], description: 'What kind of job: ui (anything people look at), code (logic, bugs, tests, reviews), hard (planning, long or tricky work), quick (searching, reading, small edits). With "model" left out, HeartCode gives it to a helper good at it.' }
     if (s.orchestrator) {
@@ -1947,13 +1883,14 @@ export const failed = (out) => /^error: /.test(String(out))
 // A call that wasn't done (held for a plan, plan mode, a hook, another part's file, declined, already
 // made): why, in a few words, for the ⎿ line under it; '' when it ran. Matched on the built-in prompts' starts.
 const REFUSALS = [
-  [/^NOT DONE: nothing was written/, 'not done: no plan yet'],
+  [/^NOT DONE: .*there's no plan yet/, 'not done: no plan yet'],
   [/^Not done: plan mode/, 'not done: plan mode'],
   [/^Not run: in plan mode/, 'not run: plan mode'],
-  [/^Not run: it searches/, 'not run: searches outside the project'],
   [/^Not done: the user's hook blocked it: (.*)/, (m) => `blocked by a hook: ${clip(m[1], 80)}`],
   [/^Not changed: \S+ belongs to another part/, "not changed: another part's file"],
   [/^The user (declined|rejected)/, 'declined'],
+  [/^Not run: .*would end this whole task/, 'not run: would stop HeartCode'],
+  [/^Not allowed: HeartCode runs headless/, 'not allowed'],
   [/^\(Already done, and nothing changed/, 'not run again: nothing changed since'],
 ]
 export function refusal(out) {
@@ -2041,10 +1978,6 @@ async function tool(name, args, s, signal, id) {
     if (s.ui.permission === 'plan') {
       if (PLAN_HIDDEN.has(name) || name === 'append_file' || name === 'manage' && args.action !== 'list' && args.action !== 'show' && args.action !== 'help') return prompt('agent/plan-refused', { command: false })
     }
-    if (['write_file', 'append_file', 'edit_file'].includes(name) && s.ui.permission !== 'plan') {
-      const no = await outsideWrite(s, args.path ?? args.edits?.[0]?.path)
-      if (no) return `error: ${no} Nothing was written.`
-    }
     switch (name) {
       case 'read_file':
         return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line, 400, { symbol: args.symbol, outline: args.outline === true || args.outline === 'true', cached: s.fileCache })
@@ -2086,7 +2019,7 @@ async function tool(name, args, s, signal, id) {
       }
       case 'run_command':
         if (/^\s*apply_patch\b[\s\S]*\*\*\* Begin Patch/.test(String(args.command ?? ''))) return !allowed(s, 'apply_patch') ? 'error: the tool apply_patch is not allowed here' : await applyPatch(s, args.command) // apply_patch <<'EOF' … as Codex runs it
-        return (await runConfirmed(s, String(args.command ?? ''), signal, args.background === true || args.background === 'true', args.wait)) + outsideNote(root, String(args.command ?? ''))
+        return await runConfirmed(s, String(args.command ?? ''), signal, args.background === true || args.background === 'true', args.wait)
       case 'background':
         return await backgroundTool(s, args, signal)
       case 'batch':

@@ -2,6 +2,30 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.263 (2026-12-21)
+
+**Faster and more accurate: the AI stops wasting your time.** A run where you typed "what do you see in this"
+took 26 minutes: the system prompt said "you can see images" with no image there, the model made up an image and
+a video file name, and searched the whole disk for it. Fixed at the causes, for any task:
+- **Nothing untrue in the prompts.** "You can see images" is said only beside images you really attached. The
+  prompts were checked one by one: "it isn't there" (after a real look) is an answer, not a failure; "never guess"
+  is said once and says when to stop; a question is answered, not turned into work (unclear: it asks you);
+  "research first" is the orchestrator's call, never a block (no internet: it goes on with what it knows); a
+  repeated error is read before it's searched; "I can't" is sent to the web only when a program is missing.
+- **Going round is caught.** HeartCode's own refusals and searches that find nothing count as finding nothing new
+  (the stuck note at 8); a file name that never came up in your messages or any tool's result gets a note that it may
+  not exist (nothing is refused).
+- **A stuck worker:** the orchestrator decides whether it keeps going or the next model takes the job; with one
+  model it keeps going, told to change its approach. The minute-by-minute watch now works with one model too.
+- **Files anywhere:** the AI reads and writes files outside the project without asking (the "write outside the
+  project" switch and the whole-disk search block are gone); HeartCode's own folder (your keys) stays off limits,
+  and nothing may stop HeartCode.
+- **Checks sized to the change:** HeartCode runs the project's test command itself after a change and tells the
+  model only when it fails; a small change gets only the review (by a cheap, fast model), a feature all the checks
+  (the review by the best-ranked model).
+- **Smaller prompts:** the install rules, the team list and the todo tool's text come when needed, not with every
+  message; a one-line reminder of the core rules every 30 tool calls in long tasks.
+
 ## 0.1.262 (2026-12-21)
 
 - **Model scores, categories and levels now work exactly as Nibedita's** (ported from its `internal/rank`):

@@ -1679,7 +1679,7 @@ export function importSettings(cfg, data, parts, keys = false) { // (tests: merg
 // bar, logs, Telegram, notifications) have pages of their own.
 export const SETTING_INFO = {
   permissions: ['all, commands, ask or plan (plan only for this session: Shift+Tab)', 'what runs without asking'],
-  permissionSwitches: ['an object like {"web": "ask", "shell": "allow"}: edit, readonly, shell, web, mcp, outside (allow or ask; outside: no too), {} for the level\'s own', 'what is asked about on top of the permission level, for every project'],
+  permissionSwitches: ['an object like {"web": "ask", "shell": "allow"}: edit, readonly, shell, web, mcp (allow or ask), {} for the level\'s own', 'what is asked about on top of the permission level, for every project'],
   effort: [EFFORTS.join(', '), 'how hard a thinking model thinks (default: low)'],
   theme: [Object.keys(THEMES).join(', '), 'the colors'],
   context: ['a number of tokens, or empty for what the model says', "the context window, whatever the model's profile says"],

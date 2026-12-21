@@ -68,7 +68,7 @@ ${c.bold('options')}
   -y, --yes              do everything without asking (the default; through --acp, an editor: ask)
       --ask              ask before every edit and command, this run
       --allow <list>, --ask <list>  permission switches for this run, from: edit, readonly (read-only commands), shell (other
-                         commands), web, mcp, outside (writing outside the project): --allow edit,web --ask shell
+                         commands), web, mcp: --allow edit,web --ask shell
   -C, --cwd <dir>        project folder (default: current folder)
       --temp             keep nothing: a throwaway settings folder (providers, model info,
                          prices and notes copied in), shared by the --temp runs going on at once
@@ -143,7 +143,7 @@ const SECTIONS = [
     ['/init', 'look at the project and write AGENTS.md: its commands, conventions and layout'],
     ['/btw', 'ask something on the side, also while it works; the answer stays out of the conversation', true],
     ['/council', 'ask your best 2-3 models the same hard question at once, then compare their answers'],
-    ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web, MCP tools and writing outside the project'],
+    ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web and MCP tools'],
     ['/cost', 'tokens used and what they cost, this session'],
     ['/context', "what's in the context now: system prompt, tools, messages, tool results, and the biggest pieces"],
     ['/background', 'commands running in the background (servers, watchers): their logs live, a tab each (Alt+B) · /background stop [id] · /background files', true],
@@ -2047,12 +2047,12 @@ async function slash(app, line, working = false) {
         return ui.print(`${c.ok('✓')} ${top.level}: ${c.faint('all switches as the level has them')}`)
       }
       const now = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, ui.overrides)
-      const items = SWITCHES.map(([k, d]) => ({ label: d, desc: k === 'outside' ? 'ticked: ask first (never written outside today)' : 'ticked: ask first; not ticked: just do it', key: k, checked: now[k] !== 'allow' && now[k] !== 'no' }))
+      const items = SWITCHES.map(([k, d]) => ({ label: d, desc: 'ticked: ask first; not ticked: just do it', key: k, checked: now[k] !== 'allow' }))
       const got = await ui.pick('Ask before…  (Space ticks, Enter saves)', items, { multi: true })
       if (!got) return
       const ticked = new Set(got.map((x) => x.key))
       const next = {}
-      for (const [k] of SWITCHES) next[k] = k === 'outside' ? (ticked.has(k) ? (now.outside === 'allow' ? 'allow' : 'ask') : 'no') : ticked.has(k) ? 'ask' : 'allow'
+      for (const [k] of SWITCHES) next[k] = ticked.has(k) ? 'ask' : 'allow'
       const where = await ui.pick('Keep it…', [{ label: 'In this project', where: 'project' }, { label: 'Everywhere', where: 'global' }, { label: 'This session only', where: 'session' }])
       if (!where) return
       const base = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, {})
@@ -2571,7 +2571,7 @@ async function main() {
   const argv = process.argv.slice(2)
   const print = argv.includes('-p') || argv.includes('--print') // headless: an id after --resume is always an id
   // --ask shell,web (the permission switches to ask about) is told from the older --ask (ask about everything) by what follows it
-  for (let i = 0; i < argv.length; i++) if (argv[i] === '--ask' && /^(edit|readonly|shell|web|mcp|outside)([,\s]+(edit|readonly|shell|web|mcp|outside))*$/.test(argv[i + 1] ?? '')) argv[i] = '--ask-for'
+  for (let i = 0; i < argv.length; i++) if (argv[i] === '--ask' && /^(edit|readonly|shell|web|mcp)([,\s]+(edit|readonly|shell|web|mcp))*$/.test(argv[i + 1] ?? '')) argv[i] = '--ask-for'
   for (let i = 0; i < argv.length; i++) if (argv[i] === '-w' || argv[i] === '--worktree') argv[i] = '--worktree=' // a name only as --worktree=name
   // an id: a saved session's, or (headless) shaped like one: HeartCode's (20261028091723-f44o) or a UUID
   const idShaped = (x) => /^\d{14}-[a-z0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)
