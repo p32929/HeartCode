@@ -2,6 +2,10 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.267 (2026-12-22)
+
+- SKILL.md: the model's file tools work anywhere on the computer but refuse `~/.heart` (`HEART_HOME`) outright.
+
 ## 0.1.266 (2026-12-21)
 
 - **"This project or every project?"** When you ask HeartCode to change something that can be either (the mode, the
