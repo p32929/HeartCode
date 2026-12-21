@@ -298,7 +298,19 @@ function readImage(s, p) {
   return s.team?.().some((t) => t.images) ? prompt('agent/tool-images', { files: rel, unseen: true }) : `${rel} is an image, and you can't see images.`
 }
 
-export function searchFiles(root, query, sub = '', limit = 50) {
+// The files that may hold a plain-text query: git's own search (fast, every tracked and untracked file, ignored
+// ones left out), or null (not a git folder, no git: every file is read)
+function gitCandidates(base, query, ci) {
+  try {
+    const out = execFileSync('git', ['grep', '-l', '-z', '-I', '--untracked', '-F', ...(ci ? ['-i'] : []), '-e', query], { cwd: base, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 })
+    return out.split('\0').filter((f) => f && !OWN_DATA.test(f))
+  } catch (e) {
+    return e.status === 1 ? [] : null // 1: nothing has it
+  }
+}
+// search: the matching lines (file:line: text), each with `context` lines around it (file-line- text), every file of the
+// project searched (not the first few thousand)
+export function searchFiles(root, query, sub = '', limit = 50, context = 2) {
   const ci = query === query.toLowerCase()
   let re
   let literal = false // not a valid regular expression: searched as the text it is
@@ -328,8 +340,14 @@ export function searchFiles(root, query, sub = '', limit = 50) {
   const saved = isSavedOutput(abs) || single
   const prefix = sub && !saved && !away ? path.relative(root, abs) : ''
   const hits = []
+  let found = 0
   let searched = 0
-  for (const f of saved ? [abs] : away ? listFiles(abs).map((f) => path.join(abs, f)) : listFiles(root)) {
+  const around = Math.max(0, Math.min(10, Number.isInteger(Number(context)) ? Number(context) : 2))
+  const plain = !/[.*+?^${}()|[\]\\]/.test(query) || literal
+  const base = away ? abs : root
+  const some = saved ? null : plain ? gitCandidates(base, query, ci) : null
+  const all = saved ? [abs] : (some ?? listFiles(base, Infinity)).map((f) => (away ? path.join(abs, f) : f))
+  for (const f of all) {
     if (prefix && f !== prefix && !f.startsWith(prefix + '/')) continue
     if (only && !only.test(f)) continue
     searched++
@@ -342,13 +360,20 @@ export function searchFiles(root, query, sub = '', limit = 50) {
     }
     if (buf.length > 1 << 20 || isBinary(buf)) continue
     const lines = buf.toString('utf8').split('\n')
+    let shown = -1 // the last line already shown (context lines overlap)
     for (let i = 0; i < lines.length; i++) {
       if (!re.test(lines[i])) continue
+      if (around && shown >= 0 && i - around > shown + 1) hits.push('--')
+      for (let k = Math.max(shown + 1, i - around); k < i; k++) hits.push(`${f}-${k + 1}- ${clip(lines[k].trim(), 200)}`)
       hits.push(`${f}:${i + 1}: ${clip(lines[i].trim(), 200)}`)
-      if (hits.length >= limit) return hits.join('\n') + `\n… (stopped at ${limit} matches)`
+      shown = i
+      for (let k = i + 1; k <= Math.min(lines.length - 1, i + around) && !re.test(lines[k]); k++) (hits.push(`${f}-${k + 1}- ${clip(lines[k].trim(), 200)}`), (shown = k))
+      if (++found >= limit) return hits.join('\n') + `\n… (stopped at ${limit} matches)`
     }
+    if (shown >= 0 && around) hits.push('--')
   }
-  if (hits.length) return hits.join('\n')
+  if (hits.length) return hits.join('\n').replace(/\n--$/, '')
+  if (some && !searched) searched = listFiles(base, Infinity).length // git found it in none: every file was looked at
   return searched ? `no matches for ${query} in ${searched} file${searched === 1 ? '' : 's'} searched${literal ? ' (as plain text: it isn\'t a valid regular expression)' : ''}` : `nothing was searched: no files${only ? ` fit ${pattern}` : ''} in ${sub || 'the project'} (this is not "no matches")`
 }
 
@@ -467,6 +492,9 @@ function changesTool(s, args) {
   return out.join('\n\n') || (want ? `No changes to ${want} ${where}.` : `No file changes ${where}${first.size ? ' (the files you changed are back as they were)' : ''}.`)
 }
 
+// The diffs of some files (this message's changes to them), for a job's result: the orchestrator sees what was done
+export const changesOf = (s, files) => files.map((f) => changesTool(s, { path: f })).filter((t) => !/^No (file )?changes/.test(t)).join('\n\n')
+
 // Files that are much smaller now than an earlier version of them (under 70% of its lines, 50 lines or
 // more gone): a sign that what an earlier message made was lost. One line each, or ''.
 export function shrunkNote(s, files) {
@@ -581,6 +609,24 @@ export async function proposeWrite(s, rel, old, next) {
 
 // After a write: the project's formatter (format.js), then a language server's errors (lsp.js).
 // The model is told both: its next edit must match the formatted text, and errors are its to fix.
+// Lines an edit left in by mistake that weren't in the file before: an edit format's markers, a fence around the
+// whole file. { text without them, n, what } or null
+const MARKER = /^\s*(?:<{7}(?: \w+)?|={7}|>{7}(?: \w+)?|\*\*\* (?:Begin|End|Update|Add) (?:Patch|File)\b.*)\s*$/
+function strayMarkers(old, text) {
+  const had = new Set(old.split('\n').filter((l) => MARKER.test(l) || /^\s*```/.test(l)).map((l) => l.trim()))
+  let lines = text.split('\n')
+  const gone = []
+  lines = lines.filter((l) => (MARKER.test(l) && !had.has(l.trim()) ? (gone.push(l.trim()), false) : true))
+  // the whole file in a ``` fence
+  const first = lines.findIndex((l) => l.trim())
+  const last = lines.findLastIndex((l) => l.trim())
+  if (first >= 0 && last > first && /^\s*```[\w-]*\s*$/.test(lines[first]) && /^\s*```\s*$/.test(lines[last]) && !had.has(lines[first].trim())) {
+    gone.push(lines[first].trim(), lines[last].trim())
+    lines = [...lines.slice(0, first), ...lines.slice(first + 1, last), ...lines.slice(last + 1)]
+  }
+  return gone.length ? { text: lines.join('\n'), n: gone.length, what: [...new Set(gone)].slice(0, 3).join(' ') } : null
+}
+
 async function afterWrite(s, rel, old, res) {
   const notes = []
   if (!s.noFormat) {
@@ -615,7 +661,17 @@ async function afterWrite(s, rel, old, res) {
   // still parses? (a quick check with what's on the machine; the language server's errors, when it gave
   // some, already say it)
   if (!notes.some((n) => /language server|reports \d+ error/.test(n)) && !res.deleted) {
-    const broken = await syntaxError(rel, res.text)
+    let broken = await syntaxError(rel, res.text)
+    // a mechanical slip that broke it (an edit's own markers left in: <<<<<<< ======= >>>>>>>, a ``` fence around the
+    // whole file, a patch's *** line), none of them in the file before: taken out when the file then parses
+    const stray = broken && strayMarkers(old ?? '', res.text)
+    if (stray && !(await syntaxError(rel, stray.text))) {
+      fs.writeFileSync(path.join(s.root, rel), stray.text)
+      res.text = stray.text
+      broken = ''
+      s.ui.result(`mended: ${stray.n} stray marker line${stray.n === 1 ? '' : 's'} taken out`)
+      notes.push(`(HeartCode took out ${stray.n} stray line${stray.n === 1 ? '' : 's'} your edit left in ${rel} (${stray.what}); it parses now. Don't write those markers into files.)`)
+    }
     if (broken) {
       s.ui.result(`it doesn't parse now`, { ok: false })
       notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
@@ -702,7 +758,36 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const at = job.code !== 0 ? tail.findLastIndex((l) => /\b(error|exception|failed|fail|assert\w*|cannot|not found|denied)\b/i.test(l)) : -1
   for (const l of at === -1 ? tail.slice(-3) : tail.slice(at, at + 3)) s.ui.print(`${s.isSub ? '      ' : '    '}${(job.code === 0 ? c.faint : c.err)(clip(l.trimEnd(), 120))}`)
   const changed = await changesSince(s, before)
-  return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
+  const where = job.code && !left ? sourceAt(s.root, output) : ''
+  return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${where}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
+}
+
+// A failed command's output names places in the code (a stack trace, a compiler's file:line): the project's own
+// lines there, a few around each, so the model sees the code at fault without a read first. Its first places that
+// are the project's files (not a package's), each once.
+export function sourceAt(root, output) {
+  const seen = new Set()
+  const out = []
+  for (const m of String(output).matchAll(/(?:^|[\s("'\[])((?:[A-Za-z]:)?[\w./\\-]+\.[A-Za-z][\w]{0,5})(?::|", line |\(|:line )(\d+)/g)) {
+    const [, file, n] = m
+    const abs = path.resolve(root, file.replace(/^file:\/\//, ''))
+    if (!(abs === root || abs.startsWith(root + path.sep)) || /[\\/](node_modules|\.venv|venv|site-packages|vendor|dist)[\\/]/.test(abs)) continue
+    const key = `${abs}:${n}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    let lines
+    try {
+      lines = fs.readFileSync(abs, 'utf8').split('\n')
+    } catch {
+      continue
+    }
+    const at = Number(n)
+    if (!(at >= 1 && at <= lines.length)) continue
+    const rel = path.relative(root, abs).split(path.sep).join('/')
+    out.push(`${rel}:${at}\n${lines.slice(Math.max(0, at - 3), at + 2).map((l, i) => `${String(Math.max(1, at - 2) + i).padStart(5)}${Math.max(1, at - 2) + i === at ? '>' : '|'} ${clip(l, 200)}`).join('\n')}`)
+    if (out.length >= 3) break
+  }
+  return out.length ? `\n\nThe code where it failed:\n${out.join('\n\n')}` : ''
 }
 
 // The background tool: what a command still running printed since the last look (after waiting
@@ -805,7 +890,7 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 // (descriptions read each time: a project's own prompts and the settings page's edits apply at once)
 export const TOOL_DEFS = [
   { name: 'read_file', get description() { return prompt('agent/tool-read_file') }, parameters: obj({ path: str, start_line: int, end_line: int, symbol: str, outline: { type: 'boolean' } }, ['path']) },
-  { name: 'search', get description() { return prompt('agent/tool-search') }, parameters: obj({ query: str, path: str }, ['query']) },
+  { name: 'search', get description() { return prompt('agent/tool-search') }, parameters: obj({ query: str, path: str, context: int }, ['query']) },
   { name: 'changes', get description() { return prompt('agent/tool-changes') }, parameters: obj({ path: str, all: { type: 'boolean' }, versions: { type: 'boolean' }, version: int }) },
   { name: 'list_files', get description() { return prompt('agent/tool-list_files') }, parameters: obj({ path: str, filter: str }) },
   { name: 'find_command', get description() { return prompt('agent/tool-find_command') }, parameters: obj({ names: { type: 'array', items: str } }, ['names']) },
@@ -1897,6 +1982,7 @@ export const failed = (out) => /^error: /.test(String(out))
 const REFUSALS = [
   [/^NOT DONE: .*there's no plan yet/, 'not done: no plan yet'],
   [/^Not done: plan mode/, 'not done: plan mode'],
+  [/^Not done: this is more than a small change/, 'not done: a job for a worker'],
   [/^Not run: in plan mode/, 'not run: plan mode'],
   [/^Not done: the user's hook blocked it: (.*)/, (m) => `blocked by a hook: ${clip(m[1], 80)}`],
   [/^Not changed: \S+ belongs to another part/, "not changed: another part's file"],
@@ -2003,7 +2089,7 @@ async function tool(name, args, s, signal, id) {
         return files.slice(0, 500).join('\n') + (files.length > 500 ? `\n… ${files.length - 500} more` : '') || 'no files'
       }
       case 'search':
-        return searchFiles(root, String(args.query ?? ''), args.path)
+        return searchFiles(root, String(args.query ?? ''), args.path, 50, args.context ?? 2)
       case 'changes':
         return changesTool(s, args)
       case 'find_command': {

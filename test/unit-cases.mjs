@@ -1441,3 +1441,40 @@ test('the agent tool\'s items: the same job for each, all at the same time, the 
   assert.match(out, /## a\ndone describe: a[\s\S]*## b\nerror: b broke[\s\S]*## c\ndone describe: c/)
   assert.match(await runTool('agent', { description: 'one', prompt: 'x' }, s), /done one/, 'no items: one job, as before')
 })
+
+test('search: every file (past the first 2,000), with lines around each match; the system prompt\'s start stays the same until compacting; a model\'s measured speed orders two about as good', async () => {
+  const { searchFiles } = await import('../src/tools.js')
+  const files = Object.fromEntries(Array.from({ length: 2100 }, (_, i) => [`f/a${String(i).padStart(4, '0')}.txt`, 'nothing\n']))
+  files['z/late.js'] = 'one\ntwo\nconst NEEDLE_99 = 1\nfour\nfive\n'
+  const dir = project(files)
+  assert.match(searchFiles(dir, 'NEEDLE_99'), /z\/late\.js-2- two\nz\/late\.js:3: const NEEDLE_99 = 1\nz\/late\.js-4- four/)
+  assert.match(searchFiles(dir, 'NEEDLE_99', '', 50, 0), /^z\/late\.js:3: const NEEDLE_99 = 1$/)
+  // the system prompt: a new file at the root doesn't change it (its cache holds) until the conversation is compacted
+  const { systemParts } = await import('../src/agent.js')
+  const root = project({ 'a.js': 'x' })
+  const s = { workflow: true, root, strat: {}, ui: {}, client: { provider: 'p', model: 'm' } }
+  const first = systemParts(s)[0][1]
+  fs.writeFileSync(path.join(root, 'b.js'), 'y')
+  assert.equal(systemParts(s)[0][1], first)
+  s.rootShown = undefined // what compacting does
+  assert.match(systemParts(s)[0][1], /b\.js/)
+  // speed: kept per model; between two about as good, the faster first
+  const { noteSpeed, speedOf, bestFirst } = await import('../src/rankings.js')
+  noteSpeed('p', 'slow-twin', 1000, 20_000)
+  noteSpeed('p', 'fast-twin', 1000, 1000)
+  assert.ok(speedOf({ provider: 'p', model: 'fast-twin' }) > speedOf({ provider: 'p', model: 'slow-twin' }))
+  assert.deepEqual(bestFirst([{ provider: 'p', model: 'slow-twin' }, { provider: 'p', model: 'fast-twin' }]).map((m) => m.model), ['fast-twin', 'slow-twin'])
+})
+
+test('a failed command shows the project\'s code where it failed; an edit\'s stray markers that broke a file are taken out', async () => {
+  const { sourceAt, runTool } = await import('../src/tools.js')
+  const dir = project({ 'src/a.js': 'one\ntwo\nthree\nboom()\nfive\n' })
+  const at = sourceAt(dir, `Error: boom\n    at f (${dir}/src/a.js:4:3)\n    at g (${dir}/node_modules/x/i.js:1:1)`)
+  assert.match(at, /The code where it failed:\nsrc\/a\.js:4\n[\s\S]*4> boom\(\)/)
+  assert.doesNotMatch(at, /node_modules/)
+  const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm() { return true } }
+  const s = { workflow: true, root: project({ 'ok.json': '{"a": 1}\n' }), ui, chat: { id: 'c', turns: [{ files: {} }] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true, noTypes: true }
+  const out = await runTool('write_file', { path: 'ok.json', content: '<<<<<<< SEARCH\n{"a": 2}\n>>>>>>> REPLACE\n' }, s)
+  assert.match(out, /took out 2 stray lines/)
+  assert.equal(fs.readFileSync(path.join(s.root, 'ok.json'), 'utf8').trim(), '{"a": 2}')
+})

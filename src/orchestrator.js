@@ -10,9 +10,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { bestFirst, levelOf, categoryScore, freeOf, LEVELS, CATEGORY } from './rankings.js'
-import { c, modelName } from './ui.js'
+import { c, modelName, diffLines, renderDiff } from './ui.js'
 import { record, failedTest, unreliable, byStrength } from './record.js'
-import { copyProject, listFilesAsync, failed, asPurpose } from './tools.js'
+import { copyProject, listFilesAsync, failed, asPurpose, changesOf } from './tools.js'
 import { resultBlock } from './result.js'
 import { progressOf } from './agent.js'
 import { prompt } from './prompts.js'
@@ -102,6 +102,39 @@ async function bringBack(s, dir) {
   }
   if (changed.length) s.lastChangeAt = ++s.seq
   return changed
+}
+
+// Two results of one job, each in its own copy: a model compares what each changed and said, and the better is
+// kept (the orchestrator's model judges; it knows the task). One it can't decide: the first.
+async function better(s, job, done, dirs, signal) {
+  const changes = async (dir) => {
+    const [mine, theirs] = await Promise.all([listFilesAsync(s.root, Infinity), listFilesAsync(dir, Infinity)])
+    const read = (root, f) => { try { return fs.readFileSync(path.join(root, f), 'utf8') } catch { return null } }
+    const out = []
+    for (const f of new Set([...mine, ...theirs])) {
+      if (/^(node_modules|\.git|\.heartcode)(\/|$)/.test(f)) continue
+      const was = read(s.root, f), now = read(dir, f)
+      if (was !== now) out.push(now === null ? `${f}: deleted` : was === null ? `${f} (new):\n${clip(now, 3000)}` : renderDiff(diffLines(was, now), f, false, 3, 200))
+    }
+    return out.join('\n\n') || '(nothing)'
+  }
+  const [a, b] = done
+  const [ca, cb] = await Promise.all(dirs.map(changes))
+  const ask = prompt('agent/compare', { task: clip(s.task ?? '', 3000), part: clip(job.prompt, 3000), model0: a.m.model, model1: b.m.twin ? `${b.m.model} (a second try)` : b.m.model, said0: clip(a.answer, 1500), said1: clip(b.answer, 1500), changes0: clip(ca, 6000), changes1: clip(cb, 6000), check0: '(none)', check1: '(none)' })
+  try {
+    const said = (await asPurpose(s.client, 'compare', () => s.client.chat({ messages: [{ role: 'user', content: ask }] }, { signal, once: true }))).content.trim()
+    const m = /^\W*(A|B)\b[\s.:—-]*(.*)/is.exec(said)
+    if (m) {
+      const pick = m[1].toUpperCase() === 'A' ? a : b
+      pick.judged = `${s.client.model} compared both: ${clip(m[2].split('\n')[0] || 'better', 100)}`
+      log('orchestrator', `job #${job.n}: ${pick.judged}`)
+      return pick
+    }
+  } catch (e) {
+    if (e.name === 'AbortError' || signal?.aborted) throw e
+    log('orchestrator', `job #${job.n}: comparing the two failed: ${e.message}`)
+  }
+  return a
 }
 
 // The card in the conversation, the live line above the input (ui.jobs) and the dialog (Alt+O) read a
@@ -248,6 +281,10 @@ export async function runJob(s, args, signal, id) {
   try {
   for (;;) {
     let ms = next(job, pool)
+    // only one model can take it and its try failed: the same model twice at once, each in a copy, the better kept
+    // (two fresh tries of a weak model, judged, often beat one more)
+    const able = pool.filter((m) => m.tools !== false && (!job.images || m.images))
+    if (!ms.length && able.length === 1 && job.tries.length && !job.twice) (job.twice = true), (ms = [{ ...able[0] }, { ...able[0], twin: true }])
     // no worker left (none can take it, or all failed it): the orchestrator does the job itself, with its own tools
     const me = { provider: s.client.provider, model: s.client.model, self: true, why: job.tries.length ? 'every worker failed it: done by the orchestrator' : 'no worker could take it: done by the orchestrator' }
     if (!ms.length && !job.tried.has(key(me))) ms = [me]
@@ -273,12 +310,14 @@ export async function runJob(s, args, signal, id) {
       const copies = ms.map(() => copyProject(s.root))
       try {
         results = await Promise.all(ms.map((m, i) => attempt(s, job, m, signal, id, copies[i])))
-        const good = results.find((r) => r.answer)
+        // both did it: the better one is kept, judged on what each changed and said (not just whichever came first)
+        const done = results.filter((r) => r.answer)
+        const good = done.length > 1 ? await better(s, job, done, done.map((r) => copies[results.indexOf(r)]), signal) : done[0]
         if (good) good.files = await bringBack(s, copies[ms.indexOf(good.m)])
         for (const r of results) say(s, `    ${r.answer ? c.ok(`✓ ${modelName(r.m.provider, r.m.model)}: done`) : c.err(`✗ ${modelName(r.m.provider, r.m.model)}: ${r.why}`)}`)
         if (good) {
           for (const f of good.files) if (!job.files.includes(f)) job.files.push(f)
-          say(s, `  ${c.ok(`✓ kept ${modelName(good.m.provider, good.m.model)}'s`)}${results.length > 1 ? c.faint(` (${results.filter((r) => r !== good).map((r) => `${r.m.model}: ${r.answer ? 'also done, the first good one kept' : r.why}`).join('; ')})`) : ''}`)
+          say(s, `  ${c.ok(`✓ kept ${good.m.twin ? 'the second try' : modelName(good.m.provider, good.m.model)}'s`)}${good.judged ? c.faint(` (${good.judged})`) : results.length > 1 ? c.faint(` (${results.filter((r) => r !== good).map((r) => `${r.m.model}: ${r.answer ? 'also done' : r.why}`).join('; ')})`) : ''}`)
         }
       } finally {
         for (const d of copies) fs.rmSync(d, { recursive: true, force: true })
@@ -306,7 +345,10 @@ export async function runJob(s, args, signal, id) {
       say(s, `${c.ok(`✓ Job #${job.n} done by ${modelName(good.m.provider, good.m.model)}`)}${after.length ? c.warn(` (after ${[...new Set(after)].join(', ')})`) : ''} ${c.faint(`· ${jobNumbers(job, true)}`)}`)
       event(s, { subtype: 'job_end', job: job.n, ok: true, role: good.m.self ? 'orchestrator' : 'worker', model: key(good.m), secs: Math.round((job.ended - job.started) / 1000), steps: job.steps, tokens: job.tok, cost: job.priced ? job.cost : null, files: job.files })
       const before = job.tries.slice(0, -1).filter((t) => t.why !== 'done')
-      return `Job #${job.n} (${job.kind}, ${SIZES[Math.min(job.level, 3)]}) done by ${name(good.m)}${before.length ? ` (before it: ${before.map((t) => `${t.model}: ${t.why}`).join('; ')})` : ''}${good.files ? `\nFiles it changed: ${good.files.join(', ') || 'none'}` : ''}\n\n${good.answer}`
+      // what it did, not only what it says: the commands it ran and its changes (the orchestrator checks them without reading again)
+      const ran = job.log.filter((l) => l.name === 'Run' || l.name === 'Run in background').map((l) => `- ${l.detail}`)
+      const diff = job.files.length ? changesOf(s, job.files) : ''
+      return `Job #${job.n} (${job.kind}, ${SIZES[Math.min(job.level, 3)]}) done by ${name(good.m)}${before.length ? ` (before it: ${before.map((t) => `${t.model}: ${t.why}`).join('; ')})` : ''}${job.files.length ? `\nFiles it changed: ${job.files.join(', ')}` : ''}${ran.length ? `\nCommands it ran:\n${ran.join('\n')}` : ''}${diff ? `\nIts changes:\n${diff}` : ''}\n\nIts answer:\n${good.answer}`
     }
     // all of this step failed: on to the next (a single that failed: two at its level; two: one level up)
     if (results.every((r) => r.unavailable)) continue

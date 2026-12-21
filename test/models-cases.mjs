@@ -410,6 +410,34 @@ test('orchestrator: one job with items: a worker per item, all at the same time,
   assert.ok(Date.now() - t0 < 15_000)
 })
 
+test('orchestrator: a worker gets the check commands, HeartCode runs the checks after its job, and the job\'s result has its commands and changes', async () => {
+  const cwd = orchestra(project({ 'package.json': JSON.stringify({ scripts: { test: 'node test.js' } }), 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "require('fs').appendFileSync('runs.log', 'run\\n')\nif (require('./add').add(2, 3) !== 5) process.exit(1)\n" }), ['fake-b'])
+  await fresh(job('fix add', 'bugfix', 'add() in add.js subtracts: make it add.', 'Quick'), { text: 'Fixed.' })
+  await fake.script('fake-b', [write('add.js', 'exports.add = (a, b) => a + b\n'), sh('node -e "console.log(1)"'), { text: 'add now adds.' }])
+  const r = await heart(['-p', '--orchestrate', '--workflow', ...stream, 'add() in add.js subtracts. Fix it.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const res = resultsOf(r.out).find((t) => /^Job #1/.test(t)) ?? ''
+  assert.match(res, /Commands it ran:\n- node -e/, res.slice(0, 600))
+  assert.match(res, /Its changes:[\s\S]*a \+ b/)
+  const worker = (await fake.requests('fake-b'))[0]
+  assert.match(JSON.stringify(worker.body.messages[0].content), /check commands: `npm test`/, "the worker's system prompt has them")
+  assert.ok(fs.existsSync(path.join(cwd, 'runs.log')), 'HeartCode ran the checks')
+})
+
+test('orchestrator, one model: its job failed, so it runs twice at once (each in a copy) and the better is kept, judged; small changes it makes itself', async () => {
+  const cwd = orchestra(project(), ['fake-main'])
+  await fresh(job('make w.txt', 'code', 'Create w.txt saying hello.', 'Quick'), { match: 'Create w.txt', text: '### Result\n❌ failed: tried: nothing worked' }, { match: 'Create w.txt', ...write('w.txt', 'hello A\n') }, { match: 'Create w.txt', ...write('w.txt', 'hello B\n') }, { match: 'Create w.txt', text: 'made it' }, { match: 'Create w.txt', text: 'made it too' }, { match: 'Pick the one', text: 'B: it is complete' }, { text: 'Done.' })
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create w.txt saying hello.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.ok((await fake.requests()).some((q) => /Pick the one that does the part better/.test(q.last)), 'the two were compared')
+  assert.match(fs.readFileSync(path.join(cwd, 'w.txt'), 'utf8'), /hello [AB]/)
+  // the only model, orchestrating: a small change itself, no job
+  await fresh(todo('note'), write('note.txt', 'hi\n'), todo('note', 'completed'), { text: 'Done.' })
+  const r2 = await heart(['-p', '--orchestrate', ...stream, 'Create note.txt saying hi.'], { cwd: orchestra(project(), ['fake-main']) })
+  assert.equal(r2.code, 0, r2.err.slice(-300))
+  assert.ok(!events(r2.out).some((e) => e.subtype === 'job_start'), 'no job for it')
+})
+
 test('orchestrator: every worker down: the job stops with what each ran into, and the run still ends', async () => {
   await fresh(job('make a.js', 'research', 'look'), { text: 'The workers are all down.' })
   await fake.down('fake-c', 500)

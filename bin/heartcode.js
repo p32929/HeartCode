@@ -1201,10 +1201,14 @@ class App {
     if (this.orchestrating()) {
       // it plans, reads and checks; workers change files and run commands (orchestrator.js)
       this.s.userDeny = this.s.denyTools ?? new Set()
-      this.s.denyTools = new Set([...this.s.userDeny, ...ORCHESTRATOR_DENY])
+      // the only model there is: it may make a small change itself (at most 2 files, 60 lines) instead of a job for itself
+      const ws = this.workers()
+      this.s.solo = ws.length <= 1 && (!ws.length || (ws[0].provider === client.provider && ws[0].model === client.model))
+      this.s.denyTools = new Set([...this.s.userDeny, ...ORCHESTRATOR_DENY.filter((t) => !(this.s.solo && ['write_file', 'edit_file', 'apply_patch'].includes(t)))])
       this.s.orchestrator = { pool: () => this.workers().map((t) => ({ ...t, ...this.abilities(t) })) } // workers: the ones /workers picked, else any of yours
     }
     if (this.cfg.maxTurns) this.s.maxTurns = this.cfg.maxTurns
+    this.s.effortChosen = Boolean(this.cfg.effort) // an effort you set (settings, --effort) is every request's; else a job's level sets it
     log('session', `${cfg.provider} · ${cfg.model} at ${client.baseUrl}`, { strategy: this.s.strat, effort: client.effort })
     return this.s
   }

@@ -2,6 +2,30 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.269 (2026-12-22)
+
+**Faster, smarter, better: 17 changes.**
+Faster:
+- **Search covers every file** of a project (it stopped at the first 2,000, so big projects got false "no matches"),
+  with git's own search for plain words; each match comes with 2 lines around it (`context`).
+- **The system prompt's start stays the same** across messages (the project map and root list as first shown, until
+  compacting), so a provider's cache, local vLLM's prefix cache too, keeps working.
+- **The summary for compacting is made ahead**, in the background from 70% full: at 85% the swap is instant.
+- **Language servers start with the session**; an edit waits at most a second for their report (a later one comes
+  with the next tool result).
+- **Each model's real speed is remembered**: between two about as good, the faster goes first.
+- **Lookups start while the reply is still coming** (a call is whole once the next begins).
+Smarter:
+- **Workers get the project map, conventions and check commands**, and HeartCode runs the checks after a worker's job.
+- **A job's result says what was done**: the commands it ran and its changes, not only its words.
+- **Two at once, both judged**: the better result is kept, not the first; with one model, it runs twice and is judged.
+- **A failed command shows the code where it failed** (the project's lines at the file:line its error names).
+- **Thinking effort by the job's level**: Quick and Everyday low, Build medium, Expert high (unless you set one).
+Better quality:
+- **Two workers on one file at once** are told, so neither undoes the other.
+- **An edit's leftover markers** (`<<<<<<<`, `=======`, a fence around the whole file) that broke a file are taken out.
+- **The only model, orchestrating, makes small changes itself** (2 files, 60 lines); bigger ones are jobs.
+
 ## 0.1.268 (2026-12-22)
 
 **More at the same time.**
