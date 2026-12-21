@@ -275,13 +275,18 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     return ROLES.map((k) => ({ role: k, theme: base[k]?.[0] ?? null, own: /^#[0-9a-f]{6}$/i.test(own[k] ?? '') ? own[k] : null }))
   }
 
-  // The folder HeartCode was opened in (its .heartcode/models.json): orchestrator or manual, the orchestrator's
-  // model(s), the workers, manual mode's models. None picked: auto (the best), all, the whole list.
+  // Who does what, for every project (config.json "picks"; like everything on this page, global): orchestrator or
+  // manual, the orchestrator's model(s), the workers, manual mode's models. None picked: auto (the best), none, the
+  // whole list. The terminal's /mode, /select_model and /workers change only the project they're typed in
+  // (.heartcode/models.json), and win there: own says what the folder HeartCode was opened in has of its own.
   const FOLDER = path.join(root, '.heartcode', 'models.json')
   const PICK_KINDS = ['orchestrators', 'workers', 'session']
+  const listOf = (k, v) => (k === 'workers' && v === 'orchestrators' ? 'orchestrators' : (Array.isArray(v) ? v : []).map(({ provider, model }) => ({ provider, model }))) // workers "orchestrators": the orchestrator's model(s)
   const folderOf = () => {
-    const f = readJson(FOLDER, {})
-    return { root, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(PICK_KINDS.map((k) => [k, k === 'workers' && f[k] === 'orchestrators' ? 'orchestrators' : (Array.isArray(f[k]) ? f[k] : []).map(({ provider, model }) => ({ provider, model }))])) } // workers "orchestrators": the orchestrator's model(s)
+    const f = cfg.picks ?? {}
+    const mine = readJson(FOLDER, null) ?? {}
+    const own = Object.fromEntries(Object.entries(mine).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v?.length)).map(([k, v]) => [k, k === 'mode' ? v : listOf(k, v)]))
+    return { root, own: Object.keys(own).length ? own : null, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(PICK_KINDS.map((k) => [k, listOf(k, f[k])])) }
   }
   const setFolder = ({ mode, set, list }) => {
     const f = folderOf()
@@ -298,9 +303,13 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       f[set] = same ? 'orchestrators' : clean
     }
     const keep = { ...Object.fromEntries(PICK_KINDS.filter((k) => f[k] === 'orchestrators' || f[k].length).map((k) => [k, f[k]])), ...(f.mode === 'manual' && { mode: 'manual' }) }
-    if (Object.keys(keep).length) writeJson(FOLDER, keep), outOfGit(path.dirname(FOLDER), 'models.json')
-    else fs.rmSync(FOLDER, { force: true })
-    onFolder(root) // the HeartCode open in it takes it now (from the next message while it works)
+    cfg.picks = Object.keys(keep).length ? keep : {} // {}, not nothing: an older folder's picks aren't moved in again
+    save('setting:picks') // every open HeartCode takes it now, where its project has none of its own
+  }
+  // The folder's own picks (from the terminal) dropped: the global ones are in force there too
+  const useGlobalHere = () => {
+    fs.rmSync(FOLDER, { force: true })
+    onFolder(root)
   }
 
   // Model tests: one short message to a model, to see that it really answers (key, access, name, the
@@ -605,7 +614,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
     colors: colorsOf(), // each kind of thing's color: the theme's, or yours (theme.json)
     palette: Object.fromEntries([...Object.entries(THEMES[cfg.theme] ?? THEMES.dark).map(([k, v]) => [k, v?.[0] ?? null]), ...colorsOf().filter((x) => x.own).map((x) => [x.role, x.own])]), // every role's color now: the status bar's preview draws with them
-    folder: folderOf(), // the folder HeartCode was opened in: its mode and picks (/mode, /select_model, /workers)
+    folder: folderOf(), // the global mode and picks, and what the folder HeartCode was opened in has of its own
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
     order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),
     rankings: ranked && { fetched: ranked.fetched, source: ranked.source, sources: sourceReport() }, // sources: how each ranking source went
@@ -1007,6 +1016,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return { ...state(), measured: r }
     },
     'POST /api/folder': (body = {}) => (setFolder(body), state()),
+    'POST /api/folder/use-global': () => (useGlobalHere(), state()),
     // one color of yours ({ role, value: "#rrggbb" }), or the theme's again (value null); all of them again: { reset: true }
     'POST /api/color': ({ role, value, reset } = {}) => {
       const own = readJson(THEME_FILE, {})

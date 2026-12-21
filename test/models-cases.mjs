@@ -235,6 +235,36 @@ test('the checks HeartCode runs: not again when the model ran them and they pass
   assert.ok(!(await fake.requests()).some((q) => /HeartCode ran `npm test`/.test(q.last)), 'not sent back for a failure that was there before')
 })
 
+test('picks: an older folder\'s picks become the global ones once; then a project\'s own picks win in it, and the global ones everywhere else', async () => {
+  const file = path.join(process.env.HEART_HOME, 'config.json')
+  const was = fs.readFileSync(file, 'utf8')
+  const pick = (model) => [{ provider: 'fake', model }]
+  try {
+    const c = JSON.parse(was)
+    delete c.picks // as before this version: no global picks yet
+    fs.writeFileSync(file, JSON.stringify(c))
+    const old = orchestra(project(), ['fake-b']) // picks an older version's settings page wrote into the folder
+    await fresh({ text: 'hi' })
+    let r = await heart(['-p', '--orchestrate', ...stream, 'Say hi.'], { cwd: old })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    assert.deepEqual(config().picks?.workers, pick('fake-b'), 'moved into the global picks')
+    assert.ok(!fs.existsSync(path.join(old, '.heartcode', 'models.json')), 'and out of the folder')
+    // another project, with nothing of its own: the global picks
+    await fresh({ text: 'hi' })
+    r = await heart(['-p', '--orchestrate', ...stream, 'Say hi.'], { cwd: project() })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    // a project with its own (the terminal's /workers): its own win there, the global ones stay as they are
+    const own = orchestra(project(), ['fake-c'])
+    await fresh({ text: 'hi' })
+    r = await heart(['-p', '--orchestrate', ...stream, 'Say hi.'], { cwd: own })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    assert.deepEqual(config().picks?.workers, pick('fake-b'), 'not moved again: the global picks are there now')
+    assert.ok(fs.existsSync(path.join(own, '.heartcode', 'models.json')), "the project's own stay")
+  } finally {
+    fs.writeFileSync(file, was)
+  }
+})
+
 test('files summary: headless emits files_changed with what the message did', async () => {
   const cwd = project({ 'old.js': 'x\n' })
   await fresh(todo(), write('t.js', 'const a = 1\n'), sh('rm old.js'), { text: 'Done.' })

@@ -179,6 +179,7 @@ export function writeConfig(home, url, extra = {}) {
     alerts: { sound: false, popup: false },
     updateCheck: false,
     replyStart: 60,
+    picks: {}, // the settings page's global picks: none (each test's folder sets its own); no older folder's picks moved in
     search: { order: ['duckduckgo'], off: ['searxng', 'searx', 'mwmbl', 'stackoverflow', 'npm', 'github'] }, // web_search asks only the fake's own search page (HEART_SEARCH_URL): no internet
     ...extra,
   }

@@ -2,6 +2,16 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.265 (2026-12-21)
+
+- **Everything on the settings page is global.** Mode & workers (the mode, the orchestrator's models, the workers,
+  manual mode's models) was kept in the project's `.heartcode/models.json`, so deleting that folder, or opening
+  another project, lost it. It's now in `config.json` (`picks`), for every project, like the rest of the page.
+- **The terminal's `/mode`, `/select_model` and `/workers` change only the project** they're typed in, and say so
+  ("only this project · every project: /settings → Mode & workers"); they win in that project. The settings page
+  shows when the project it was opened from has its own picks, with **Use these there too**.
+- Picks an older version kept in a folder become the global ones the first time this version runs there.
+
 ## 0.1.264 (2026-12-21)
 
 Fixes to 0.1.263's checks, found in a review:

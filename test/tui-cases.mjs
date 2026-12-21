@@ -327,45 +327,61 @@ test('/workers: only the ticked models take jobs (filter, Alt+A ticks all it sho
   await t.close()
 })
 
-test('the settings page sets the folder: mode, orchestrator, workers; the open HeartCode takes it at once', { skip }, async () => {
+test('the settings page\'s picks are global (config.json): mode, workers; the open HeartCode takes them at once; deleting .heartcode loses nothing', { skip }, async () => {
   const cwd = project()
   const t = await started([], { cwd })
   const shown = await t.type('/settings' + KEY.enter, { quiet: 1500, max: 20_000 })
   const url = new URL(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/.exec(shown.replace(/\s+/g, ''))[0])
-  const api = (body) => fetch(`${url.origin}/api/folder`, { method: 'POST', headers: { 'x-heart-token': url.searchParams.get('t'), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }))
+  const api = (body, at = '/api/folder') => fetch(`${url.origin}${at}`, { method: 'POST', headers: { 'x-heart-token': url.searchParams.get('t'), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }))
   const mine = config()
   const w = { provider: mine.rotation.then[1].provider, model: mine.rotation.then[1].model }
-  let r = await api({ set: 'workers', list: [w] })
-  assert.equal(r.status, 200)
-  assert.deepEqual(r.json.folder.workers, [w])
-  assert.equal(r.json.folder.mode, 'orchestrator')
-  assert.equal((await api({ set: 'workers', list: [{ provider: 'nope', model: 'x' }] })).status, 400, 'a model not in your list is refused')
-  r = await api({ mode: 'manual' })
-  assert.equal(r.json.folder.mode, 'manual')
-  const file = JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
-  assert.equal(file.mode, 'manual')
-  assert.deepEqual(file.workers, [w], 'the workers are kept for when it orchestrates again')
-  await t.type(KEY.esc, { quiet: 800 }) // the page off
-  const bar = await t.type(' ', { quiet: 600 })
-  assert.ok(!/orchestrator/.test(bar.split('\n').pop() ?? ''), 'the status bar follows: manual')
-  await api({ mode: 'orchestrator' }).catch(() => {}) // (the page is off now: no change)
-  await t.close()
+  try {
+    let r = await api({ set: 'workers', list: [w] })
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.json.folder.workers, [w])
+    assert.deepEqual(config().picks.workers, [w], 'kept in config.json: every project')
+    assert.ok(!fs.existsSync(path.join(cwd, '.heartcode', 'models.json')), 'nothing written into the project')
+    assert.equal((await api({ set: 'workers', list: [{ provider: 'nope', model: 'x' }] })).status, 400, 'a model not in your list is refused')
+    r = await api({ mode: 'manual' })
+    assert.equal(r.json.folder.mode, 'manual')
+    assert.equal(config().picks.mode, 'manual')
+    assert.deepEqual(config().picks.workers, [w], 'the workers are kept for when it orchestrates again')
+    // a project's own pick from the terminal wins there, and the page says so; "use these there too" drops it
+    fs.mkdirSync(path.join(cwd, '.heartcode'), { recursive: true })
+    fs.writeFileSync(path.join(cwd, '.heartcode', 'models.json'), JSON.stringify({ mode: 'orchestrator' }))
+    r = await api({})
+    assert.deepEqual(r.json.folder.own, { mode: 'orchestrator' })
+    r = await api({}, '/api/folder/use-global')
+    assert.equal(r.json.folder.own, null)
+    assert.ok(!fs.existsSync(path.join(cwd, '.heartcode', 'models.json')))
+    await t.type(KEY.esc, { quiet: 800 }) // the page off
+    const bar = await t.type(' ', { quiet: 600 })
+    assert.ok(!/orchestrator/.test(bar.split('\n').pop() ?? ''), 'the status bar follows the global mode: manual')
+  } finally {
+    await api({ mode: 'orchestrator' }).catch(() => {})
+    await api({ set: 'workers', list: [] }).catch(() => {})
+    const c = config()
+    c.picks = {}
+    fs.writeFileSync(path.join(process.env.HEART_HOME, 'config.json'), JSON.stringify(c, null, 2)) // the next tests start with no global picks
+    await t.close()
+  }
 })
 
-test('workers: "the orchestrator" means only its model(s) do the jobs (page and /workers)', { skip }, async () => {
+test('workers: "the orchestrator" means only its model(s) do the jobs; /workers here is this project\'s own, the page shows it', { skip }, async () => {
   const cwd = project()
   const t = await started([], { cwd })
   const folder = () => JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
-  await t.type('/workers orchestrator' + KEY.enter, { quiet: 800 })
+  const said = await t.type('/workers orchestrator' + KEY.enter, { quiet: 800 })
   assert.equal(folder().workers, 'orchestrators')
+  assert.match(said + t.all(), /only this project/)
   assert.match(await t.type(' ', { quiet: 600 }) + t.all(), /workers: the orchestrator/)
   await t.type(KEY.backspace)
   const shown = await t.type('/settings' + KEY.enter, { quiet: 1500, max: 20_000 })
   const url = new URL(/http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]+/.exec(shown.replace(/\s+/g, ''))[0])
   const api = (body) => fetch(`${url.origin}/api/folder`, { method: 'POST', headers: { 'x-heart-token': url.searchParams.get('t'), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())
-  assert.equal((await api({})).folder.workers, 'orchestrators', 'the page shows it')
-  assert.deepEqual((await api({ set: 'workers', list: [] })).folder.workers, [], 'all again')
-  assert.equal((await api({ set: 'workers', list: 'orchestrators' })).folder.workers, 'orchestrators')
+  assert.equal((await api({})).folder.own.workers, 'orchestrators', "the page shows this project's own pick")
+  assert.equal((await api({ set: 'workers', list: 'orchestrators' })).folder.workers, 'orchestrators', 'the global one too')
+  assert.deepEqual((await api({ set: 'workers', list: [] })).folder.workers, [], 'none again')
   await t.type(KEY.esc, { quiet: 800 })
   await t.close()
 })

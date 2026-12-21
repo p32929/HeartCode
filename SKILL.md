@@ -190,9 +190,9 @@ A run is in one of two modes, chosen by the caller and fixed for the run:
 
 Headless is **always normal unless `--orchestrate` is given**, whatever the user set in the full screen
 (the full screen orchestrates by default; its `/mode manual` is the other way). The mode can't change during a run,
-and there is no control request to change it (an unknown one is answered with an error). The user's picks for the
-folder (`.heartcode/models.json`: the orchestrator, the workers, a set of models) are used by a headless run too, in
-either mode.
+and there is no control request to change it (an unknown one is answered with an error). The user's picks (the orchestrator, the workers, a set of models, the mode) are used by a headless run too, in
+either mode: the settings page's are global (`config.json` `picks`); the terminal's `/mode`, `/select_model` and
+`/workers` are the project's own (`.heartcode/models.json`) and win in it. `-m` wins over both.
 
 Two runs at once in different modes on one project don't share a mode, a conversation or a plan: each has its own
 session, and the user's full screen being in the other mode changes nothing for them. They do share the project's
