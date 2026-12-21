@@ -1,6 +1,6 @@
 // Where the model scores come from, all free and keyless (LMArena and models.dev are in rankings.js):
 //   Terminal-Bench (agents on terminal tasks), Aider's polyglot leaderboard, BigCodeBench, SWE-bench
-//   Verified, EQ-Bench 3 and its creative writing list, Epoch AI's Capabilities Index.
+//   Verified, EQ-Bench 3 and its creative writing list, Epoch AI's Capabilities Index, BenchLM.
 // Each is kept in ~/.heart/rankings/<source>.json (what it gave, when, and how the last try went) and
 // fetched again when a day old; a failed fetch keeps the old data. Ported from Nibedita's internal/rank
 // (sources.go, sources2.go). Artificial Analysis (needs a key) is not used.
@@ -18,9 +18,9 @@ const RETRY = 3600_000 // after a failure, not asked again for an hour
 const DIR = path.join(HOME, 'rankings')
 const file = (key) => path.join(DIR, `${key}.json`)
 
-export const TITLES = { arena: 'LMArena', tb: 'Terminal-Bench', aider: 'Aider polyglot', bcb: 'BigCodeBench', swe: 'SWE-bench', eq: 'EQ-Bench', epoch: 'Epoch AI', dev: 'models.dev' }
+export const TITLES = { arena: 'LMArena', tb: 'Terminal-Bench', aider: 'Aider polyglot', bcb: 'BigCodeBench', swe: 'SWE-bench', eq: 'EQ-Bench', epoch: 'Epoch AI', benchlm: 'BenchLM', dev: 'models.dev' }
 // the keys fetched here, in the order they are listed
-export const KEYS = ['tb', 'aider', 'bcb', 'swe', 'eq', 'epoch']
+export const KEYS = ['tb', 'aider', 'bcb', 'swe', 'eq', 'epoch', 'benchlm']
 
 const URLS = {
   tbList: 'https://api.github.com/repos/harbor-framework/terminal-bench/contents/leaderboard/submissions',
@@ -32,6 +32,7 @@ const URLS = {
   eq3: 'https://eqbench.com/eqbench3.js',
   eqCW: 'https://eqbench.com/creative_writing.js',
   epoch: 'https://epoch.ai/data/eci_scores.csv',
+  benchlm: 'https://benchlm.ai/data/leaderboard.json',
 }
 
 // ---- lists: a ranking as { names, pct, kinds }, pct 0..1 (1 the best)
@@ -180,6 +181,16 @@ export function parseEpoch(text) {
   return es
 }
 
+// BenchLM: an overall score (0 to 100) for each model, and one per category; each model by its name, slug and key
+const BENCHLM_KINDS = [['items', ['general']], ['coding', ['coding']], ['agentic', ['agentic']]]
+export function parseBenchLM(text) {
+  const d = JSON.parse(text)
+  const es = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r?.model && typeof r.displayScore === 'number').map((r) => ({ names: [r.model, r.slug, r.canonicalModelKey].filter(Boolean), val: r.displayScore }))
+  const lists = BENCHLM_KINDS.map(([k, kinds]) => listOf(es(k === 'items' ? d.items : d.categories?.[k]), kinds)).filter(Boolean)
+  if (!lists.length) throw new Error('no model with a score in it')
+  return lists
+}
+
 // ---- fetching
 
 async function get(url, { headers, signal, text = true } = {}) {
@@ -264,7 +275,9 @@ async function fetchEpoch(signal) {
   return { lists: one(listOf(parseEpoch(await get(URLS.epoch, { signal })), ['general'])) }
 }
 
-const FETCH = { tb: fetchTB, aider: fetchAider, bcb: fetchBCB, swe: fetchSWE, eq: fetchEQ, epoch: fetchEpoch }
+const fetchBenchLM = async (signal) => ({ lists: parseBenchLM(await get(URLS.benchlm, { signal })) })
+
+const FETCH = { tb: fetchTB, aider: fetchAider, bcb: fetchBCB, swe: fetchSWE, eq: fetchEQ, epoch: fetchEpoch, benchlm: fetchBenchLM }
 
 // ---- what is kept
 

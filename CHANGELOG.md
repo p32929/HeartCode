@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.260 (2026-12-21)
+
+- **BenchLM is one more source of model scores** (benchlm.ai's public leaderboard, no key): its overall score
+  counts as a general ranking, its coding and agentic lists for those categories. Fetched daily like the others,
+  kept in `~/.heart/rankings/benchlm.json`. (Artificial Analysis, the other source Nibedita uses, needs an API key.)
+
 ## 0.1.259 (2026-12-21)
 
 - **`heart models --json` gives each model's price as its provider lists it**, in one shape whatever the

@@ -1179,3 +1179,19 @@ test('adding a provider that\'s there already is refused: the same name, or the 
     s.close()
   }
 })
+
+test('BenchLM\'s leaderboard is read: overall as general, its coding and agentic lists, each model by name, slug and key', async () => {
+  const { parseBenchLM } = await import('../src/rank-sources.js')
+  const row = (model, slug, displayScore) => ({ model, slug, canonicalModelKey: slug, displayScore })
+  const lists = parseBenchLM(JSON.stringify({
+    items: [row('Big One', 'big-one', 90), row('Small One', 'small-one', 40), { model: 'No Score', slug: 'x' }],
+    categories: { coding: [row('Big One', 'big-one', 70), row('Small One', 'small-one', 80)], math: [row('Big One', 'big-one', 99)] },
+  }))
+  assert.deepEqual(lists.map((l) => l.kinds), [['general'], ['coding']])
+  const [all, coding] = lists
+  assert.equal(all.pct[all.names.indexOf('Big One')], 1)
+  assert.equal(all.pct[all.names.indexOf('big-one')], 1, 'the slug is another name for it')
+  assert.ok(!all.names.includes('No Score'))
+  assert.equal(coding.pct[coding.names.indexOf('Small One')], 1)
+  assert.throws(() => parseBenchLM('{"items":[]}'), /no model/)
+})
