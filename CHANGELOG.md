@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.258 (2026-12-21)
+
+- **`heart models --json` says what each model can do**: `tools`, `vision`, `thinking`, `audio`, `imageOutput`,
+  `context`, `guessed` (nothing knows it: assumed), and its last test (`works`, `ms`, `error`, `at`), from its
+  test, what you set, then models.dev. 5,000 models in under a second. Plain `heart models` is unchanged.
+  SKILL.md documents the fields.
+
 ## 0.1.257 (2026-12-21)
 
 - **Fixed: searching Providers for a provider's name found nothing** when none of its models had the word in

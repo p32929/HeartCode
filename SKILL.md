@@ -38,8 +38,12 @@ With `--json`:
 ```json
 { "models": [
     { "id": "auto", "fallbacks": true },
-    { "id": "groq/openai/gpt-oss-120b", "provider": "groq", "model": "openai/gpt-oss-120b", "place": 1 },
-    { "id": "openrouter/qwen/qwen3-coder", "provider": "openrouter", "model": "qwen/qwen3-coder", "place": 2 } ],
+    { "id": "groq/openai/gpt-oss-120b", "provider": "groq", "model": "openai/gpt-oss-120b", "place": 1,
+      "tools": true, "vision": false, "thinking": true, "audio": false, "imageOutput": false, "context": 131072,
+      "guessed": false, "test": { "works": true, "ms": 640, "at": 1797766597000 } },
+    { "id": "openrouter/qwen/qwen3-coder", "provider": "openrouter", "model": "qwen/qwen3-coder", "place": 2,
+      "tools": true, "vision": false, "thinking": false, "audio": false, "imageOutput": false, "context": 262144,
+      "guessed": false, "test": null } ],
   "providers": [
     { "name": "groq", "baseUrl": "https://api.groq.com/openai/v1", "list": true, "models": ["groq/…"] },
     { "name": "local", "baseUrl": "http://127.0.0.1:9/v1", "list": true, "models": [], "error": "cannot reach …" } ] }
@@ -52,6 +56,23 @@ With `--json`:
   chose a set of models for that folder in HeartCode (`/select_model`): then that set. (`default`
   is its old name and still works.)
 - **the user's models** (`place` 1, 2, …), as `provider/model`: #1 is the one `auto` starts with.
+
+With `--json`, each of the user's models also says what it can do, so a caller can pick one for a job
+(one that sees for a screenshot, one that calls tools for agent work):
+
+| Field | |
+|---|---|
+| `tools` | it calls tools (false: it works in a slower guided mode, the tool calls as text) |
+| `vision` | it sees images (false: an image sent with a task is described to it by one of the user's models that sees) |
+| `thinking` | it thinks before answering (`--effort` applies) |
+| `audio` | it takes audio in |
+| `imageOutput` | it makes images |
+| `context` | its context window in tokens (`null`: not known) |
+| `guessed` | `true`: neither its test, the user, nor models.dev knows it, so the fields above are HeartCode's assumptions |
+| `test` | its last test on the settings page: `{ works, ms, at }` (and `error` when it failed), or `null` if never tested |
+
+These come from the model's own test (what it really did), what the user set on the settings page, then
+models.dev, in that order.
 
 No model set up yet: `models` is empty (and `heart -p` fails with "no model set up").
 `heart models [--all] <filter>` keeps only the ids that contain `<filter>`.

@@ -1482,7 +1482,15 @@ class App {
   async listModels(filter = '', { all = false, json = false } = {}) {
     const { ui, cfg } = this
     const match = (id) => id.toLowerCase().includes(filter.toLowerCase())
-    const mine = this.myModels().map((t, i) => ({ id: `${t.provider}/${t.model}`, provider: t.provider, model: t.model, place: i + 1 }))
+    if (json) await loadPrices().catch(() => null) // what each model can do (models.dev; kept a day, so usually no request)
+    const tested = json ? readJson(path.join(HOME, 'model-tests.json'), {}) : {}
+    // with --json, what each of yours can do (its tested profile, what was set by hand, else models.dev, else a guess) and its last test
+    const about = (t) => {
+      const a = this.abilities(t)
+      const r = tested[`${t.provider}/${t.model}`]
+      return { tools: a.tools, vision: a.images, thinking: a.thinking, audio: a.audio, imageOutput: a.makesImages, context: a.context ?? null, guessed: a.guessed, test: r ? { works: Boolean(r.ok), ms: r.ms ?? null, ...(r.ok ? {} : { error: r.error ?? null }), at: r.at ?? null } : null }
+    }
+    const mine = this.myModels().map((t, i) => ({ id: `${t.provider}/${t.model}`, provider: t.provider, model: t.model, place: i + 1, ...(json && about(t)) }))
     const providers = !all ? [] : await Promise.all(Object.entries(cfg.providers).filter(([, p]) => !p.off).map(async ([name, p]) => {
       const out = { name, baseUrl: p.baseUrl, list: p.list !== false, models: [] }
       if (out.list) {

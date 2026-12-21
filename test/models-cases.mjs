@@ -1013,3 +1013,16 @@ test('headless stream: every old event and field is there, and each line that na
   for (const k of ['subtype', 'is_error', 'result', 'stop_reason', 'num_turns', 'duration_ms', 'total_cost_usd', 'usage', 'modelUsage', 'session_id']) assert.ok(k in res, `result.${k}`)
   for (const m of Object.keys(res.modelUsage)) assert.match(m, /^fake\/fake-/)
 })
+
+test('heart models --json says what each model can do (vision, tool calls, thinking, context) and its last test', async () => {
+  const r = await heart(['models', '--json'])
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const j = JSON.parse(r.out)
+  const m = j.models.find((x) => x.id !== 'auto')
+  assert.ok(m, r.out.slice(0, 300))
+  for (const k of ['tools', 'vision', 'thinking', 'audio', 'imageOutput', 'guessed']) assert.equal(typeof m[k], 'boolean', k)
+  assert.ok(m.context === null || m.context > 0, 'context')
+  assert.ok('test' in m, 'its last test (null: not tested)')
+  const plain = await heart(['models'])
+  assert.ok(!plain.out.includes('{'), 'without --json: one id per line, as before')
+})
