@@ -3467,9 +3467,9 @@ function drawMine(s) {
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
-         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nOrchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (the Worker switches below).",
-           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: all of your models') },
-             [['all', 'all'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
+         cell('tool', 'Workers', "The models that take its jobs.\nNone picked: the orchestrator does everything itself, helpers and side jobs too.\nOrchestrator: the same, set on purpose.\nPicked: the ones you ticked (the Worker switches below).",
+           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: none picked (the orchestrator does everything)') },
+             [['all', 'none picked'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
     h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
   ]
@@ -3579,7 +3579,7 @@ function drawMine(s) {
       // the switches per model are in a dialog (a list can have thousands of models): search, and only what matches is drawn
       const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']] : [['session', 'Answers', 'answering'], ['workers', 'Worker', 'a worker']]
       const picked = cols.map(([k, label]) => { const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'}` }).join(' · ')
-      MD = { F, order, cols, has, flip, title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none: all of your models).' }
+      MD = { F, order, cols, has, flip, title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none picked: the orchestrator does everything).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none picked: the models that answer do them; one model: it does everything).' }
       $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
         h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked} picked. ${MD.about}` })),
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
@@ -3819,7 +3819,7 @@ function openDetails(key) {
   const o = outcome(tr)
   const F = S.folder
   const inFolder = (k) => (Array.isArray(F?.[k]) ? F[k] : []).some((x) => keyOf(x) === key)
-  const role = !F ? null : [F.mode === 'manual' ? inFolder('session') && 'answers' : inFolder('orchestrators') && 'orchestrator', inFolder('workers') ? 'worker' : F.workers === 'orchestrators' ? null : (F.workers?.length ? null : 'worker (all models are)')].filter(Boolean).join(' and ') || null
+  const role = !F ? null : [F.mode === 'manual' ? inFolder('session') && 'answers' : inFolder('orchestrators') && 'orchestrator', inFolder('workers') ? 'worker' : F.workers === 'orchestrators' ? null : (F.workers?.length ? null : 'none picked: the orchestrator does everything')].filter(Boolean).join(' and ') || null
   const hv = helpers()[key]
   const jobs = Array.isArray(hv) ? hv : Object.entries(hv ?? {}).filter(([, v]) => v).map(([k]) => k)
   const kv = (k, v, title) => h('div', { className: 'md-kv', title: title ?? '' }, h('span', { className: 'k', textContent: k }), h('span', {}, v))
@@ -4687,7 +4687,7 @@ function sbParts() {
   const seg = (role, text) => ({ role, text })
   return {
     provider: [seg('brand', '●')],
-    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'all'}`)] : [seg('info', name)],
+    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'none'}`)] : [seg('info', name)],
     mode: null, // only for a model that can't call tools
     thinking: [seg('think', `thinking${s.settings?.effort && s.settings.effort !== 'default' ? ` · ${s.settings.effort}` : ''}`)],
     images: [seg('muted', 'images')],

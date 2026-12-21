@@ -183,7 +183,7 @@ A run is in one of two modes, chosen by the caller and fixed for the run:
 | | Normal (the default) | Orchestrator (`--orchestrate`) |
 |---|---|---|
 | Who works | one model reads, edits and runs commands; it can hand a job to a helper (`agent` tool: one of the user's models, or itself) | one model (the orchestrator) plans, reads, searches and checks; it can't edit or run commands; each change, command or check is a **job** for a **worker** |
-| Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder, else any of the user's models |
+| Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder; none picked: the orchestrator's own model(s) do every job and side job |
 | Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and size (`small` to `hardest`), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. Research jobs go before coding jobs |
 | No worker can take the job, or all failed it | (n/a) | the orchestrator does the job itself with its own tools (`job_end` says `role: "orchestrator"`) |
 | Stream | `init.mode` is `normal` | `init.mode` is `orchestrator`, plus the `job_*` events below |
@@ -325,8 +325,8 @@ tools still work, in a slower guided mode.
 
 In normal mode the model in use knows the user's other models and works with them through its `agent` tool.
 The models it can hand a job to are the workers, the same list as orchestrator mode's: the ones the user picked
-on the settings page's *Mode & workers* (or `/workers`), else this run's models (a run pinned with `-m`: none
-besides it), best-ranked first. For each model it's told what it can do (context, tools, images,
+on the settings page's *Mode & workers* (or `/workers`), else this run's models (a run pinned with `-m`, or one selected model: none
+besides it, that model does every side job itself; orchestrator mode with no workers picked: the orchestrator's models), best-ranked first. For each model it's told what it can do (context, tools, images,
 thinking), its places in LMArena's rankings, how fast it answered its test and its track
 record in HeartCode, and picks with that. A helper that fails is handed to the best-ranked capable model not tried yet
 (rankings and track record, among the workers, then the model in use) until one does the job; the

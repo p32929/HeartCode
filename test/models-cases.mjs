@@ -1027,3 +1027,27 @@ test('heart models --json says what each model can do (vision, tool calls, think
   const plain = await heart(['models'])
   assert.ok(!plain.out.includes('{'), 'without --json: one id per line, as before')
 })
+
+// ---- side jobs stay inside the models you chose ----
+const untouched = async () => {
+  const asked = [...new Set((await fake.requests()).map((q) => q.model))]
+  assert.deepEqual(asked, ['fake-main'], `only fake-main was asked: ${asked}`)
+}
+
+test('orchestrator, no workers picked: the orchestrator\'s own model takes the jobs; no other model is asked', async () => {
+  await fresh()
+  await fake.script('fake-main', [job('make q.txt', 'shell', 'Create q.txt containing ok, using one shell command'), sh('echo ok > q.txt'), { text: 'made q.txt' }, { text: 'Done.' }])
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create the file q.txt containing the word ok, using one shell job.'], { cwd: orchestra(project(), []) })
+  assert.equal(events(r.out).find((e) => e.type === 'result')?.is_error, false, r.err.slice(-300))
+  await untouched()
+  assert.ok((await fake.requests('fake-main')).length >= 3, 'the orchestrator did the job itself')
+})
+
+test('manual, one model selected: sub-task, handoff, council and review all go to that same model', async () => {
+  await fresh()
+  const lines = Array.from({ length: 40 }, (_, i) => i + 1).join('\n') + '\n'
+  await fake.script('fake-main', [{ tool: 'handoff', args: { ability: 'reasoning', prompt: 'work out 17 times 23' } }, { tool: 'agent', args: { description: 'say hi', prompt: 'Say hi.' } }, { text: 'hi from the helper' }, { tool: 'council', args: { question: 'what is 17 times 3?' } }, todo(), write('numbers.txt', lines), todo('x', 'completed'), { text: 'Done.' }])
+  const r = await heart(['-p', '--workflow', ...stream, 'Use the handoff tool (ability reasoning) to work out 17 times 23, ask a helper to say hi, ask the council what 17 times 3 is, then write numbers.txt with 1 to 40 one per line.'], { cwd: manual(project(), 'fake-main') })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  await untouched()
+})

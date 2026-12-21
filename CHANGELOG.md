@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.261 (2026-12-21)
+
+- **No workers picked: the orchestrator does everything.** In orchestrator mode with no workers picked, the
+  orchestrator's own model(s) take the jobs and every side job (helpers, council, handoffs, image descriptions,
+  reviews, chores, summaries); before, any of your models could. In manual mode the side jobs go to the models
+  that answer, so with one model selected it does all of them and no other model is asked. One function,
+  `sideModels()`, decides this for every picker. The settings page and the docs say so.
+
 ## 0.1.260 (2026-12-21)
 
 - **BenchLM is one more source of model scores** (benchlm.ai's public leaderboard, no key): its overall score
