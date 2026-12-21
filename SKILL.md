@@ -384,7 +384,7 @@ Besides reading, searching, editing, writing, running commands, the web and MCP 
 
 | Tool | When it's there, and what it does |
 |---|---|
-| `agent` | another of the user's models (or the same one) does a job; several at once. In orchestrator mode: a job with a kind and size, HeartCode picks the worker |
+| `agent` | another of the user's models (or the same one) does a job; several at once (no question asked). `items`: the same job for each of several things, one worker each, all at once, the answers together under each item. In orchestrator mode: a job with a kind and size, HeartCode picks the worker; always in an orchestrator's tool list, small model or not |
 | `browser` | a real headless Chrome, Chromium or Edge, kept open between calls: open (a web address, localhost or a project file), click, type, read, screenshot, console, wait, close. No Chrome installed: the tool says so. Hidden in plan mode |
 | `handoff` | only when the model lacks an ability (seeing images, hearing audio, making images, thinking hard, reading far more text than its window) and one of the user's other models has it: the step goes to the best of those (the next when it fails) and its answer comes back |
 | `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list; only with `--workflow` |

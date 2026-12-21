@@ -907,15 +907,19 @@ export function toolsFor(s) {
   const all = [...TOOL_DEFS, ...extraTools(s)]
   if (!smallModel(s)) return all
   const on = (s.moreOn ??= new Set())
-  const off = all.filter((f) => !CORE.has(f.name) && !on.has(f.name))
-  if (!off.length) return all.filter((f) => CORE.has(f.name) || on.has(f.name))
+  const core = s.orchestrator ? new Set([...CORE, 'agent']) : CORE // the orchestrator's work is its jobs: the agent tool is always there
+  const off = all.filter((f) => !core.has(f.name) && !on.has(f.name))
+  if (!off.length) return all.filter((f) => core.has(f.name) || on.has(f.name))
   const key = off.map((f) => f.name).join()
   if (s.moreKey !== key) {
     s.moreKey = key
     s.moreDef = { name: 'more_tools', description: prompt('agent/tool-more_tools', { tools: off.map((f) => `- ${f.name}: ${String(f.description).split(/(?<=[.:])\s/)[0].slice(0, 90)}`).join('\n') }), parameters: obj({ names: { type: 'array', items: { type: 'string', enum: off.map((f) => f.name) } } }, ['names']) }
   }
-  return [...all.filter((f) => CORE.has(f.name) || on.has(f.name)), s.moreDef]
+  return [...all.filter((f) => core.has(f.name) || on.has(f.name)), s.moreDef]
 }
+
+// the agent tool's "items": the same job for each, at the same time
+const ITEMS = { type: 'array', items: { type: 'string' }, description: 'The same job for each of these (folders, files, pages, names): one worker each, all at the same time, the answers together under each item. prompt then says what to do with one item.' }
 
 export function extraTools(s) {
   const out = []
@@ -965,8 +969,8 @@ export function extraTools(s) {
     if (s.orchestrator) {
       // the orchestrator's jobs: the kind of work and its size; HeartCode picks the model (orchestrator.js)
       const kinds = ['code', 'bugfix', 'ui', 'review', 'research', 'shell', 'data', 'writing', 'other']
-      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
-    } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
+      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, items: ITEMS, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
+    } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, items: ITEMS, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
   return [...out, ...(s.director && s.workflow && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
 }
@@ -2061,9 +2065,15 @@ async function tool(name, args, s, signal, id) {
         return await askCouncil(s, args.question, signal).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : `error: ${e.message}`))
       case 'brief':
         return await briefTool(s, args)
-      case 'agent':
+      case 'agent': {
         if (s.isSub) return 'error: a helper can\'t start helpers. Do the job yourself.' // hidden from helpers; a call anyway would nest without end
-        return await s.subagent(args, signal, id)
+        // the same job for each of several items (folders, files, pages): one each, all at the same time, the answers together
+        const items = (Array.isArray(args.items) ? args.items : []).map((x) => String(x ?? '').trim()).filter(Boolean)
+        if (!items.length) return await s.subagent(args, signal, id)
+        const one = (it) => s.subagent({ ...args, items: undefined, prompt: `${args.prompt}\n\nYour item: ${it}\n(Only this one; other workers do the others.)`, description: `${clip(String(args.description ?? 'job').trim(), 30)}: ${clip(it, 30)}` }, signal, id)
+        const outs = await Promise.all(items.map((it) => one(it).catch((e) => (e.name === 'AbortError' || signal?.aborted ? Promise.reject(e) : `error: ${e.message}`))))
+        return items.map((it, i) => `## ${it}\n${String(outs[i] ?? '').trim()}`).join('\n\n')
+      }
       case 'ask_user':
         return await askUser(s, args)
       case 'guide': {

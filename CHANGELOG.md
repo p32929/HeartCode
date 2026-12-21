@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.268 (2026-12-22)
+
+**More at the same time.**
+- **One job for many things.** The agent tool takes `items` (each folder, file, page…): one worker each, all at once,
+  the answers together under each item. The orchestrator is told to use it for the same work on many things.
+- **No more "Run N jobs at the same time?"** or "Try both at once?": several jobs just run together (Esc stops them).
+- **Read-only commands in one reply run at the same time** (`ls`, `cat`, `du`, `git log`…), as file reads already did,
+  when they run without asking.
+- **The orchestrator always has its job tool.** A model rated small got only the core tools, so an orchestrator had
+  to turn on its own main tool first (two failed calls on the local model).
+
 ## 0.1.267 (2026-12-22)
 
 - SKILL.md: the model's file tools work anywhere on the computer but refuse `~/.heart` (`HEART_HOME`) outright.

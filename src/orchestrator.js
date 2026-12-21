@@ -12,7 +12,7 @@ import path from 'node:path'
 import { bestFirst, levelOf, categoryScore, freeOf, LEVELS, CATEGORY } from './rankings.js'
 import { c, modelName } from './ui.js'
 import { record, failedTest, unreliable, byStrength } from './record.js'
-import { copyProject, listFilesAsync, askUser, failed, asPurpose } from './tools.js'
+import { copyProject, listFilesAsync, failed, asPurpose } from './tools.js'
 import { resultBlock } from './result.js'
 import { progressOf } from './agent.js'
 import { prompt } from './prompts.js'
@@ -269,12 +269,10 @@ export async function runJob(s, args, signal, id) {
     } else {
       say(s, `  ${c.warn(`⇉ two at once, each in a copy of the project: ${ms.map((m) => modelName(m.provider, m.model)).join(' and ')}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
       event(s, { subtype: 'job_switch', job: job.n, from: job.tries.at(-1)?.model, to: ms.map((m) => `${m.provider}/${m.model}`), why: job.tries.at(-1)?.why, chose: ms[0].why })
-      // two at once, each in a copy of the project; asked first (one after the other if not)
-      const said = await askUser(s, { question: `Job #${job.n} didn't work on ${job.tries.at(-1)?.model ?? 'its first model'}. Try ${ms.map((m) => m.model).join(' and ')} at the same time (each in a copy of the project)?`, header: 'Two at once', options: [{ label: 'Both at once', description: 'faster: the first good result is kept' }, { label: 'One after the other', description: 'one model at a time' }] })
+      // two at once, each in a copy of the project (Esc stops both)
       const copies = ms.map(() => copyProject(s.root))
       try {
-        results = /One after/.test(said) ? [] : await Promise.all(ms.map((m, i) => attempt(s, job, m, signal, id, copies[i])))
-        if (/One after/.test(said)) for (const [i, m] of ms.entries()) if (!results.some((r) => r.answer)) results.push(await attempt(s, job, m, signal, id, copies[i]))
+        results = await Promise.all(ms.map((m, i) => attempt(s, job, m, signal, id, copies[i])))
         const good = results.find((r) => r.answer)
         if (good) good.files = await bringBack(s, copies[ms.indexOf(good.m)])
         for (const r of results) say(s, `    ${r.answer ? c.ok(`✓ ${modelName(r.m.provider, r.m.model)}: done`) : c.err(`✗ ${modelName(r.m.provider, r.m.model)}: ${r.why}`)}`)

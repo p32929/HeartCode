@@ -902,6 +902,9 @@ test('a small model (by its level in the rankings) gets the core tools and more_
   assert.equal(smallModel(big), false)
   assert.ok(toolsFor(big).some((f) => f.name === 'browser') && !toolsFor(big).some((f) => f.name === 'more_tools'))
   assert.ok(toolsFor(small).length < toolsFor(big).length)
+  // a small model as the orchestrator: its job tool (agent) is always there, not behind more_tools
+  const orch = { ...mk('qwen3.5-0.8b'), orchestrator: { pool: () => [] }, subagent: async () => '', team: () => [{ provider: 'p', model: 'w' }] }
+  assert.ok(toolsFor(orch).some((f) => f.name === 'agent'), toolsFor(orch).map((f) => f.name).join())
 })
 
 test('chores and corrections: the cheapest model with room does them, a correction is saved as a project memory, a plain request is not', async () => {
@@ -1422,4 +1425,19 @@ test('the manage tool asks "this project or every project?" for what can be eith
   assert.match(await d.manage({ action: 'save', kind: 'skill', name: 'hello', content: skill }, { ui: ui('This project') }), /Saved the skill hello/)
   assert.ok(fs.existsSync(path.join(app.root, '.heartcode', 'skills', 'hello.md')) || fs.readdirSync(path.join(app.root, '.heartcode')).length, 'in the project')
   assert.match(asked.at(-1), /The skill hello: for this project only/)
+})
+
+test('the agent tool\'s items: the same job for each, all at the same time, the answers together under each item', async () => {
+  const { runTool } = await import('../src/tools.js')
+  const started = []
+  let live = 0
+  let most = 0
+  const s = { root: project(), ui: { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {} }, chat: { id: 'c', turns: [] }, client: {}, strat: {}, track() {},
+    subagent: async (a) => { started.push(a); most = Math.max(most, ++live); await new Promise((r) => setTimeout(r, 50)); live--; return a.prompt.includes('Your item: b') ? (() => { throw new Error('b broke') })() : `done ${a.description}` } }
+  const out = await runTool('agent', { description: 'describe', prompt: 'Say what this folder is.', items: ['a', 'b', 'c'] }, s)
+  assert.equal(started.length, 3)
+  assert.equal(most, 3, 'all at the same time')
+  assert.match(started[0].prompt, /Say what this folder is\.\n\nYour item: a/)
+  assert.match(out, /## a\ndone describe: a[\s\S]*## b\nerror: b broke[\s\S]*## c\ndone describe: c/)
+  assert.match(await runTool('agent', { description: 'one', prompt: 'x' }, s), /done one/, 'no items: one job, as before')
 })

@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, FIND, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { asPurpose, askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -26,7 +26,7 @@ import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage, limitsOf } from './usage.js'
 import { repoMapLater } from './repomap.js'
-import { mayRunOwn } from './permissions.js'
+import { mayRunOwn, asks as asksFirst } from './permissions.js'
 import { typeLate, cleanupFindings, newFunctions, isTestFile, hasTests, looksLikeBugFix } from './checks.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
@@ -1687,11 +1687,10 @@ async function runNative(s, task, images, signal) {
     const helperLine = (a) => `${clip(String(a.description ?? '').trim() || 'helper', 70)} ${c.faint(`· ${s.helperModels?.(a, [a.images ?? []].flat().length > 0).order[0]?.model ?? (a.model || client.model)}`)}` // the model that will do it
     const together = new Map()
     const agents = res.toolCalls.filter((x) => x.function.name === 'agent').length
-    // the orchestrator's jobs side by side: the user says each time (else one after another)
-    const oneByOne = s.orchestrator && agents >= 2 && allowed(s, 'agent') && /One after/.test(await askUser(s, { question: `Run ${agents} jobs at the same time?`, header: 'Jobs', options: [{ label: 'All at once', description: 'faster: each on the model best for it' }, { label: 'One after the other', description: 'one job at a time' }] }))
+    // several jobs in one reply: all at the same time (Esc stops them all)
     for (const call of res.toolCalls) {
       const args = argsOf(call)
-      if (oneByOne || call.function.name !== 'agent' || !args || !allowed(s, 'agent') || agents < 2) continue
+      if (call.function.name !== 'agent' || !args || !allowed(s, 'agent') || agents < 2) continue
       ui.step('agent', helperLine(args))
       together.set(call.id, runTool('agent', args, s, signal, call.id))
     }
@@ -1712,7 +1711,8 @@ async function runNative(s, task, images, signal) {
     for (const call of res.toolCalls) {
       const name = call.function.name
       const args = argsOf(call)
-      if (!LOOKUPS.has(name) || !args || !allowed(s, name)) continue
+      const readCmd = name === 'run_command' && args && !args.background && readOnlyCommand(String(args.command ?? '')) && ui.permission !== 'plan' && !asksFirst(ui.permission, ui.overrides, 'readcmd') && res.toolCalls.filter((x) => x.function.name === 'run_command').length > 1
+      if ((!LOOKUPS.has(name) && !readCmd) || !args || !allowed(s, name)) continue
       const sig = `${name} ${JSON.stringify(args)}`
       const refused = guard.before(name, args)
       if (refused) early.set(call.id, { refused })
