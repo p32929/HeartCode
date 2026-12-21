@@ -154,12 +154,14 @@ async function attempt(s, job, m, signal, id, root) {
 // model to take the job, it keeps going (told again to change its approach). true: keep going.
 export async function askDirector(s, job, m, why, done, signal) {
   const others = next({ ...job, tried: new Set([...job.tried, key(m)]) }, s.orchestrator.pool()).filter((x) => key(x) !== key(m))
+  if (others.length && (job.keptOn ??= new Set()).has(key(m))) return false // asked once already for this worker: stuck again, the next model takes it
   if (!others.length) {
     note(s, job, `${m.model} looks stuck (${clip(why, 80)}); no other model: told to change its approach`)
     return true
   }
-  const said = (await asPurpose(s.client, 'director', () => s.client.chat({ messages: [{ role: 'user', content: prompt('agent/director-stuck', { task: clip(job.prompt, 3000), why, done: clip(done, 6000), next: others[0].model }) }] }, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000), once: true }))).content.trim()
+  const said = (await asPurpose(s.client, 'director', () => s.client.chat({ messages: [{ role: 'user', content: prompt('agent/director-stuck', { task: clip(job.prompt, 1500), why, done: String(done ?? '').slice(-1500), next: others[0].model }) }] }, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000), once: true }))).content.trim()
   const keep = /^\W*keep\b/i.test(said)
+  if (keep) job.keptOn.add(key(m))
   log('orchestrator', `job #${job.n}: ${m.model} stuck (${why}); the orchestrator says ${keep ? 'keep going' : 'stop and run it again'}`, said)
   note(s, job, `${m.model} looks stuck (${clip(why, 80)}): the orchestrator says ${keep ? 'keep going' : `stop, ${others[0].model} takes it`}`)
   return keep

@@ -1378,3 +1378,19 @@ test('a worker that looks stuck: the orchestrator\'s model decides (keep going o
   assert.equal(await askDirector(mk('stop', [m]), job(), m, 'why', 'did'), true, 'no other model: keep going')
   assert.equal(asked.length, n, 'nobody asked then')
 })
+
+test('checks: npm\'s placeholder test and watch scripts aren\'t run; a small change is at most 2 files and 60 lines; names HeartCode showed in the system prompt or a search\'s words aren\'t "never came up"', async () => {
+  const { checkCommands } = await import('../src/tools.js')
+  const { smallChange, unseenName } = await import('../src/agent.js')
+  assert.deepEqual(checkCommands(project({ 'package.json': JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1', build: 'tsc' } }) })), ['npm run build'])
+  assert.deepEqual(checkCommands(project({ 'package.json': JSON.stringify({ scripts: { test: 'vitest --watch', lint: 'eslint .' } }) })), ['npm run lint'])
+  const dir = project({ 'a.js': 'x\n' })
+  const s = (now, before = 'x\n') => (fs.writeFileSync(path.join(dir, 'a.js'), now), { root: dir, changed: new Set(['a.js']), newFns: new Set(), chat: { turns: [{ files: { 'a.js': before } }] } })
+  assert.ok(smallChange(s('y\n')))
+  assert.ok(!smallChange(s(Array.from({ length: 80 }, (_, i) => `line ${i}`).join('\n'))), '80 lines in one file is more than small')
+  const empty = 'exit code 1\n(no output)'
+  const m = { messages: [{ role: 'system', content: 'Its root: src/ · rankings.js' }, { role: 'user', content: 'look around' }] }
+  assert.equal(unseenName(m, 'run_command', { command: 'find . -name rankings.js' }, empty), '', 'in the system prompt')
+  assert.equal(unseenName(m, 'search', { query: 'config.json' }, 'no matches for config.json in 3 files searched'), '', "a search's words aren't a file it looked for")
+  assert.match(unseenName(m, 'search', { query: 'x', path: 'made-up.json' }, 'no matches for x in 1 file searched'), /made-up\.json/)
+})

@@ -403,11 +403,11 @@ when the permission allows other commands (else it says what is needed). That ru
 |---|---|---|
 | Tools: read, edit, write, run, search, list, web, background, browser; `batch`, `handoff` (an ability the model lacks, e.g. seeing images), `agent`, `mcp`, `todo`, `lsp`, skills | on | on |
 | Model fallback and rotation, compaction (also on a "too long" refusal), cache marks, tool-call repair, the kill guard, secrets hidden, permissions, guided mode for models without tools, cut-off continuation | on | on |
-| Plan first; HeartCode runs the project's test command itself after a change (the model hears only of a failure); "not done" nudges sized to the change (a small change: the review only; more: cleanup, tests, smoke test, criteria, the browser look); the reviewer model (cheap and fast for a small change, the best-ranked for more) | off | on |
+| Plan first; HeartCode runs the project's checks itself after a change, the fastest first (not npm's placeholder test, not watch scripts, not one the model just ran and passed; headless each gets 120 s), and the model hears only of a new failure (one there before the change too is compared on a copy of the project as it was, and not sent back); "not done" nudges sized to the change (a small change, at most 2 files and 60 lines: the review only; more: cleanup, tests, smoke test, criteria, the browser look); the reviewer model (cheap and fast for a small change, the best-ranked for more) | off | on |
 | Type check, language server errors and the UI look (dev server, browser) after edits | off | on |
 | Stuck notes and handover to another model (not only on errors) | off | on |
 | `council`, `brief`, `guide` tools; `more_tools` trimming for small models | off | on |
-| Project map, conventions, check commands, install rules (one line always; the whole rules with the first install or missing command), "copy a working example" rule, training-cutoff note, docs lookup for new packages, a one-line reminder of the core rules every 30 tool calls | off | on |
+| Project map, conventions, check commands, install rules (one line always; the whole rules with the first install or missing command), "copy a working example" rule, training-cutoff note, docs lookup for new packages, a one-line reminder of the core rules each time another quarter of the model's window is used | off | on |
 | Memory: notes, research saved, wrap-up, how-to skills, corrections, lessons; read-ahead | off | on |
 
 Without `--workflow` the model's first answer without tool calls is the answer, and your program does its own checking.

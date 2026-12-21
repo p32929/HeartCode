@@ -65,7 +65,13 @@ export function saveOutput(chatId, name, data, ext = 'txt') {
 const expandHome = (p) => p.replace(/^~(?=[\\/]|$)/, os.homedir())
 // HeartCode's own folder (~/.heart: the API keys, the settings) is never read or written by a model, whatever the path;
 // its saved tool outputs are the one part it may read
-const ownFolder = (abs) => (abs === HOME || abs.startsWith(HOME + path.sep)) && !isSavedOutput(abs)
+// compared by real place (a temp folder through /private, a link) and, on Windows, whatever the case
+const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p)
+let homeReal
+const ownFolder = (abs) => {
+  homeReal ??= fold(realOf(HOME))
+  return [fold(abs), fold(realOf(abs))].some((p) => p === homeReal || p.startsWith(homeReal + path.sep) || p === fold(HOME) || p.startsWith(fold(HOME) + path.sep)) && !isSavedOutput(abs) && !isSavedOutput(realOf(abs))
+}
 // A path the model gave, as an absolute one: relative ones start at the project; any place on this computer
 // is fine (the user's wish), except HeartCode's own folder. read: kept for callers, the same rule.
 export function resolveIn(root, p, read = false) {
@@ -78,7 +84,7 @@ export function resolveIn(root, p, read = false) {
   if (trimmed !== abs && !fs.existsSync(abs) && fs.existsSync(trimmed)) abs = trimmed
   // a small model's mangled copy of the project's long path, meant inside it (that place doesn't exist)
   if (abs !== root && !abs.startsWith(root + path.sep) && !fs.existsSync(abs)) abs = ((q) => (q && fs.existsSync(path.dirname(q)) ? q : abs))(intoProject(root, clean))
-  if (ownFolder(abs) || ownFolder(realOf(abs))) throw new Error(`${clean} is in HeartCode's own folder (its settings and keys): not read or written by a model`)
+  if (ownFolder(abs)) throw new Error(`${clean} is in HeartCode's own folder (its settings and keys): not read or written by a model`)
   return abs
 }
 // a path whose real place is in the project
@@ -416,7 +422,9 @@ export function checkCommands(root) {
   const has = (f) => fs.existsSync(path.join(root, f))
   const pkg = readJson(path.join(root, 'package.json'), null)
   const run = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') ? 'bun run' : 'npm'
-  for (const k of ['test', 'build', 'lint', 'typecheck', 'tsc']) if (pkg?.scripts?.[k]) out.push(k === 'test' && run === 'npm' ? 'npm test' : `${run} ${run === 'npm' ? 'run ' : ''}${k}`.replace('bun run run', 'bun run'))
+  // not npm's placeholder ("no test specified": always exit 1) nor a script that watches (it never ends)
+  const real = (k) => pkg?.scripts?.[k] && !/no test specified|--watch\b|\bwatch\b/i.test(pkg.scripts[k])
+  for (const k of ['test', 'build', 'lint', 'typecheck', 'tsc']) if (real(k)) out.push(k === 'test' && run === 'npm' ? 'npm test' : `${run} ${run === 'npm' ? 'run ' : ''}${k}`.replace('bun run run', 'bun run'))
   try {
     const mk = fs.readFileSync(path.join(root, 'Makefile'), 'utf8')
     for (const t of ['test', 'check', 'build']) if (new RegExp(`^${t}\\s*:`, 'm').test(mk)) out.push(`make ${t}`)

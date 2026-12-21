@@ -163,10 +163,10 @@ Any other install, a program or package for a job you have no tool for (a deskto
 
 ## checks-failed
 
-<!-- Sent when HeartCode ran the project's check command itself after the model's changes and it failed. {{command}}: the command; {{output}}: the end of its output. -->
-(Not done: HeartCode ran `{{command}}` after your changes and it failed:
+<!-- Sent when HeartCode ran the project's check command itself after the model's changes and it failed. {{command}}: the command; {{output}}: the end of its output, or with {{before}} only the lines that weren't there before the change (it failed before too). -->
+(Not done: HeartCode ran `{{command}}` after your changes and it failed{{#if before}} (it failed before your changes too; only what's new is here){{/if}}:
 {{output}}
-Fix what your change broke, then reply. A failure that was there before your change: say so.)
+Fix what your change broke, then reply.)
 
 ## repo-map
 

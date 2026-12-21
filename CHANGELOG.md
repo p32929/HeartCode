@@ -2,6 +2,23 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.264 (2026-12-21)
+
+Fixes to 0.1.263's checks, found in a review:
+- **Tests aren't run twice**: one the model ran itself and that passed after its change isn't run again by HeartCode.
+- **The checks run fastest first** (by how long each took in this project before), each until one fails.
+- **Not npm's placeholder** (`"no test specified"`, always failing) **nor a watch script** (it never ends); headless,
+  where nobody can press Esc, a check gets 120 s.
+- **A failure that was there before the change** isn't blamed on it: the same check runs on a copy of the project as
+  it was, and only what's new goes back (all of it old: said, not sent back).
+- **A small change** is at most 2 files and 60 lines (two big rewrites aren't small).
+- **"Never came up" is right more often**: names in the system prompt (the project's root, its map) count as seen, and
+  what a search looks for inside files isn't taken for a file name.
+- **HeartCode's own folder** is protected however its path is written (a link, /private/tmp, Windows' letter case).
+- **"Not there"** means a file, image or page that isn't there, not any "not found" in an error.
+- **A stuck worker**: the orchestrator is asked once per worker, with less to read.
+- **The core-rule reminder** comes each time another quarter of the model's window is used, not every 30 calls.
+
 ## 0.1.263 (2026-12-21)
 
 **Faster and more accurate: the AI stops wasting your time.** A run where you typed "what do you see in this"

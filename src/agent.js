@@ -14,11 +14,11 @@ import { pageCheck } from './check.js'
 import { resultBlock, FIND, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { asPurpose, askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { asPurpose, askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
-import { takeConfigErrors, HELPER_JOBS } from './config.js'
+import { takeConfigErrors, HELPER_JOBS, readJson, writeJson } from './config.js'
 import { c, Block, Markdown, color, diffLines, renderDiff, STEP_NAMES } from './ui.js'
 import { onPath } from './spawn.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
@@ -1301,7 +1301,7 @@ async function runNative(s, task, images, signal) {
   s.split = undefined // the user's answer this message: 'several' agents at once, or 'one' (tools.js)
   s.lookedUp = s.researchAsked = false // searched or read the web this message / asked whether the plan needs it
   // what changed and when it was last checked, this message: a change not run/tested since isn't done
-  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false, missingTold: false, cantTold: false, webUsed: false, calls: 0, checkedAt: -1 })
+  Object.assign(s, { systemKey: null, changed: new Set(), seq: 0, lastChangeAt: -1, lastCheckAt: -1, reviewedAt: -1, checksSince: 0, spots: new Map(), stuckReports: 0, stuckSelf: null, stuckHandovers: 0, troubles: [], fixes: 0, unstuck: [], reviewedRan: 0, ranAt: s.ran?.length ?? 0, checkNudged: false, lastReview: null, gaveUp: new Set(), toldLast: false, unstuckLearned: false, provedAt: -1, proofFails: 0, shrunkTold: false, proofShots: [], pushes: 0, typeLate: [], newFns: new Set(), cleanedUp: false, uiLooked: false, smokeAsked: false, criteriaAsked: false, testNudged: false, reproNudged: false, missingTold: false, cantTold: false, webUsed: false, remindedAt: null, checkedAt: -1 })
 
   let empty = 0 // replies in a row with neither text nor tool calls
   let visible = '' // the last final answer left on the screen (a repeat that contains it isn't printed again)
@@ -1784,7 +1784,7 @@ async function runNative(s, task, images, signal) {
       }
       // what was run or checked, for the review and the wrap-up: commands, MCP tools (a browser), helpers, the language server
       const checked = !args || refused ? null : name === 'run_command' ? String(args.command ?? '') : name === 'mcp' ? `${args.server} · ${args.tool}` : name === 'agent' ? `helper: ${args.description ?? clip(String(args.prompt ?? ''), 60)}` : name === 'lsp' ? `language server: ${args.action} ${args.file ?? ''}` : null
-      if (checked) s.ran?.push({ command: checked, result: clip(String(out).split('\n').filter((l) => l.trim()).slice(0, 2).join(' · '), 160), look: name === 'run_command' && readOnlyCommand(checked) }) // look: it only read (git log, ls, grep): a question being answered, not work
+      if (checked) s.ran?.push({ command: checked, result: clip(String(out).split('\n').filter((l) => l.trim()).slice(0, 2).join(' · '), 160), look: name === 'run_command' && readOnlyCommand(checked), seq: s.seq, ok: name === 'run_command' && /^exit code 0\b/.test(String(out)) }) // look: it only read (git log, ls, grep): a question being answered, not work
       if (!s.isSub && s.memory && !refused && args) await noteRun(s, name, args, out, signal).catch((e) => log('learn', `run note: ${e.message}`)) // learn from any run that failed then passed
       // a step it said it was stuck on, now done: what got it out is a lesson
       if (!s.isSub && s.memory && s.unstuck?.length) {
@@ -1819,7 +1819,12 @@ async function runNative(s, task, images, signal) {
       if (args && !refused && !failed(out)) msg.content += guidesFor(s, name) // the fuller guidance for this kind of work, the first time
       if (args && !refused) msg.content += installFor(s, name, args, out) // the install rules, when an install is near
       if (s.nudge) (msg.content += `\n\n${s.nudge}`), (s.nudge = null) // the orchestrator's watch: quiet too long
-      if (++s.calls % 30 === 0 && s.workflow) msg.content += `\n\n${prompt('agent/core-reminder')}` // a long task drifts: the core rules in one line, every 30 calls
+      // a long task drifts: the core rules in one line, each time another quarter of the model's window has been used
+      if (s.workflow && strat.context > 0) {
+        const u = used()
+        s.remindedAt = Math.min(s.remindedAt ?? u, u) // after compacting: counted from there
+        if (u - s.remindedAt >= strat.context / 4) (s.remindedAt = u), (msg.content += `\n\n${prompt('agent/core-reminder')}`)
+      }
       msg.content += docsReady(s) + (await typeLate(s))
       if (name === 'read_file' && args && !args.start_line && !args.end_line && !failed(out)) replaceCopy(s, args.path, msg)
       s.messages.push(msg)
@@ -1864,10 +1869,12 @@ export function emptyResult(name, a, out) {
 const FILE_LIKE = /[\w*-][\w.*-]*\.[A-Za-z][A-Za-z0-9]{0,5}\b/g
 export function unseenName(s, name, a, out) {
   if (!emptyResult(name, a, out)) return ''
-  const names = [...new Set(JSON.stringify(a ?? {}).match(FILE_LIKE) ?? [])].map((n) => n.replace(/\*/g, '')).filter((n) => n.length > 4 && !n.startsWith('.'))
+  // only what names a file (a path, a file pattern, a command's arguments), not what's searched for inside files
+  const names = [...new Set(['path', 'file', 'filter', 'command'].flatMap((k) => (typeof a?.[k] === 'string' ? (a[k].match(FILE_LIKE) ?? []) : [])))].map((n) => n.replace(/\*/g, '')).filter((n) => n.length > 4 && !n.startsWith('.'))
   if (!names.length) return ''
   const text = (m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))
-  const seen = [...(s.origin?.messages ?? []), ...s.messages].filter((m) => m.role === 'tool' || (m.role === 'user' && !(s.origin && s.messages.indexOf(m) === 1))).map(text).join('\n')
+  // the system prompt (the project's root, its map, the instructions) counts as seen: HeartCode wrote it
+  const seen = [...(s.origin?.messages ?? []), ...s.messages].filter((m) => m.role === 'system' || m.role === 'tool' || (m.role === 'user' && !(s.origin && s.messages.indexOf(m) === 1))).map(text).join('\n')
   const made = names.find((n) => !seen.includes(n))
   return made ? `\n\n${prompt('agent/unseen-name', { name: made })}` : ''
 }
@@ -2125,7 +2132,8 @@ const SAYS_FAILED = { test: (text) => [...String(text).matchAll(FAILED_WORDS)].s
 const SAYS_CANT = /\b(?:i|we)\s*(?:['’]m|am|are)?\s*(?:(?:can(?:['’]?t| ?not)|(?:am|are|is)?\s*(?:unable|not able)\s*to|do(?:n['’]?t| not) have (?:a |an |any |the )?(?:way|tools?|ability|capabilit\w*|means))|have no (?:way|tools?|means|ability))|\bno puedo\b|\bno tengo (?:forma|manera|herramienta)|\bje ne peux pas\b|\bich kann (?:das )?nicht\b|\bnão (?:consigo|posso)\b|\bnon posso\b|не могу|无法|不能|できません|할 수 없|لا أستطيع|नहीं (?:कर )?सकता/i
 export const saysCant = (text) => SAYS_CANT.test(String(text ?? '')) && !NOT_THERE.test(String(text ?? ''))
 // …and not because the thing itself isn't there (a file, an image): that's an answer, not a missing tool
-const NOT_THERE = /\b(?:no such (?:file|folder|directory)|does(?:n['’]?t| not) exist|is(?:n['’]?t| not) there|not there|was(?:n['’]?t| not) (?:found|attached|given)|not found|could(?:n['’]?t| not) find|no (?:image|file|video|folder|attachment)s? (?:was |were )?(?:attached|given|here|found|in))/i
+const THING = '(?:file|folder|directory|image|picture|screenshot|video|page|attachment|[\\w-]+\\.[a-z][a-z0-9]{0,5})'
+const NOT_THERE = new RegExp(`\\b(?:no such (?:file|folder|directory)|(?:it|they) (?:does|do)(?:n['’]?t| not) exist|(?:the |that |this )?${THING}s? (?:does(?:n['’]?t| not) exist|is(?:n['’]?t| not) there|was(?:n['’]?t| not) (?:found|attached|given)|not found)|could(?:n['’]?t| not) find (?:(?:the|a|an|any|that) )?${THING}|no ${THING}s? (?:was |were )?(?:attached|given|here|found|in))`, 'i')
 const CANT = /\b(?:i\s*(?:['’]m|am)\s*(?:unable|not able)\s*to|i\s*(?:can(?:['’]?t| ?not)|do(?:n['’]?t| not))\s*(?:directly\s*)?(?:have\s*(?:the\s*)?(?:ability|capabilit\w*|tools?)\b|have\s*(?:direct\s*)?access\s*to\s*(?:the\s*|a\s*)?(?:web|internet|browsers?|terminals?|shell|tools)|browse(?: the web)?|access (?:the (?:web|internet)|files|your)|visit|interact|click|navigate|run (?:commands|code|scripts|programs)|execute|control))|\bas an ai\b/i // an ability, not what it looked at ("I can't see any errors")
 
 // Is the task really done, or did the model stop early? Open todo items, or (after it did real work)
@@ -2176,6 +2184,74 @@ async function judgeLook(s, file, errors, signal) {
   return null
 }
 
+// The project's checks after a change: the fastest first (by how long each took here before), each until one fails;
+// one the model itself ran and passed since the change isn't run again. A failure: only what's new since before the
+// change goes back (the same check on the project as it was, in a copy); one that failed before too is said, not sent back.
+// Headless (nobody to press Esc) a check gets the time a command does, else as long as it takes.
+async function runChecks(s, checks, signal) {
+  const file = path.join(s.root, '.heartcode', 'check-times.json')
+  const times = readJson(file, {})
+  const order = [...checks].sort((a, b) => (times[a] ?? Infinity) - (times[b] ?? Infinity))
+  const timeout = s.ui.noUser ? 120_000 : 2 ** 31 - 1
+  for (const command of order) {
+    if ((s.ran ?? []).some((r) => r.ok && r.seq > s.lastChangeAt && r.command.includes(command))) continue // the model ran it, and it passed
+    s.ui.spinner(`running ${command} to check the change`)
+    const t0 = Date.now()
+    const r = await runCommand(s.root, command, { signal, timeout }).finally(() => s.ui.stopSpin())
+    if (signal?.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' })
+    if (r.code === 'timeout') {
+      s.ui.step('check', `${command}: skipped, it didn't finish in ${timeout / 1000}s`, '', { note: true, ok: false })
+      continue
+    }
+    times[command] = Date.now() - t0
+    writeJson(file, times)
+    log('task', `ran ${command} after the change: exit ${r.code} (${times[command]} ms)`)
+    if (r.code === 0) {
+      s.ran?.push({ command: `HeartCode ran ${command}`, result: 'passed' })
+      s.ui.step('check', `${command}: passed`, '', { note: true, ok: true })
+      continue
+    }
+    const before = await checkBefore(s, command, signal, timeout)
+    const fresh = newLines(r.output, before?.output)
+    if (before && before.code !== 0 && !fresh.length) {
+      s.ran?.push({ command: `HeartCode ran ${command}`, result: 'failing before this change too' })
+      s.ui.step('check', `${command}: failing before this change too`, '', { note: true, ok: false })
+      continue
+    }
+    s.ran?.push({ command: `HeartCode ran ${command}`, result: `failed (exit ${r.code})` }) // the review sees it
+    s.ui.step('check', `${command}: failed`, '', { note: true, ok: false })
+    return prompt('agent/checks-failed', { command, output: clip((before && before.code !== 0 ? fresh.join('\n') : String(r.output ?? '')).slice(-6000), 6000), before: Boolean(before && before.code !== 0) })
+  }
+  s.lastCheckAt = s.lastChangeAt
+  return null
+}
+// The check on the project as it was before this message's changes (a copy, the changed files put back); null when it can't be made
+async function checkBefore(s, command, signal, timeout) {
+  const files = Object.entries(s.chat.turns.at(-1)?.files ?? {}).filter(([rel]) => !path.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..'))
+  if (!files.length) return null
+  const dir = copyProject(s.root)
+  try {
+    for (const [rel, before] of files) {
+      const p = path.join(dir, rel)
+      if (before === null) fs.rmSync(p, { force: true })
+      else fs.mkdirSync(path.dirname(p), { recursive: true }), fs.writeFileSync(p, before)
+    }
+    s.ui.spinner(`running ${command} on the project as it was, to see what's new`)
+    return await runCommand(dir, command, { signal, timeout }).finally(() => s.ui.stopSpin())
+  } catch (e) {
+    log('task', `the check before the change: ${e.message}`)
+    return null
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+// The lines of a check's output that weren't in its output before (numbers, times and temp paths aside)
+function newLines(after, before) {
+  const norm = (l) => l.replace(/\/(?:private\/)?(?:tmp|var\/folders)\/\S*/g, '<tmp>').replace(/\d+(?:\.\d+)?\s*(?:ms|s)?\b/g, '#').trim()
+  const was = new Set(String(before ?? '').split('\n').map(norm))
+  return String(after ?? '').split('\n').filter((l) => l.trim() && !was.has(norm(l)))
+}
+
 export async function notDone(s, signal, again, reply = '') {
   // questions typed out instead of asked: once a message, asked again with the tool (someone's there to answer)
   if (!s.isSub && !s.ui.noUser && !s.askedUser && !s.askNudged && askedInText(reply)) {
@@ -2195,15 +2271,8 @@ export async function notDone(s, signal, again, reply = '') {
   const checks = s.isSub ? [] : (s.checkList ??= checkCommands(s.root))
   if (checks.length && changed.length && !changed.every((f) => DOC_FILE.test(f)) && s.ui.permission !== 'plan' && s.lastChangeAt > (s.checkedAt ?? -1) && mayRunOwn(s.ui)) {
     s.checkedAt = s.lastChangeAt
-    const command = checks.find((x) => /test/.test(x)) ?? checks[0]
-    s.ui.spinner(`running ${command} to check the change`)
-    const r = await runCommand(s.root, command, { signal, timeout: 2 ** 31 - 1 }).finally(() => s.ui.stopSpin()) // as long as it takes: Esc stops it
-    if (signal?.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' })
-    s.ran?.push({ command: `HeartCode ran ${command}`, result: r.code === 0 ? 'passed' : `failed (exit ${r.code})` }) // the review sees it
-    s.ui.step('check', `${command}: ${r.code === 0 ? 'passed' : 'failed'}`, '', { note: true, ok: r.code === 0 })
-    log('task', `ran ${command} after the change: exit ${r.code}`)
-    if (r.code === 0) s.lastCheckAt = s.lastChangeAt
-    else return prompt('agent/checks-failed', { command, output: clip(String(r.output ?? '').slice(-6000), 6000) })
+    const failing = await runChecks(s, checks, signal)
+    if (failing) return failing
   }
   if (changed.length && s.lastCheckAt < s.lastChangeAt && !s.checkNudged && !changed.every((f) => DOC_FILE.test(f)) && s.ui.permission !== 'plan') {
     s.checkNudged = true // once a message: a change it can't run here isn't sent back again and again
@@ -2416,10 +2485,28 @@ const REVIEW_LINES = 20
 // than the worker's (its name before the first - or /), then the cheapest and fastest. Two at most, then this one.
 const familyOf = (m) => String(m ?? '').split('/').pop().split(/[-_:.\d]/)[0].toLowerCase()
 const costOf = (t) => (t.price && (t.price.input != null || t.price.output != null) ? (t.price.input ?? 0) + (t.price.output ?? 0) : 1e3) // unknown: after the priced ones
-// A small change: no new file or function, at most two files changed (its checks: the review only; a cheap, fast reviewer)
+// A small change: no new file or function, at most two files and 60 lines changed (its checks: the review only; a cheap, fast reviewer)
 export function smallChange(s) {
-  const made = Object.values(s.chat?.turns?.at(-1)?.files ?? {}).some((before) => before === null)
-  return !made && !s.newFns?.size && (s.changed?.size ?? 0) <= 2
+  const files = s.chat?.turns?.at(-1)?.files ?? {}
+  if (Object.values(files).some((before) => before === null) || s.newFns?.size || (s.changed?.size ?? 0) > 2) return false
+  let lines = 0
+  for (const [rel, before] of Object.entries(files)) {
+    let now = ''
+    try {
+      now = fs.readFileSync(path.resolve(s.root, rel), 'utf8')
+    } catch {}
+    lines += changedLines(String(before ?? ''), now)
+    if (lines > 60) return false
+  }
+  return true
+}
+// lines in one text and not the other (as many times as they differ), both ways: a quick count of a change's size
+function changedLines(a, b) {
+  const count = new Map()
+  for (const l of a.split('\n')) count.set(l, (count.get(l) ?? 0) + 1)
+  let added = 0
+  for (const l of b.split('\n')) (count.get(l) ?? 0) > 0 ? count.set(l, count.get(l) - 1) : added++
+  return added + [...count.values()].reduce((x, y) => x + y, 0)
 }
 // Who reviews: for a small change the cheapest, fastest of your other models; for more (a feature, several files)
 // the best-ranked; another family than the one that did the work first. This model last.

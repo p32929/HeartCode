@@ -218,6 +218,23 @@ test('a fix is checked: HeartCode runs the project\'s test command itself; the m
   assert.ok(!reqs.some((q) => (q.body.messages ?? []).some((m) => (m.tool_calls ?? []).some((c) => /npm test/.test(c.function.arguments)))), 'the model never had to run it')
 })
 
+test('the checks HeartCode runs: not again when the model ran them and they passed; a failure that was there before the change isn\'t sent back', async () => {
+  const runs = (cwd) => (fs.existsSync(path.join(cwd, 'runs.log')) ? fs.readFileSync(path.join(cwd, 'runs.log'), 'utf8').trim().split('\n').length : 0)
+  const pkg = JSON.stringify({ scripts: { test: 'node test.js' } })
+  // the model runs npm test itself after its change, and it passes: HeartCode doesn't run it a second time
+  let cwd = project({ 'package.json': pkg, 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "require('fs').appendFileSync('runs.log', 'run\\n')\nif (require('./add').add(2, 3) !== 5) process.exit(1)\n" })
+  await fresh(todo('fix add'), write('add.js', 'exports.add = (a, b) => a + b\n'), sh('npm test'), todo('fix add', 'completed'), { text: 'Fixed, and npm test passes.' })
+  let r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'add() in add.js returns the wrong result. Fix the bug.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.equal(runs(cwd), 1, 'only the model ran it')
+  // a test that failed before the change too, and the same way: said, not sent back
+  cwd = project({ 'package.json': pkg, 'notes.js': 'x\n', 'test.js': "console.error('legacy test broken')\nprocess.exit(1)\n" })
+  await fresh(todo('edit notes'), write('notes.js', 'y\n'), todo('edit notes', 'completed'), { text: 'Changed notes.js.' })
+  r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'Change notes.js to say y.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.ok(!(await fake.requests()).some((q) => /HeartCode ran `npm test`/.test(q.last)), 'not sent back for a failure that was there before')
+})
+
 test('files summary: headless emits files_changed with what the message did', async () => {
   const cwd = project({ 'old.js': 'x\n' })
   await fresh(todo(), write('t.js', 'const a = 1\n'), sh('rm old.js'), { text: 'Done.' })
