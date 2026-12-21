@@ -280,7 +280,9 @@ Whatever flags a program passes, HeartCode keeps these true. They are the user's
   `OPENAI_API_KEY` are replaced by `[an API key, hidden]` in every tool result, also in a file the model reads or an
   environment it prints. `heart providers` and `heart config` show them masked (`sk-a…z9`). The model's instructions
   say a key can't be shown, so a model asked for one refuses. `heart models --json` has no keys. The hiding is of the
-  exact text: a model allowed to run any command is not sandboxed from `~/.heart`, and could read a key in another form
+  exact text. The model's file tools (read, search, list, write) refuse `~/.heart` (or `HEART_HOME`) outright, however the
+  path is written; they work on files anywhere else on the computer. But a model allowed to run any command is not
+  sandboxed from `~/.heart`, and could read a key in another form
   (encoded, reversed) or send it somewhere. For a task you don't trust, don't give it commands (`--ask shell`).
 - **Change the user's saved setup through the model.** A headless run has no `manage` tool at all (providers, keys, the
   model list, settings, skills, MCP servers are the calling program's to set), and the model is told not to change
