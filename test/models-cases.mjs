@@ -884,6 +884,21 @@ test('"I can\'t" in the TUI: sent back once; the model asks before installing th
   await t.close()
 })
 
+test('"use fake-b as the orchestrator" in the TUI: asked "this project or every project?"; This project: only its .heartcode, the global picks untouched', { skip: pty }, async () => {
+  const cwd = manual(project(), 'fake-main')
+  await fresh({ tool: 'manage', args: { action: 'save', kind: 'setting', name: 'orchestrator', value: 'fake/fake-b' } }, { text: 'Done: fake-b plans and checks from the next message.' })
+  const t = await started([], { cwd })
+  t.mark()
+  t.send('Use fake-b as the orchestrator.' + KEY.enter)
+  await t.waitFor(/for this project only, or for every project\?/, 20_000).catch((e) => assert.fail(`${e.message}\n${t.since().slice(-900)}`))
+  t.send(KEY.enter) // the first: This project only
+  await t.waitFor(/fake-b plans and checks/, 20_000)
+  const own = JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
+  assert.deepEqual(own.orchestrators, [{ provider: 'fake', model: 'fake-b' }])
+  assert.equal(config().picks?.orchestrators, undefined, 'the global picks are untouched')
+  await t.close()
+})
+
 // ---- who did what: every line of the stream says which model it is from, and in what role ----
 // The init line says the mode; each assistant and tool-result line has its model and role (main, helper; in
 // orchestrator mode orchestrator, worker); a request that isn't the conversation's (a review, the council, a

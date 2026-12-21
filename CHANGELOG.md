@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.266 (2026-12-21)
+
+- **"This project or every project?"** When you ask HeartCode to change something that can be either (the mode, the
+  orchestrator's, workers' or manual mode's models, permission switches, a new skill or MCP server), it asks you first,
+  unless your message already said ("for all my projects", "just here"). Global-only settings (providers, theme,
+  logs…) just change. No answer (Esc): nothing is changed.
+- The mode, orchestrator, workers and manual models can now be set by asking (the manage tool), for this project or
+  for every project (the same as the settings page's Mode & workers).
+
 ## 0.1.265 (2026-12-21)
 
 - **Everything on the settings page is global.** Mode & workers (the mode, the orchestrator's models, the workers,

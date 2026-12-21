@@ -521,6 +521,51 @@ class App {
     }
   }
 
+  // A setting that can be this project's own or every project's (the manage tool, after the user said which):
+  // the mode, the picks (the settings page's Mode & workers), the permission switches
+  applyScoped(name, value, where) {
+    const { cfg, ui } = this
+    const v = value.trim()
+    const global = where === 'global'
+    const at = global ? 'every project' : 'this project'
+    if (name === 'permission_switches') {
+      let sw
+      try {
+        sw = checkSwitches(typeof value === 'string' && v.startsWith('{') ? JSON.parse(v) : fromLists(...v.split(/\s*;\s*/)))
+      } catch (e) {
+        return `error: permission_switches: ${e.message} (like {"web": "ask", "shell": "allow"})`
+      }
+      if (global) (cfg.permissionSwitches = { ...cfg.permissionSwitches, ...sw }), saveConfig(cfg)
+      else writeJson(switchesFile(this.root), { switches: { ...readJson(switchesFile(this.root), {}).switches, ...sw } }), outOfGit(path.dirname(switchesFile(this.root)), 'permissions.json')
+      if (!ui.noUser) ui.overrides = switchesFor(cfg, this.root)
+      return `permission switches (${at}): ${Object.entries(sw).map(([k, x]) => `${k} ${x}`).join(', ')}`
+    }
+    let pick
+    if (name === 'mode') {
+      if (!['orchestrator', 'manual'].includes(v)) return 'error: mode must be orchestrator or manual'
+      pick = v
+    } else if (/^(auto|none|all|)$/i.test(v)) pick = null
+    else if (name === 'workers' && /^orchestrators?$/i.test(v)) pick = 'orchestrators'
+    else {
+      const mine = this.myModels()
+      pick = []
+      for (const spec of v.split(',').map((x) => x.trim()).filter(Boolean)) {
+        const t = mine.find((x) => `${x.provider}/${x.model}` === spec) ?? mine.find((x) => x.model === spec)
+        if (!t) return `error: "${spec}" isn't in the model list (provider/model); manage list kind models shows it`
+        pick.push({ provider: t.provider, model: t.model })
+      }
+    }
+    const slot = name === 'models' ? 'session' : name
+    const picks = global ? (cfg.picks = { ...cfg.picks }) : (this.own ??= {})
+    if (pick === null || (slot === 'mode' && pick === 'orchestrator' && global)) delete picks[slot]
+    else picks[slot] = pick
+    if (global) saveConfig(cfg)
+    else this.saveProjectModels()
+    this.later.push(() => (this.applyPicks(), (this.s = null))) // from the next message: this one goes on as it started
+    log('director', `${name} (${at}) = ${v || 'none'}`)
+    return `${name} for ${at}: ${pick === null ? (slot === 'workers' ? 'none picked' : 'auto') : Array.isArray(pick) ? pick.map((t) => t.model).join(', ') : pick} (from the next message)${global ? '' : '. Every project: the settings page, Mode & workers'}`
+  }
+
   applySetting(name, value) {
     const { cfg, ui } = this
     const v = value.trim()

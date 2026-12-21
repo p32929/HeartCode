@@ -984,7 +984,7 @@ Notes that exist and may be related:
 ## tool-manage
 
 <!-- The tool for setting HeartCode up (the settings page can turn it off). Its formats are in director-help, sent only when asked for. -->
-Set up HeartCode itself. Use it when the user asks to add or change a skill, MCP server, setting (any of HeartCode's settings: list them), provider or the model list. kind: skill, mcp, setting, provider or models. action "help": the formats (read it before your first save). "list". "show": name. "save": a skill's name and content (the whole markdown file); an mcp server's name and config, like {"command": "npx", "args": ["-y", "pkg"]}; a setting's name and value. "delete": name. scope: "project" (default) or "global".
+Set up HeartCode itself. Use it when the user asks to add or change a skill, MCP server, setting (any of HeartCode's settings: list them), provider or the model list. kind: skill, mcp, setting, provider or models. action "help": the formats (read it before your first save). "list". "show": name. "save": a skill's name and content (the whole markdown file); an mcp server's name and config, like {"command": "npx", "args": ["-y", "pkg"]}; a setting's name and value. "delete": name. scope: "project" or "global", only when the user's message says which (this project, or all their projects); left out, HeartCode asks them. These settings can be either: mode (orchestrator or manual), orchestrators, workers and models (manual mode's: "provider/model, provider/model", or auto / none / orchestrator for workers), permission_switches ({"web": "ask"} as JSON); skills and MCP servers too.
 
 ## director-help
 

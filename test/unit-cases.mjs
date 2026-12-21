@@ -1394,3 +1394,32 @@ test('checks: npm\'s placeholder test and watch scripts aren\'t run; a small cha
   assert.equal(unseenName(m, 'search', { query: 'config.json' }, 'no matches for config.json in 3 files searched'), '', "a search's words aren't a file it looked for")
   assert.match(unseenName(m, 'search', { query: 'x', path: 'made-up.json' }, 'no matches for x in 1 file searched'), /made-up\.json/)
 })
+
+test('the manage tool asks "this project or every project?" for what can be either, unless the message said; nothing changes when they don\'t choose', async () => {
+  const { Director } = await import('../src/director.js')
+  const done = []
+  const app = { root: project(), cfg: {}, applyScoped: (name, value, where) => (done.push([name, value, where]), `${name}: ${where}`), applySetting: (n, v) => (done.push([n, v, 'global']), 'ok'), reload() {}, settings: () => '' }
+  const d = new Director(app)
+  const asked = []
+  const ui = (answer) => ({ full: false, print() {}, warn() {}, step() {}, spinner() {}, stopSpin() {}, async confirm() { return true }, async pick(q, items) { asked.push(q); return answer ? items.find((i) => new RegExp(answer).test(i.label)) : null } })
+  // not said: asked; the answer decides
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'orchestrator', value: 'p/m' }, { ui: ui('Every project') }), /orchestrators: global/)
+  assert.match(asked.at(-1), /for this project only, or for every project\?/)
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'mode', value: 'manual' }, { ui: ui('This project') }), /mode: project/)
+  // said in the message: not asked
+  const n = asked.length
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'workers', value: 'p/m', scope: 'global' }, { ui: ui(null) }), /workers: global/)
+  assert.equal(asked.length, n)
+  // a global-only setting: never asked
+  await d.manage({ action: 'save', kind: 'setting', name: 'effort', value: 'high' }, { ui: ui(null) })
+  assert.equal(asked.length, n)
+  // Esc, no choice: nothing changed
+  const before = done.length
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'models', value: 'p/m' }, { ui: ui(null) }), /nothing was changed/)
+  assert.equal(done.length, before)
+  // a new skill: asked where it goes
+  const skill = '---\ndescription: says hi\n---\nSay hi.'
+  assert.match(await d.manage({ action: 'save', kind: 'skill', name: 'hello', content: skill }, { ui: ui('This project') }), /Saved the skill hello/)
+  assert.ok(fs.existsSync(path.join(app.root, '.heartcode', 'skills', 'hello.md')) || fs.readdirSync(path.join(app.root, '.heartcode')).length, 'in the project')
+  assert.match(asked.at(-1), /The skill hello: for this project only/)
+})
