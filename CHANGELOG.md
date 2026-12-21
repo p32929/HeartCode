@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.259 (2026-12-21)
+
+- **`heart models --json` gives each model's price as its provider lists it**, in one shape whatever the
+  provider calls it: `cost: { input, output }` in US dollars per million tokens (both 0: free; `null`: the
+  provider doesn't say). SKILL.md documents it.
+
 ## 0.1.258 (2026-12-21)
 
 - **`heart models --json` says what each model can do**: `tools`, `vision`, `thinking`, `audio`, `imageOutput`,

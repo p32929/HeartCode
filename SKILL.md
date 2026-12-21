@@ -40,10 +40,10 @@ With `--json`:
     { "id": "auto", "fallbacks": true },
     { "id": "groq/openai/gpt-oss-120b", "provider": "groq", "model": "openai/gpt-oss-120b", "place": 1,
       "tools": true, "vision": false, "thinking": true, "audio": false, "imageOutput": false, "context": 131072,
-      "guessed": false, "test": { "works": true, "ms": 640, "at": 1797766597000 } },
+      "guessed": false, "cost": { "input": 0.15, "output": 0.6 }, "test": { "works": true, "ms": 640, "at": 1797766597000 } },
     { "id": "openrouter/qwen/qwen3-coder", "provider": "openrouter", "model": "qwen/qwen3-coder", "place": 2,
       "tools": true, "vision": false, "thinking": false, "audio": false, "imageOutput": false, "context": 262144,
-      "guessed": false, "test": null } ],
+      "guessed": false, "cost": null, "test": null } ],
   "providers": [
     { "name": "groq", "baseUrl": "https://api.groq.com/openai/v1", "list": true, "models": ["groq/…"] },
     { "name": "local", "baseUrl": "http://127.0.0.1:9/v1", "list": true, "models": [], "error": "cannot reach …" } ] }
@@ -69,6 +69,7 @@ With `--json`, each of the user's models also says what it can do, so a caller c
 | `imageOutput` | it makes images |
 | `context` | its context window in tokens (`null`: not known) |
 | `guessed` | `true`: neither its test, the user, nor models.dev knows it, so the fields above are HeartCode's assumptions |
+| `cost` | what its provider's own model list says it costs, in US dollars per million tokens: `{ input, output }` (each `null` when only the other is said); both `0`: free. `null`: the provider doesn't say. One shape whatever the provider calls it (`pricing`, `cost`, `input_price`…); read from the list as the settings page last fetched it. Not models.dev's prices (for a proxy they're often wrong) |
 | `test` | its last test on the settings page: `{ works, ms, at }` (and `error` when it failed), or `null` if never tested |
 
 These come from the model's own test (what it really did), what the user set on the settings page, then

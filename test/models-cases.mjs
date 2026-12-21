@@ -1023,6 +1023,7 @@ test('heart models --json says what each model can do (vision, tool calls, think
   for (const k of ['tools', 'vision', 'thinking', 'audio', 'imageOutput', 'guessed']) assert.equal(typeof m[k], 'boolean', k)
   assert.ok(m.context === null || m.context > 0, 'context')
   assert.ok('test' in m, 'its last test (null: not tested)')
+  assert.ok(m.cost === null || (typeof m.cost === 'object' && 'input' in m.cost && 'output' in m.cost), 'its provider\'s price, one shape, or null')
   const plain = await heart(['models'])
   assert.ok(!plain.out.includes('{'), 'without --json: one id per line, as before')
 })
