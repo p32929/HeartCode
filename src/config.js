@@ -47,7 +47,7 @@ export function secrets() {
 }
 export const hideSecrets = (text) => secrets().reduce((t, k) => t.split(k).join('[an API key, hidden]'), text)
 
-const SETTINGS = ['context', 'effort', 'permissions', 'permissionSwitches', 'autoCompact', 'director', 'theme', 'format', 'lsp', 'voice', 'queue', 'rotation', 'statusBar', 'log', 'logRequests', 'logDetail', 'logDays', 'telegram', 'search', 'testTimeout', 'updateCheck', 'logs', 'replyStart', 'replyIdle', 'mouse', 'showThinking', 'helpers', 'helpersAuto', 'trackRecord', 'alerts']
+const SETTINGS = ['context', 'effort', 'permissions', 'permissionSwitches', 'autoCompact', 'director', 'theme', 'format', 'lsp', 'voice', 'queue', 'rotation', 'statusBar', 'log', 'logRequests', 'logDetail', 'logDays', 'telegram', 'search', 'testTimeout', 'updateCheck', 'logs', 'replyStart', 'replyIdle', 'mouse', 'showThinking', 'helpers', 'helpersAuto', 'trackRecord', 'alerts', 'levelRanges', 'picks']
 // How long a reply may take (the settings page's Your models), in seconds, with the defaults:
 // replyStart: a reply must start within it, else that model failed; replyIdle: a reply that stops
 // sending for it is stalled.

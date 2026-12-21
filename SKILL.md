@@ -184,15 +184,15 @@ A run is in one of two modes, chosen by the caller and fixed for the run:
 |---|---|---|
 | Who works | one model reads, edits and runs commands; it can hand a job to a helper (`agent` tool: one of the user's models, or itself) | one model (the orchestrator) plans, reads, searches and checks; it can't edit or run commands; each change, command or check is a **job** for a **worker** |
 | Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder; none picked: the orchestrator's own model(s) do every job and side job |
-| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and size (`small` to `hardest`), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. Research jobs go before coding jobs |
+| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and level (`Quick`, `Everyday`, `Build`, `Expert`, as Nibedita names them; the `size` parameter; one ladder for every kind, each model on the level its overall score from the rankings falls in, by the boundaries `levelRanges` (default 35, 60, 80); a model no ranking knows is Unrated and takes Quick's jobs only when no Quick model can), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. A worker that looks stuck: the orchestrator's model decides whether it keeps going or the job goes to the next model (with one model: it keeps going, told to change its approach). Research is the orchestrator's call, never a block |
 | No worker can take the job, or all failed it | (n/a) | the orchestrator does the job itself with its own tools (`job_end` says `role: "orchestrator"`) |
 | Stream | `init.mode` is `normal` | `init.mode` is `orchestrator`, plus the `job_*` events below |
 
 Headless is **always normal unless `--orchestrate` is given**, whatever the user set in the full screen
 (the full screen orchestrates by default; its `/mode manual` is the other way). The mode can't change during a run,
-and there is no control request to change it (an unknown one is answered with an error). The user's picks for the
-folder (`.heartcode/models.json`: the orchestrator, the workers, a set of models) are used by a headless run too, in
-either mode.
+and there is no control request to change it (an unknown one is answered with an error). The user's picks (the orchestrator, the workers, a set of models, the mode) are used by a headless run too, in
+either mode: the settings page's are global (`config.json` `picks`); the terminal's `/mode`, `/select_model` and
+`/workers` are the project's own (`.heartcode/models.json`) and win in it. `-m` wins over both.
 
 Two runs at once in different modes on one project don't share a mode, a conversation or a plan: each has its own
 session, and the user's full screen being in the other mode changes nothing for them. They do share the project's
@@ -206,7 +206,7 @@ Orchestrator events (`system` lines, in stream-json, besides the ones below):
 | `job_start` | `job` (number), `kind`, `size`, `role`, `model`, `why` (why that model), `task` | a job begins on its first model |
 | `job_step` | `job`, `role`, `model`, `tool`, `detail` | a step the worker took (read, edit, run…) |
 | `job_switch` | `job`, `role`, `from`, `to` (a model, or a list when two at once), `why`, `chose` | the job moved to another model |
-| `job_watch` | `job`, `note` | the watch on a worker (every 30 s): quiet too long (nudged, then stopped), or a cheap model's "off track" |
+| `job_watch` | `job`, `note` | the watch on a worker (every 30 s): quiet too long (nudged, then stopped), a cheap model's "off track" (the same model when it's the only one), or the orchestrator's keep-going-or-stop when the worker looks stuck |
 | `job_end` | `job`, `ok`, `role`, `model`, `secs`, `steps`, `tokens`, `cost`, `files`; on failure `tries: [{ model, why }]` instead of `role` and `model` | the job is done, or every model failed it |
 
 `role` is `worker`, or `orchestrator` when the orchestrator did the job itself. The orchestrator's `agent` calls
@@ -240,12 +240,11 @@ heart -p --allow edit,web --ask shell "…"
 
 | Switch | What it covers |
 |---|---|
-| `edit` | edit project files |
+| `edit` | edit files (anywhere on the computer; never HeartCode's own folder, ~/.heart) |
 | `readonly` | run read-only commands |
 | `shell` | run other commands |
 | `web` | web fetch and search |
 | `mcp` | MCP tools |
-| `outside` | write outside the project (off at every level: only `--allow outside` lets a write go there) |
 
 `--allow` lists the switches that are never asked, `--ask` the ones that are. Headless nobody can answer, so **ask
 means declined** (the model is told, and says what it would have done). An unknown name is an error (exit 1). The
@@ -388,7 +387,7 @@ Besides reading, searching, editing, writing, running commands, the web and MCP 
 | `handoff` | only when the model lacks an ability (seeing images, hearing audio, making images, thinking hard, reading far more text than its window) and one of the user's other models has it: the step goes to the best of those (the next when it fails) and its answer comes back |
 | `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list; only with `--workflow` |
 | `batch` | only for a model whose provider takes one tool call per reply: several read-only lookups in one call |
-| `more_tools` | only for small models (by the rankings): they get the core tools and call this to turn the others on; only with `--workflow` |
+| `more_tools` | only for small models (Quick by the rankings, or unknown and guessed small): they get the core tools and call this to turn the others on; only with `--workflow` |
 | `todo` | the plan; a step can carry `criteria` |
 | `skill`, `background`, `lsp` | the user's skills, long-running commands, language-server answers |
 | `guide`, `memory` | guides for kinds of work, notes; only with `--workflow` |
@@ -404,11 +403,11 @@ when the permission allows other commands (else it says what is needed). That ru
 |---|---|---|
 | Tools: read, edit, write, run, search, list, web, background, browser; `batch`, `handoff` (an ability the model lacks, e.g. seeing images), `agent`, `mcp`, `todo`, `lsp`, skills | on | on |
 | Model fallback and rotation, compaction (also on a "too long" refusal), cache marks, tool-call repair, the kill guard, secrets hidden, permissions, guided mode for models without tools, cut-off continuation | on | on |
-| Plan first; "not done" nudges (check commands, cleanup, tests, smoke test, repro, criteria, "I can't", missing files, unchecked changes); the reviewer model | off | on |
+| Plan first; HeartCode runs the project's checks itself after a change, the fastest first (not npm's placeholder test, not watch scripts, not one the model just ran and passed; headless each gets 120 s), and the model hears only of a new failure (one there before the change too is compared on a copy of the project as it was, and not sent back); "not done" nudges sized to the change (a small change, at most 2 files and 60 lines: the review only; more: cleanup, tests, smoke test, criteria, the browser look); the reviewer model (cheap and fast for a small change, the best-ranked for more) | off | on |
 | Type check, language server errors and the UI look (dev server, browser) after edits | off | on |
 | Stuck notes and handover to another model (not only on errors) | off | on |
 | `council`, `brief`, `guide` tools; `more_tools` trimming for small models | off | on |
-| Project map, conventions, check commands, install and "find a working example" rules, training-cutoff note, docs lookup for new packages | off | on |
+| Project map, conventions, check commands, install rules (one line always; the whole rules with the first install or missing command), "copy a working example" rule, training-cutoff note, docs lookup for new packages, a one-line reminder of the core rules each time another quarter of the model's window is used | off | on |
 | Memory: notes, research saved, wrap-up, how-to skills, corrections, lessons; read-ahead | off | on |
 
 Without `--workflow` the model's first answer without tool calls is the answer, and your program does its own checking.

@@ -1786,7 +1786,7 @@ export class UI {
       bottom.push(fit(`  ${c.warn(c.bold('Jobs at work'))}`, cols))
       if (all.length > shown.length) bottom.push(c.faint(`    … ${all.length - shown.length} more (${this.keyFor('show_jobs') || '/jobs'})`))
       for (const j of shown) {
-        const tag = `${j.kind}·${['small', 'medium', 'big', 'hardest'][Math.min(j.level, 3)]}`
+        const tag = `${j.kind}·${['Quick', 'Everyday', 'Build', 'Expert'][Math.min(j.level, 3)]}`
         const nums = this.jobNumbers?.(j) ?? ''
         const room = Math.max(10, cols - 8 - width(tag) - width(j.model ?? '') - width(nums) - 8)
         const now = j.now ? (width(j.now) > room ? `${fit(j.now, room - 1)}…` : j.now) : 'starting'

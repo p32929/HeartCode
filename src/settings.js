@@ -22,7 +22,7 @@ import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
 import { SWITCHES, LEVELS, checkSwitches } from './permissions.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
-import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport } from './rankings.js'
+import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport, rangesOf, validRanges, DEFAULT_RANGES } from './rankings.js'
 import { renameRecords, mergeRecords, allRecords } from './record.js'
 // a model's places in LMArena's public rankings, shown on Your models: { coding, web, vision } as { rank, of, score }
 const RANKED_ON = { coding: 'text:coding', web: 'webdev:webdev', vision: 'vision:overall' }
@@ -275,13 +275,18 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     return ROLES.map((k) => ({ role: k, theme: base[k]?.[0] ?? null, own: /^#[0-9a-f]{6}$/i.test(own[k] ?? '') ? own[k] : null }))
   }
 
-  // The folder HeartCode was opened in (its .heartcode/models.json): orchestrator or manual, the orchestrator's
-  // model(s), the workers, manual mode's models. None picked: auto (the best), all, the whole list.
+  // Who does what, for every project (config.json "picks"; like everything on this page, global): orchestrator or
+  // manual, the orchestrator's model(s), the workers, manual mode's models. None picked: auto (the best), none, the
+  // whole list. The terminal's /mode, /select_model and /workers change only the project they're typed in
+  // (.heartcode/models.json), and win there: own says what the folder HeartCode was opened in has of its own.
   const FOLDER = path.join(root, '.heartcode', 'models.json')
   const PICK_KINDS = ['orchestrators', 'workers', 'session']
+  const listOf = (k, v) => (k === 'workers' && v === 'orchestrators' ? 'orchestrators' : (Array.isArray(v) ? v : []).map(({ provider, model }) => ({ provider, model }))) // workers "orchestrators": the orchestrator's model(s)
   const folderOf = () => {
-    const f = readJson(FOLDER, {})
-    return { root, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(PICK_KINDS.map((k) => [k, k === 'workers' && f[k] === 'orchestrators' ? 'orchestrators' : (Array.isArray(f[k]) ? f[k] : []).map(({ provider, model }) => ({ provider, model }))])) } // workers "orchestrators": the orchestrator's model(s)
+    const f = cfg.picks ?? {}
+    const mine = readJson(FOLDER, null) ?? {}
+    const own = Object.fromEntries(Object.entries(mine).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v?.length)).map(([k, v]) => [k, k === 'mode' ? v : listOf(k, v)]))
+    return { root, own: Object.keys(own).length ? own : null, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(PICK_KINDS.map((k) => [k, listOf(k, f[k])])) }
   }
   const setFolder = ({ mode, set, list }) => {
     const f = folderOf()
@@ -298,9 +303,13 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       f[set] = same ? 'orchestrators' : clean
     }
     const keep = { ...Object.fromEntries(PICK_KINDS.filter((k) => f[k] === 'orchestrators' || f[k].length).map((k) => [k, f[k]])), ...(f.mode === 'manual' && { mode: 'manual' }) }
-    if (Object.keys(keep).length) writeJson(FOLDER, keep), outOfGit(path.dirname(FOLDER), 'models.json')
-    else fs.rmSync(FOLDER, { force: true })
-    onFolder(root) // the HeartCode open in it takes it now (from the next message while it works)
+    cfg.picks = Object.keys(keep).length ? keep : {} // {}, not nothing: an older folder's picks aren't moved in again
+    save('setting:picks') // every open HeartCode takes it now, where its project has none of its own
+  }
+  // The folder's own picks (from the terminal) dropped: the global ones are in force there too
+  const useGlobalHere = () => {
+    fs.rmSync(FOLDER, { force: true })
+    onFolder(root)
   }
 
   // Model tests: one short message to a model, to see that it really answers (key, access, name, the
@@ -605,7 +614,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     update: (({ latest } = {}) => (cfg.updateCheck !== false && latest && newer(latest, VERSION) ? latest : null))(readJson(path.join(HOME, 'update-check.json'), {})), // the day's answer from npm: no request here
     colors: colorsOf(), // each kind of thing's color: the theme's, or yours (theme.json)
     palette: Object.fromEntries([...Object.entries(THEMES[cfg.theme] ?? THEMES.dark).map(([k, v]) => [k, v?.[0] ?? null]), ...colorsOf().filter((x) => x.own).map((x) => [x.role, x.own])]), // every role's color now: the status bar's preview draws with them
-    folder: folderOf(), // the folder HeartCode was opened in: its mode and picks (/mode, /select_model, /workers)
+    folder: folderOf(), // the global mode and picks, and what the folder HeartCode was opened in has of its own
     limits: SPEED_LIMITS, // the seconds settings' bounds, for the page's boxes
     order: orderOf().map((t) => ({ ...t, tested: testedOf(t), known: knownOf(t), price: priceFor(t), ranks: ranksOf(t.model, ranked), scores: viewOf(t), record: records.on ? recordView(t) : null })),
     rankings: ranked && { fetched: ranked.fetched, source: ranked.source, sources: sourceReport() }, // sources: how each ranking source went
@@ -613,7 +622,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     helpers: helpersOf(cfg.helpers), // { 'provider/model': [jobs] }
     helpersAuto: cfg.helpersAuto === true, // picked for you (pickHelpers), again whenever what's known changes: the models #1 may start as helpers, and what you picked each for
     jobs: HELPER_JOBS,
-    settings: { permissions: cfg.permissions ?? 'all', permissionSwitches: cfg.permissionSwitches ?? {}, effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), ...speedOf(cfg) },
+    settings: { permissions: cfg.permissions ?? 'all', permissionSwitches: cfg.permissionSwitches ?? {}, effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), levelRanges: rangesOf(), levelRangesDefault: DEFAULT_RANGES, ...speedOf(cfg) },
     logs: { runs: tilde(path.join(LOGS, 'runs')), requests: tilde(REQUESTS) },
     voice: cfg.voice ? JSON.stringify(cfg.voice, null, 2) : '',
     statusBar: cfg.statusBar === undefined ? null : cfg.statusBar, // false (off), a list of lines, or null (default)
@@ -1007,6 +1016,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return { ...state(), measured: r }
     },
     'POST /api/folder': (body = {}) => (setFolder(body), state()),
+    'POST /api/folder/use-global': () => (useGlobalHere(), state()),
     // one color of yours ({ role, value: "#rrggbb" }), or the theme's again (value null); all of them again: { reset: true }
     'POST /api/color': ({ role, value, reset } = {}) => {
       const own = readJson(THEME_FILE, {})
@@ -1036,7 +1046,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
         mode: () => {
           setFolder({ mode: 'orchestrator' })
           for (const k of PICK_KINDS) setFolder({ set: k, list: [] })
-          drop('helpersAuto')
+          drop('helpersAuto', 'levelRanges')
         },
         permissions: () => drop('permissions', 'permissionSwitches', 'director'),
         web: () => { const url = cfg.search?.searxng; cfg.search = url ? { searxng: url } : undefined; save('setting:search') },
@@ -1679,12 +1689,13 @@ export function importSettings(cfg, data, parts, keys = false) { // (tests: merg
 // bar, logs, Telegram, notifications) have pages of their own.
 export const SETTING_INFO = {
   permissions: ['all, commands, ask or plan (plan only for this session: Shift+Tab)', 'what runs without asking'],
-  permissionSwitches: ['an object like {"web": "ask", "shell": "allow"}: edit, readonly, shell, web, mcp, outside (allow or ask; outside: no too), {} for the level\'s own', 'what is asked about on top of the permission level, for every project'],
+  permissionSwitches: ['an object like {"web": "ask", "shell": "allow"}: edit, readonly, shell, web, mcp (allow or ask), {} for the level\'s own', 'what is asked about on top of the permission level, for every project'],
   effort: [EFFORTS.join(', '), 'how hard a thinking model thinks (default: low)'],
   theme: [Object.keys(THEMES).join(', '), 'the colors'],
   context: ['a number of tokens, or empty for what the model says', "the context window, whatever the model's profile says"],
   replyStart: [`seconds, ${SPEED_LIMITS.replyStart.join(' to ')}`, "Give up: a model that hasn't started its reply by then failed (the next one takes over)"],
   replyIdle: [`seconds, ${SPEED_LIMITS.replyIdle.join(' to ')}`, 'Stalled: a reply that stops sending for this long failed'],
+  levelRanges: ['three whole numbers 0 to 100 in steps of 5, each above the last, like [35, 60, 80]; empty for those', 'Level ranges: where Everyday, Build and Expert start on a model\'s score (0 to 100); Quick is below the first, Unrated is for the models no ranking knows'],
   testTimeout: ['seconds, 1 to 600', "Tests wait: how long a model's test on the settings page waits for its answer"],
   logDetail: [DETAILS.join(' or '), "how much of each request the requests log keeps"],
   logDays: ['days, 1 to 3650', 'how long logs are kept'],
@@ -1705,8 +1716,9 @@ export function setSetting(cfg, name, value) {
   if (name === 'logDetail' && !DETAILS.includes(value)) throw new Error(`logDetail: ${DETAILS.join(' or ')}`)
   if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
   if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
+  if (name === 'levelRanges' && value !== null && !validRanges(value)) throw new Error('levelRanges: three whole numbers from 0 to 100, in steps of 5, each above the one before (like 35, 60, 80)')
   if (!(name in SETTING_INFO)) throw new Error(`no setting "${name}"`)
-  cfg[name] = (name === 'effort' && value === 'default') || (name === 'permissionSwitches' && !Object.keys(value).length) ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
+  cfg[name] = (name === 'effort' && value === 'default') || (name === 'levelRanges' && (value === null || String(value) === String(DEFAULT_RANGES))) || (name === 'permissionSwitches' && !Object.keys(value).length) ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
   const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit
   if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
   if (name === 'logDays') pruneLogs(value) // older ones go now

@@ -68,7 +68,7 @@ ${c.bold('options')}
   -y, --yes              do everything without asking (the default; through --acp, an editor: ask)
       --ask              ask before every edit and command, this run
       --allow <list>, --ask <list>  permission switches for this run, from: edit, readonly (read-only commands), shell (other
-                         commands), web, mcp, outside (writing outside the project): --allow edit,web --ask shell
+                         commands), web, mcp: --allow edit,web --ask shell
   -C, --cwd <dir>        project folder (default: current folder)
       --temp             keep nothing: a throwaway settings folder (providers, model info,
                          prices and notes copied in), shared by the --temp runs going on at once
@@ -143,7 +143,7 @@ const SECTIONS = [
     ['/init', 'look at the project and write AGENTS.md: its commands, conventions and layout'],
     ['/btw', 'ask something on the side, also while it works; the answer stays out of the conversation', true],
     ['/council', 'ask your best 2-3 models the same hard question at once, then compare their answers'],
-    ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web, MCP tools and writing outside the project'],
+    ['/permissions', 'what runs without asking: the level, and a switch each for edits, read-only commands, other commands, web and MCP tools'],
     ['/cost', 'tokens used and what they cost, this session'],
     ['/context', "what's in the context now: system prompt, tools, messages, tool results, and the biggest pieces"],
     ['/background', 'commands running in the background (servers, watchers): their logs live, a tab each (Alt+B) · /background stop [id] · /background files', true],
@@ -260,6 +260,8 @@ const HOWTO = `${c.yellow('No model set up yet.')} Add a provider and choose its
   ${c.cyan('/settings')}          (or ${c.cyan('heart settings')} in another terminal)
 
 ${c.dim('Ollama, LM Studio or llama.cpp running on this machine is found on its own.')}`
+// said under /mode, /select_model and /workers: what they change, and where to change it for every project
+const PROJECT_ONLY = `${c.yellow('· only this project')} ${c.dim('(every project: /settings → Mode & workers)')}`
 const NO_MODELS = `${c.yellow('No model chosen yet.')} Choose one on ${c.cyan('/settings')}: a provider's models, click one.`
 const ALL_OFF = `${c.yellow('The providers of all the models are switched off.')} Switch one on on ${c.cyan('/settings')}, or add a model of one that's on.`
 
@@ -301,28 +303,44 @@ class App {
     this.loadProjectModels() // the model(s) you last chose for this folder (.heartcode/models.json)
   }
 
-  // Per folder: the model set you picked with /select_model, remembered in .heartcode/models.json and
-  // restored when you open this folder again. Absent/empty means auto (your whole list). A -m model
-  // from the command line (cfg.session already set) wins and isn't overwritten.
+  // Who does what (the mode, the orchestrator's models, the workers, manual mode's models): the settings page's
+  // picks are global (config.json "picks"); /mode, /select_model and /workers typed here change only this project
+  // (.heartcode/models.json: this.own), and win in it. A -m model from the command line wins over both.
   loadProjectModels() {
-    if (this.cfg.session) return
-    const saved = readJson(path.join(this.root, '.heartcode', 'models.json'), null)
-    const valid = (saved?.session ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
-    if (valid.length) [this.cfg.session, this.folderModels] = [valid, true]
-    if (saved?.mode === 'manual') this.mode = 'manual' // /mode, remembered here
-    const orch = (saved?.orchestrators ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
-    if (orch.length && !this.cfg.orchestrators) this.cfg.orchestrators = orch // the orchestrator model(s) picked here
-    const workers = saved?.workers === 'orchestrators' ? 'orchestrators' : (saved?.workers ?? []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
-    if (workers.length && !this.cfg.workers) this.cfg.workers = workers // the models that take its jobs here (/workers; "orchestrators": the orchestrator's)
+    this.cliSession ??= Boolean(this.cfg.session)
+    const file = path.join(this.root, '.heartcode', 'models.json')
+    this.own = readJson(file, null) ?? {}
+    // once: the picks older versions kept per folder (the settings page wrote them there) become the global ones
+    if (this.cfg.picks === undefined && Object.keys(this.own).length && !TEMP) {
+      this.cfg.picks = this.own
+      saveConfig(this.cfg)
+      this.own = {}
+      fs.rmSync(file, { force: true })
+      log('picks', 'this folder\'s picks are now the global ones (the settings page)')
+    }
+    this.applyPicks()
+  }
+  // the picks in force: this project's own, else the global ones (else auto)
+  applyPicks() {
+    const valid = (l) => (l === 'orchestrators' ? l : (Array.isArray(l) ? l : []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider]))
+    const has = (v) => v === 'orchestrators' || v.length > 0
+    const of = (k) => [this.own?.[k], this.cfg.picks?.[k]].map(valid).find(has)
+    for (const k of ['orchestrators', 'workers']) of(k) ? (this.cfg[k] = of(k)) : delete this.cfg[k]
+    if (!this.cliSession && !this.cfg.pinned) {
+      const v = of('session')
+      v && v !== 'orchestrators' ? (this.cfg.session = v) : delete this.cfg.session
+      this.folderModels = has(valid(this.own?.session))
+    }
+    this.mode = (this.own?.mode ?? this.cfg.picks?.mode) === 'manual' ? 'manual' : undefined
   }
 
   saveProjectModels() {
     if (TEMP) return // --temp keeps nothing: the choice lasts for this run only
     const file = path.join(this.root, '.heartcode', 'models.json')
-    const strip = (l) => l.map((t) => ({ provider: t.provider, model: t.model }))
-    const keep = { ...(this.cfg.session?.length && !this.cfg.pinned && { session: strip(this.cfg.session) }), ...(this.cfg.orchestrators?.length && { orchestrators: strip(this.cfg.orchestrators) }), ...(this.cfg.workers === 'orchestrators' ? { workers: 'orchestrators' } : this.cfg.workers?.length && { workers: strip(this.cfg.workers) }), ...(this.mode === 'manual' && { mode: 'manual' }) }
-    if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice, not the project's
-    else fs.rmSync(file, { force: true }) // auto and orchestrating: forget the folder's choice
+    const strip = (l) => (l === 'orchestrators' ? l : l.map((t) => ({ provider: t.provider, model: t.model })))
+    const keep = Object.fromEntries(Object.entries(this.own ?? {}).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v?.length)).map(([k, v]) => [k, k === 'mode' ? v : strip(v)]))
+    if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice here, not the project's
+    else fs.rmSync(file, { force: true }) // nothing of its own: the global picks
   }
 
   // Orchestrating (orchestrator.js): interactive does unless /mode manual; a run by a program (-p, an
@@ -333,13 +351,10 @@ class App {
   // The folder's mode and picks again, from .heartcode/models.json (the settings page changed them):
   // at once, or after the task at work
   reloadFolder() {
-    const f = readJson(path.join(this.root, '.heartcode', 'models.json'), {})
-    const valid = (l) => (Array.isArray(l) ? l : []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider])
+    const own = readJson(path.join(this.root, '.heartcode', 'models.json'), null) ?? {}
     const apply = () => {
-      this.mode = f.mode === 'manual' ? 'manual' : undefined
-      for (const k of ['orchestrators', 'workers']) valid(f[k]).length ? (this.cfg[k] = valid(f[k])) : delete this.cfg[k]
-      if (f.workers === 'orchestrators') this.cfg.workers = 'orchestrators'
-      if (!this.cfg.pinned) valid(f.session).length ? (this.cfg.session = valid(f.session)) : delete this.cfg.session
+      this.own = own
+      this.applyPicks()
       this.s = null
       this.ui.render?.()
     }
@@ -391,7 +406,7 @@ class App {
   slot() {
     return this.orchestrating() ? 'orchestrators' : 'session'
   }
-  // The orchestrator's models, best first for planning and long work (agentic), those that call tools and
+  // The orchestrator's models, best first by their score, those that call tools and
   // passed their test; the next takes over when one fails (the rotation). Built at most every few seconds.
   orchestratorModels() {
     const all = this.myModels()
@@ -400,7 +415,7 @@ class App {
     if (picked.length) return picked
     if (this.orchMemo?.cfg === this.cfg && this.orchMemo.n === all.length && Date.now() - this.orchMemo.at < 5000) return this.orchMemo.list.slice()
     const able = all.filter((t) => this.abilities(t).tools && !failedTest(t))
-    const list = able.length ? [...bestFirst(able, 'agentic'), ...all.filter((t) => !able.includes(t))] : all
+    const list = able.length ? [...bestFirst(able), ...all.filter((t) => !able.includes(t))] : all
     this.orchMemo = { cfg: this.cfg, n: all.length, at: Date.now(), list }
     return list.slice()
   }
@@ -504,6 +519,51 @@ class App {
     } finally {
       page.close()
     }
+  }
+
+  // A setting that can be this project's own or every project's (the manage tool, after the user said which):
+  // the mode, the picks (the settings page's Mode & workers), the permission switches
+  applyScoped(name, value, where) {
+    const { cfg, ui } = this
+    const v = value.trim()
+    const global = where === 'global'
+    const at = global ? 'every project' : 'this project'
+    if (name === 'permission_switches') {
+      let sw
+      try {
+        sw = checkSwitches(typeof value === 'string' && v.startsWith('{') ? JSON.parse(v) : fromLists(...v.split(/\s*;\s*/)))
+      } catch (e) {
+        return `error: permission_switches: ${e.message} (like {"web": "ask", "shell": "allow"})`
+      }
+      if (global) (cfg.permissionSwitches = { ...cfg.permissionSwitches, ...sw }), saveConfig(cfg)
+      else writeJson(switchesFile(this.root), { switches: { ...readJson(switchesFile(this.root), {}).switches, ...sw } }), outOfGit(path.dirname(switchesFile(this.root)), 'permissions.json')
+      if (!ui.noUser) ui.overrides = switchesFor(cfg, this.root)
+      return `permission switches (${at}): ${Object.entries(sw).map(([k, x]) => `${k} ${x}`).join(', ')}`
+    }
+    let pick
+    if (name === 'mode') {
+      if (!['orchestrator', 'manual'].includes(v)) return 'error: mode must be orchestrator or manual'
+      pick = v
+    } else if (/^(auto|none|all|)$/i.test(v)) pick = null
+    else if (name === 'workers' && /^orchestrators?$/i.test(v)) pick = 'orchestrators'
+    else {
+      const mine = this.myModels()
+      pick = []
+      for (const spec of v.split(',').map((x) => x.trim()).filter(Boolean)) {
+        const t = mine.find((x) => `${x.provider}/${x.model}` === spec) ?? mine.find((x) => x.model === spec)
+        if (!t) return `error: "${spec}" isn't in the model list (provider/model); manage list kind models shows it`
+        pick.push({ provider: t.provider, model: t.model })
+      }
+    }
+    const slot = name === 'models' ? 'session' : name
+    const picks = global ? (cfg.picks = { ...cfg.picks }) : (this.own ??= {})
+    if (pick === null || (slot === 'mode' && pick === 'orchestrator' && global)) delete picks[slot]
+    else picks[slot] = pick
+    if (global) saveConfig(cfg)
+    else this.saveProjectModels()
+    this.later.push(() => (this.applyPicks(), (this.s = null))) // from the next message: this one goes on as it started
+    log('director', `${name} (${at}) = ${v || 'none'}`)
+    return `${name} for ${at}: ${pick === null ? (slot === 'workers' ? 'none picked' : 'auto') : Array.isArray(pick) ? pick.map((t) => t.model).join(', ') : pick} (from the next message)${global ? '' : '. Every project: the settings page, Mode & workers'}`
   }
 
   applySetting(name, value) {
@@ -1366,7 +1426,8 @@ class App {
     const { cfg } = this
     const orch = slot === 'orchestrators'
     const apply = () => {
-      cfg[slot] = list // the global #1 (cfg.provider/model) stays, so your whole list and the picker are unchanged
+      ;(this.own ??= {})[slot] = list // this project's own pick; the global ones (the settings page) stay
+      this.applyPicks()
       this.saveProjectModels()
       this.s = null
     }
@@ -1377,9 +1438,9 @@ class App {
       : orch
       ? `${c.green('orchestrator')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim(list.length === 1 ? '· for this folder (workers: any of your models)' : '· in this order, the next when one fails (workers: any of your models)')}`
       : list.length === 1 ? `${c.green('using')} ${c.cyan(list[0].model)} ${c.dim('· pinned for this folder')}` : `${c.green(`using ${list.length} models for this folder`)}: ${c.cyan(list.map((t) => t.model).join(', '))}`
-    if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')}`)
+    if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')} ${PROJECT_ONLY}`)
     apply()
-    this.ui.print(msg)
+    this.ui.print(`${msg} ${PROJECT_ONLY}`)
     await this.session()
   }
 
@@ -1388,15 +1449,17 @@ class App {
   async auto(later = false, slot = this.slot()) {
     const { cfg } = this
     const apply = () => {
-      delete cfg[slot]
+      delete (this.own ?? {})[slot]
+      this.applyPicks()
       this.saveProjectModels()
       this.s = null
     }
     const n = this.myModels().length
-    const msg = slot === 'workers' ? `${c.green('workers')} ${c.dim('· none picked: the orchestrator does everything')}` : slot === 'orchestrators' ? `${c.green('orchestrator')} ${c.dim('auto · the best of yours for it, the next when one fails')}` : `${c.green('using')} ${c.dim('auto')} ${c.cyan(`(${n} model${n === 1 ? '' : 's'})`)}`
-    if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')}`)
+    const global = (cfg.picks?.[slot] === 'orchestrators' || cfg.picks?.[slot]?.length) && c.dim(' · your global picks from the settings page again')
+    const msg = global ? `${c.green(slot === 'session' ? 'models' : slot)}${global}` : slot === 'workers' ? `${c.green('workers')} ${c.dim('· none picked: the orchestrator does everything')}` : slot === 'orchestrators' ? `${c.green('orchestrator')} ${c.dim('auto · the best of yours for it, the next when one fails')}` : `${c.green('using')} ${c.dim('auto')} ${c.cyan(`(${n} model${n === 1 ? '' : 's'})`)}`
+    if (later) return this.later.push(apply), this.ui.print(`${msg} ${c.dim('· from the next message')} ${PROJECT_ONLY}`)
     apply()
-    this.ui.print(msg)
+    this.ui.print(`${msg} ${PROJECT_ONLY}`)
     await this.session()
   }
 
@@ -1668,6 +1731,7 @@ function applySettings(apps, cfg, what) {
     if (what === 'provider') app.lists = {} // its list switched on or off, a model added by name
     if (what === 'setting:permissions' && !ui.noUser) ui.setPermission(cfg.permissions) // -p and ACP keep the mode they were given (--permission-mode, the editor's)
     if (what === 'setting:permissionSwitches' && !ui.noUser) ui.overrides = switchesFor(cfg, app.root)
+    if (what === 'setting:picks') app.reloadFolder() // the global picks changed: in force where this project has none of its own
     if (what === 'setting:showThinking' && ui.toggleThinking) ui.toggleThinking(cfg.showThinking === false)
     if (what === 'setting:mouse') ui.setMouse(cfg.mouse !== false)
     if (what === 'setting:statusBar') ui.render?.() // the status bar's layout changed: redraw it now
@@ -2047,12 +2111,12 @@ async function slash(app, line, working = false) {
         return ui.print(`${c.ok('✓')} ${top.level}: ${c.faint('all switches as the level has them')}`)
       }
       const now = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, ui.overrides)
-      const items = SWITCHES.map(([k, d]) => ({ label: d, desc: k === 'outside' ? 'ticked: ask first (never written outside today)' : 'ticked: ask first; not ticked: just do it', key: k, checked: now[k] !== 'allow' && now[k] !== 'no' }))
+      const items = SWITCHES.map(([k, d]) => ({ label: d, desc: 'ticked: ask first; not ticked: just do it', key: k, checked: now[k] !== 'allow' }))
       const got = await ui.pick('Ask before…  (Space ticks, Enter saves)', items, { multi: true })
       if (!got) return
       const ticked = new Set(got.map((x) => x.key))
       const next = {}
-      for (const [k] of SWITCHES) next[k] = k === 'outside' ? (ticked.has(k) ? (now.outside === 'allow' ? 'allow' : 'ask') : 'no') : ticked.has(k) ? 'ask' : 'allow'
+      for (const [k] of SWITCHES) next[k] = ticked.has(k) ? 'ask' : 'allow'
       const where = await ui.pick('Keep it…', [{ label: 'In this project', where: 'project' }, { label: 'Everywhere', where: 'global' }, { label: 'This session only', where: 'session' }])
       if (!where) return
       const base = effective(ui.permission === 'plan' ? (ui.beforePlan ?? 'ask') : ui.permission, {})
@@ -2198,10 +2262,11 @@ async function slash(app, line, working = false) {
       const was = app.orchestrating() ? 'orchestrator' : 'manual'
       const v = await choose(ui, 'mode', args[0], 'How HeartCode works', was)
       if (!v) return ui.print(c.dim('cancelled'))
-      app.mode = v
+      ;(app.own ??= {}).mode = v // this project's own; the global mode is the settings page's
+      app.applyPicks()
       app.saveProjectModels()
       app.s = null // the next message starts in this mode
-      return ui.print(c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message'))
+      return ui.print(`${c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message')} ${PROJECT_ONLY}`)
     }
     case 'effort': {
       const v = await choose(ui, 'effort', args[0], 'Thinking effort', app.cfg.effort ?? 'default')
@@ -2571,7 +2636,7 @@ async function main() {
   const argv = process.argv.slice(2)
   const print = argv.includes('-p') || argv.includes('--print') // headless: an id after --resume is always an id
   // --ask shell,web (the permission switches to ask about) is told from the older --ask (ask about everything) by what follows it
-  for (let i = 0; i < argv.length; i++) if (argv[i] === '--ask' && /^(edit|readonly|shell|web|mcp|outside)([,\s]+(edit|readonly|shell|web|mcp|outside))*$/.test(argv[i + 1] ?? '')) argv[i] = '--ask-for'
+  for (let i = 0; i < argv.length; i++) if (argv[i] === '--ask' && /^(edit|readonly|shell|web|mcp)([,\s]+(edit|readonly|shell|web|mcp))*$/.test(argv[i + 1] ?? '')) argv[i] = '--ask-for'
   for (let i = 0; i < argv.length; i++) if (argv[i] === '-w' || argv[i] === '--worktree') argv[i] = '--worktree=' // a name only as --worktree=name
   // an id: a saved session's, or (headless) shaped like one: HeartCode's (20261028091723-f44o) or a UUID
   const idShaped = (x) => /^\d{14}-[a-z0-9]+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x)

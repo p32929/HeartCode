@@ -2,6 +2,88 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.266 (2026-12-21)
+
+- **"This project or every project?"** When you ask HeartCode to change something that can be either (the mode, the
+  orchestrator's, workers' or manual mode's models, permission switches, a new skill or MCP server), it asks you first,
+  unless your message already said ("for all my projects", "just here"). Global-only settings (providers, theme,
+  logs…) just change. No answer (Esc): nothing is changed.
+- The mode, orchestrator, workers and manual models can now be set by asking (the manage tool), for this project or
+  for every project (the same as the settings page's Mode & workers).
+
+## 0.1.265 (2026-12-21)
+
+- **Everything on the settings page is global.** Mode & workers (the mode, the orchestrator's models, the workers,
+  manual mode's models) was kept in the project's `.heartcode/models.json`, so deleting that folder, or opening
+  another project, lost it. It's now in `config.json` (`picks`), for every project, like the rest of the page.
+- **The terminal's `/mode`, `/select_model` and `/workers` change only the project** they're typed in, and say so
+  ("only this project · every project: /settings → Mode & workers"); they win in that project. The settings page
+  shows when the project it was opened from has its own picks, with **Use these there too**.
+- Picks an older version kept in a folder become the global ones the first time this version runs there.
+
+## 0.1.264 (2026-12-21)
+
+Fixes to 0.1.263's checks, found in a review:
+- **Tests aren't run twice**: one the model ran itself and that passed after its change isn't run again by HeartCode.
+- **The checks run fastest first** (by how long each took in this project before), each until one fails.
+- **Not npm's placeholder** (`"no test specified"`, always failing) **nor a watch script** (it never ends); headless,
+  where nobody can press Esc, a check gets 120 s.
+- **A failure that was there before the change** isn't blamed on it: the same check runs on a copy of the project as
+  it was, and only what's new goes back (all of it old: said, not sent back).
+- **A small change** is at most 2 files and 60 lines (two big rewrites aren't small).
+- **"Never came up" is right more often**: names in the system prompt (the project's root, its map) count as seen, and
+  what a search looks for inside files isn't taken for a file name.
+- **HeartCode's own folder** is protected however its path is written (a link, /private/tmp, Windows' letter case).
+- **"Not there"** means a file, image or page that isn't there, not any "not found" in an error.
+- **A stuck worker**: the orchestrator is asked once per worker, with less to read.
+- **The core-rule reminder** comes each time another quarter of the model's window is used, not every 30 calls.
+
+## 0.1.263 (2026-12-21)
+
+**Faster and more accurate: the AI stops wasting your time.** A run where you typed "what do you see in this"
+took 26 minutes: the system prompt said "you can see images" with no image there, the model made up an image and
+a video file name, and searched the whole disk for it. Fixed at the causes, for any task:
+- **Nothing untrue in the prompts.** "You can see images" is said only beside images you really attached. The
+  prompts were checked one by one: "it isn't there" (after a real look) is an answer, not a failure; "never guess"
+  is said once and says when to stop; a question is answered, not turned into work (unclear: it asks you);
+  "research first" is the orchestrator's call, never a block (no internet: it goes on with what it knows); a
+  repeated error is read before it's searched; "I can't" is sent to the web only when a program is missing.
+- **Going round is caught.** HeartCode's own refusals and searches that find nothing count as finding nothing new
+  (the stuck note at 8); a file name that never came up in your messages or any tool's result gets a note that it may
+  not exist (nothing is refused).
+- **A stuck worker:** the orchestrator decides whether it keeps going or the next model takes the job; with one
+  model it keeps going, told to change its approach. The minute-by-minute watch now works with one model too.
+- **Files anywhere:** the AI reads and writes files outside the project without asking (the "write outside the
+  project" switch and the whole-disk search block are gone); HeartCode's own folder (your keys) stays off limits,
+  and nothing may stop HeartCode.
+- **Checks sized to the change:** HeartCode runs the project's test command itself after a change and tells the
+  model only when it fails; a small change gets only the review (by a cheap, fast model), a feature all the checks
+  (the review by the best-ranked model).
+- **Smaller prompts:** the install rules, the team list and the todo tool's text come when needed, not with every
+  message; a one-line reminder of the core rules every 30 tool calls in long tasks.
+
+## 0.1.262 (2026-12-21)
+
+- **Model scores, categories and levels now work exactly as Nibedita's** (ported from its `internal/rank`):
+  - One category for every kind of job (code, bugfix, review, ui, shell, research, data, writing, other): a
+    model's score is its overall one, from the rankings alone (its own results no longer move it; the
+    orchestrator still tries models proven at a kind of job first). The five categories are gone.
+  - **BenchLM is read as Nibedita reads it**: its overall score as it is (0 to 1, not percentiles; no category
+    lists). A model it has is that score; any other model's mean of the other sources is put on its scale by a
+    least-squares line fitted on the models both know (8 at least, and the line must rise; clamped 0 to 1);
+    a model no source knows is the name guess. The line is fitted over every model your providers list (about
+    0.8 s for 5,500, in the background in slices of 10 ms at most, kept in `~/.heart/rankings/fit.json`); until
+    it is made the others' mean stands and no level is kept for it. BenchLM's older kept copy is fetched again.
+  - **Five levels with Nibedita's names**: Unrated (no ranking knows the model; kept apart), Quick, Everyday,
+    Build, Expert. A boundary belongs to the level above; a model moves only 5 points past one; a free model goes
+    before a close one that is not. The orchestrator's job sizes are the same names (`small`, `medium`, `big`,
+    `hardest` still work), its prompt uses Nibedita's descriptions of each, and a job may start at Expert.
+    Unrated models take Quick's jobs when no Quick model can. `levels.json` is versioned (the old one is ignored).
+  - **Level ranges** on Mode & workers (config `levelRanges`, default 35, 60, 80): three whole numbers 0 to 100
+    in steps of 5, each above the last; a change applies at once, with no model held by the margin; part of that
+    page's Reset to defaults.
+  - Speed lists are left out of every score (there is no keyless speed source; Artificial Analysis needs a key).
+
 ## 0.1.261 (2026-12-21)
 
 - **No workers picked: the orchestrator does everything.** In orchestrator mode with no workers picked, the

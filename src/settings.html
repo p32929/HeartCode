@@ -252,6 +252,7 @@
 
   label.f { display: block; font-size: 12.5px; font-weight: 600; margin: 16px 0 6px; }
   .hint { color: var(--faint); font-size: 12.5px; margin-top: 7px; text-wrap: pretty; }
+  .own-note { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); }
   input[type=text], input[type=password], input[type=number], input[type=search], select, textarea {
     width: 100%; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--input);
     transition: border-color .15s, box-shadow .15s;
@@ -1745,7 +1746,7 @@ const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.ha
 const stepBar = () => {}
 let MODE_STAMP = null // what the Mode page last showed
 // Each page with settings: Reset to defaults, for its own settings only (what's yours, like the model list, stays)
-const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'this folder\'s mode and picks (orchestrator, all models), and helpers', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays)', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
+const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'the mode and picks (orchestrator, all models), helpers and the level ranges', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays)', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
 addEventListener('DOMContentLoaded', () => {
   for (const [part, what] of Object.entries(RESETS)) {
     const head = $('page-' + part)?.querySelector('.head')
@@ -1753,6 +1754,24 @@ addEventListener('DOMContentLoaded', () => {
     head.append(h('button', { type: 'button', className: 'small reset-btn', 'data-no-ic': '', textContent: '↺ Reset to defaults', title: `Back to the defaults: ${what}`, onclick: () => confirm(`Reset ${what} to the defaults?`) && act('/api/reset', { part }, `${what}: back to the defaults`).then(() => ((MODE_STAMP = null), S && drawMine(S))) }))
   }
 })
+// The Mode page's Level ranges: where Everyday, Build and Expert start on a model's score (0 to 100), as Nibedita's
+// Level ranges. Quick is below the first; Unrated is for the models no ranking knows.
+function drawRanges() {
+  const r = S.settings.levelRanges
+  const def = S.settings.levelRangesDefault
+  const same = String(r) === String(def)
+  const save = (next, said) => act('/api/setting', { name: 'levelRanges', value: next }, said)
+  const field = (i, label) => h('label', { className: 'muted', style: 'display:flex;gap:4px;align-items:center' }, label,
+    h('input', { type: 'number', className: 'tries', 'data-name': 'levelRanges', 'aria-label': `${label} starts at`, min: 0, max: 100, step: 5, value: r[i], onchange: (e) => {
+      const next = [0, 1, 2].map((j) => (j === i ? Math.round(Number(e.target.value)) : r[j]))
+      if (!next.every((x, j) => x >= 0 && x <= 100 && x % 5 === 0 && (j === 0 || x > next[j - 1]))) return (e.target.value = r[i]), toast('three whole numbers from 0 to 100, in steps of 5, each above the one before', true)
+      save(next, `levels: Everyday from ${next[0]}, Build from ${next[1]}, Expert from ${next[2]}`)
+    } }))
+  $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
+    h('div', { className: 't' }, h('b', { textContent: 'Level ranges' }), h('span', { textContent: `Each model's score (0 to 100, from the rankings) puts it on a level: Quick below ${r[0]}, Everyday ${r[0]} to ${r[1]}, Build ${r[1]} to ${r[2]}, Expert ${r[2]} and up. Unrated is for the models no ranking knows: they take Quick's jobs when no Quick model can. A job goes to a model of its level; when that fails, the next level up.` })),
+    h('div', { className: 'mt-setc' }, field(0, 'Everyday'), field(1, 'Build'), field(2, 'Expert'),
+      same ? null : h('button', { type: 'button', className: 'small ghost', textContent: `Default (${def.join(', ')})`, onclick: () => save(null, 'levels: the default ranges') }))))
+}
 let MD = null // the Mode page's model switches: what its dialog shows
 function openMD() { $('md-q').value = ''; drawMD(); $('md').showModal(); setTimeout(() => $('md-q').focus(), 0) }
 function drawMD() {
@@ -3450,8 +3469,8 @@ function drawMine(s) {
   } })
   const secsCell = (icon, label, name, about, unit, said) => cell(icon, label, about, num(name, label, said), h('span', { className: 'unit', textContent: unit }))
   const single = order.length < 2 // one model: only the time limits (nothing to switch to, no helpers)
-  // the folder HeartCode was opened in: orchestrator or manual, and who does what there (/mode,
-  // /select_model, /workers); its tabs take a change at once
+  // who does what, for every project (global, like the whole page): orchestrator or manual, the picks; every open
+  // HeartCode takes a change at once, unless its project has its own picks (the terminal's /mode, /select_model, /workers)
   const F = S.folder
   const short = (l) => l.map((t) => `${t.model} (${t.provider})`).join('\n')
   const picks = (key, none, what) => {
@@ -3462,7 +3481,7 @@ function drawMine(s) {
   }
   const orch = F?.mode !== 'manual'
   const folderCells = !F || !order.length ? [] : [
-    cell('toggle', 'Mode', `In ${F.root}.\n\nOrchestrator: one model plans and checks; each job goes to the best of the workers for it, and on to the next when one fails.\nManual: your models answer themselves, in turn.`,
+    cell('toggle', 'Mode', `For every project.\n\nOrchestrator: one model plans and checks; each job goes to the best of the workers for it, and on to the next when one fails.\nManual: your models answer themselves, in turn.`,
       h('select', { onchange: (e) => act('/api/folder', { mode: e.target.value }, `mode: ${e.target.value}`) },
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
@@ -3520,9 +3539,9 @@ function drawMine(s) {
           h('button', { className: 'small', textContent: 'Set up…', title: 'tool calls, thinking, images, streaming and context window: set on all selected at once', onclick: () => openBulk(pickedList) }),
           // who does what in the folder HeartCode was opened in
           ...(S.folder ? (S.folder.mode === 'manual'
-            ? [h('button', { className: 'small', textContent: 'Use these', title: `manual mode in ${S.folder.root}: these answer, in turn`, onclick: () => act('/api/folder', { set: 'session', list: pickedList }, `${pickedList.length} model${pickedList.length === 1 ? '' : 's'} answer in this folder`) })]
-            : [h('button', { className: 'small', textContent: 'Orchestrator', title: `in ${S.folder.root}: these plan and check (in this order; the next takes over when one fails)`, onclick: () => act('/api/folder', { set: 'orchestrators', list: pickedList }, `orchestrator: ${pickedList.map((t) => t.model).join(', ')}`) }),
-               h('button', { className: 'small', textContent: 'Workers', title: `in ${S.folder.root}: only these take the orchestrator's jobs`, onclick: () => act('/api/folder', { set: 'workers', list: pickedList }, `${pickedList.length} worker${pickedList.length === 1 ? '' : 's'} in this folder`) })]) : []),
+            ? [h('button', { className: 'small', textContent: 'Use these', title: 'manual mode, in every project: these answer, in turn', onclick: () => act('/api/folder', { set: 'session', list: pickedList }, `${pickedList.length} model${pickedList.length === 1 ? '' : 's'} answer, in every project`) })]
+            : [h('button', { className: 'small', textContent: 'Orchestrator', title: 'in every project: these plan and check (in this order; the next takes over when one fails)', onclick: () => act('/api/folder', { set: 'orchestrators', list: pickedList }, `orchestrator: ${pickedList.map((t) => t.model).join(', ')}`) }),
+               h('button', { className: 'small', textContent: 'Workers', title: "in every project: only these take the orchestrator's jobs", onclick: () => act('/api/folder', { set: 'workers', list: pickedList }, `${pickedList.length} worker${pickedList.length === 1 ? '' : 's'}, in every project`) })]) : []),
           h('button', { className: 'small', textContent: 'Move to top', title: 'put them at the top of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(true) }),
           h('button', { className: 'small', textContent: 'Move to bottom', title: 'put them at the bottom of the list, in the order shown (the rest keep the order shown)', onclick: () => movePicked(false) }),
           h('button', { className: 'small danger', textContent: 'Remove', onclick: removePicked }),
@@ -3566,12 +3585,16 @@ function drawMine(s) {
   const byLabel = Object.fromEntries([...settings.querySelectorAll('.mt-set, .h-order')].map((c) => [(c.title || '').split('\n')[0], c]))
   const rows = (...names) => names.map((x) => asRow(byLabel[x])).filter(Boolean)
   // the Mode page: built only while it's shown, and only when what it shows changed (a big table of switches)
-  const modeStamp = JSON.stringify([F, order.map(keyOf), orch, S.helpersAuto])
+  const modeStamp = JSON.stringify([F, order.map(keyOf), orch, S.helpersAuto, S.settings.levelRanges])
   if (page() === 'mode' && modeStamp !== MODE_STAMP) {
     MODE_STAMP = modeStamp
     put($('mode-card'), F && order.length
-      ? [h('p', { className: 'sub', textContent: `For ${F.root} (the folder HeartCode was opened in); the terminal's /mode and /workers change the same. Workers take jobs in both modes: the orchestrator's, or #1's side jobs (a screenshot to look at, a review, a part of the plan); HeartCode gives each job to the best of them (tests, rankings, track record).` }), ...rows('Mode', 'Orchestrator', 'Workers', 'Models')]
-      : [h('p', { className: 'sub', textContent: order.length ? 'Open HeartCode in a folder to set its mode and workers here.' : 'Add models first (on Providers: open a provider, tick its models).' })])
+      ? [h('p', { className: 'sub', textContent: "For every project. In the terminal, /mode, /select_model and /workers change only the project they're typed in. Workers take jobs in both modes: the orchestrator's, or #1's side jobs (a screenshot to look at, a review, a part of the plan); HeartCode gives each job to the best of them (tests, rankings, track record)." }),
+         F.own ? h('div', { className: 'own-note' },
+           h('span', { textContent: `${F.root} has its own picks from the terminal (${Object.keys(F.own).map((k) => ({ mode: `mode ${F.own.mode}`, orchestrators: 'orchestrator', workers: 'workers', session: 'models' })[k]).join(', ')}): there they win over these.` }),
+           h('button', { className: 'small', textContent: 'Use these there too', onclick: () => act('/api/folder/use-global', {}, `${F.root}: the picks here now`) })) : null,
+         ...rows('Mode', 'Orchestrator', 'Workers', 'Models')]
+      : [h('p', { className: 'sub', textContent: 'Add models first (on Providers: open a provider, tick its models).' })])
     // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
     if (F && order.length) {
       const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
@@ -3585,6 +3608,7 @@ function drawMine(s) {
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
       if ($('md').open) drawMD()
     }
+    drawRanges() // not on the page's own condition: the levels are the same in every folder
   }
   $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: manual & workers'
   $('nav-mode').textContent = 'Mode & workers'
@@ -3642,12 +3666,10 @@ const sidewaysSeen = new ResizeObserver((seen) => seen.forEach((e) => sideways(e
 const yes = (v) => h('span', { className: (v ? 'yes' : 'no') + ' mid', textContent: v ? '✓' : '–' })
 // its score and place in LMArena's ranking of that skill (#1 is the best of all models there); the top tenth stands out
 const RANK_OF = { coding: 'coding', web: 'web apps (WebDev)', vision: 'vision' }
-// a model's score (0 to 100) and level per category, from all the ranking sources (a tooltip)
-const CAT_NAMES = { coding: 'coding', webui: 'web & UI', agentic: 'agentic', research: 'research', writing: 'writing' }
 // what it has proven at, per kind of job (the orchestrator routes by it first): kind how well% (results)
 const strengthsTip = (t) => ((e) => (e.length ? `\nStrengths from its results: ${e.map(([k, [n, pct]]) => `${k} ${pct}% (${n})`).join(' · ')}` : ''))(Object.entries(t.record?.kinds ?? {}).sort((a, b) => b[1][1] - a[1][1]))
 const strongAt = (t) => Object.entries(t.record?.kinds ?? {}).filter(([, [n, pct]]) => n >= 3 && pct >= 80).sort((a, b) => b[1][1] - a[1][1]).slice(0, 2).map(([k]) => k)
-const scoreTip = (t) => (t.scores ? `\nScores: ${Object.entries(t.scores.cats).map(([c, [pts, lv]]) => `${CAT_NAMES[c]} ${pts} (${lv})`).join(' · ')}\nRanked by: ${Object.keys(t.scores.src).join(', ') || 'no source, guessed from its name'}${t.scores.free ? ' · free' : ''}` : '')
+const scoreTip = (t) => (t.scores ? `\nScore: ${t.scores.points} (${t.scores.level})\nRanked by: ${Object.keys(t.scores.src).join(', ') || 'no source, guessed from its name'}${t.scores.free ? ' · free' : ''}` : '')
 // how each ranking source went, one line each (a tooltip)
 const sourceTip = () => (S.rankings?.sources ? '\n\n' + S.rankings.sources.map((x) => `${x.title}: ${x.ok ? `${x.entries} models, ${x.at ? new Date(x.at).toLocaleDateString() : '?'}` : 'none'}${x.err ? ` (${x.err})` : ''}`).join('\n') : '')
 const rankCell = (t, k) => {
@@ -3834,7 +3856,7 @@ function openDetails(key) {
     kv('LMArena ranks', ['coding', 'web', 'vision'].map((k) => (t.ranks?.[k] ? `${k === 'web' ? 'web apps' : k} #${t.ranks[k].rank}` : null)).filter(Boolean).join(' · ') || 'not ranked'),
     kv('Track record', t.record ? `${t.record.done} done · ${t.record.failed} failed${t.record.poor ? ' (failing most of its work)' : ''}` : 'no real work yet'),
     strongAt(t).length ? kv('Strong at', strongAt(t).join(', ')) : null,
-    F ? kv('In this folder', role ?? 'not picked', 'Mode & workers') : null,
+    F ? kv('Picked as', role ?? 'not picked', 'Mode & workers') : null,
     kv('What it can do comes from', !t.tested ? 'looking it up…' : t.tested.source === 'assumed' ? 'a guess (models.dev doesn\'t know it)' : Object.keys(t.tested.set ?? {}).length ? 'you (edited)' : 'models.dev'),
     h('div', { className: 'acts', style: 'margin-top:12px' },
       h('button', { className: 'small', textContent: 'Test', onclick: click('.row-test') }),
@@ -3876,14 +3898,13 @@ function choices(id, list, cur, name) {
     colors ? h('div', { className: 'swatch' }, colors.map((c) => h('i', { style: `background:${c}` }))) : null,
     h('b', { textContent: title }), h('span', { textContent: desc }))))
 }
-const SWITCH_VALUES = { outside: [['no', 'never'], ['ask', 'ask'], ['allow', 'allow']] }
 function drawSwitches(s) {
   const level = s.choices.levels[s.settings.permissions] ?? s.choices.levels.ask
   const mine = s.settings.permissionSwitches ?? {}
   put($('g-switches'), s.choices.switches.map(([k, title]) => h('label', { className: 'sw-row' },
     h('span', { textContent: title }),
     h('select', { 'aria-label': title, onchange: (e) => act('/api/setting', { name: 'permissionSwitches', value: { ...mine, [k]: e.target.value } }, `${title}: ${e.target.value}`) },
-      (SWITCH_VALUES[k] ?? [['allow', 'allow'], ['ask', 'ask']]).map(([v, t]) => h('option', { value: v, selected: (mine[k] ?? level[k]) === v, textContent: t }))))),
+      [['allow', 'allow'], ['ask', 'ask']].map(([v, t]) => h('option', { value: v, selected: (mine[k] ?? level[k]) === v, textContent: t }))))),
     Object.keys(mine).length ? h('button', { type: 'button', className: 'small ghost', textContent: "The level's own", onclick: () => act('/api/setting', { name: 'permissionSwitches', value: {} }, "permissions: the level's own") }) : null)
 }
 function drawGeneral(s) {

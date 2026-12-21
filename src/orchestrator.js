@@ -1,15 +1,15 @@
 // The orchestrator (interactive mode, and -p with --orchestrate): one model plans, looks things up and
 // checks the work; every change, command and check is a job for a worker model. A job has a kind of work
-// and a size; HeartCode picks the model for it from your list, by the rankings (rankings.js: each
-// category's points and level) and the track record, as Nibedita's ladder does:
+// and a level (Quick, Everyday, Build, Expert: as Nibedita's ladder names them); HeartCode picks the model for it from
+// your list, by the rankings (rankings.js: each model's points and level) and the track record, as Nibedita's ladder does:
 //   the best model at that level → it fails: the next two of the level at once (each in a copy of the
 //   project, after asking) → both fail: the best one level up → … → the top fails too: stopped, with
 //   what each model ran into, for the orchestrator to tell you.
 // A model that's rate-limited, down or out of credit is no failure: the next of the level takes the
-// job, and that model is left out for a while. A coding job waits for a research job first.
+// job, and that model is left out for a while. Research is the orchestrator's call, never a block.
 import fs from 'node:fs'
 import path from 'node:path'
-import { bestFirst, levelOf, categoryScore, freeOf } from './rankings.js'
+import { bestFirst, levelOf, categoryScore, freeOf, LEVELS, CATEGORY } from './rankings.js'
 import { c, modelName } from './ui.js'
 import { record, failedTest, unreliable, byStrength } from './record.js'
 import { copyProject, listFilesAsync, askUser, failed, asPurpose } from './tools.js'
@@ -18,9 +18,12 @@ import { progressOf } from './agent.js'
 import { prompt } from './prompts.js'
 import { log } from './log.js'
 
-// kind of work → the category its model is ranked by
-export const WORK = { code: 'coding', bugfix: 'coding', review: 'coding', ui: 'webui', shell: 'agentic', research: 'research', data: 'research', other: 'research', writing: 'writing' }
-export const SIZES = ['small', 'medium', 'big', 'hardest']
+// every kind of work: one ladder for all (Nibedita's one category), each model ranked by its overall score
+export const WORK = Object.fromEntries(['code', 'bugfix', 'review', 'ui', 'shell', 'research', 'data', 'writing', 'other'].map((k) => [k, CATEGORY]))
+// a job's levels, lowest first (Unrated models, which no ranking knows, serve Quick's jobs only when no Quick model can take one)
+export const SIZES = LEVELS.slice(1)
+// the levels' old names (a job asked with one, or a transcript with it): the level now
+const OLD_SIZES = { small: 'Quick', medium: 'Everyday', big: 'Build', hardest: 'Expert' }
 const CODING = new Set(['code', 'bugfix', 'ui'])
 // what the orchestrator doesn't do itself: workers do (it reads, searches, plans, asks and checks)
 export const ORCHESTRATOR_DENY = ['write_file', 'edit_file', 'apply_patch', 'run_command', 'background', 'mcp']
@@ -41,11 +44,11 @@ const unavailable = (e) => e?.status === 429 || e?.status === 402 || e?.status =
 // The models that can take a job: tool calls (and sight, for images); per level, best first (free first
 // when nearly as good).
 const weakOf = (m) => out.get(key(m)) > Date.now() || failedTest(m) || unreliable(m)
-export function ladder(pool, category, images = false, kind = null) {
+export function ladder(pool, images = false, kind = null) {
   const able = pool.filter((m) => m.tools !== false && (!images || m.images))
-  const by = Object.fromEntries(SIZES.map((l) => [l, []]))
-  for (const m of able) by[levelOf(m, category)].push(m)
-  for (const l of SIZES) by[l] = byStrength(bestFirst(by[l], category), kind) // by its own results in this kind of job first, then by rank
+  const by = Object.fromEntries(LEVELS.map((l) => [l, []]))
+  for (const m of able) by[levelOf(m)].push(m)
+  for (const l of LEVELS) by[l] = byStrength(bestFirst(by[l]), kind) // by its own results in this kind of job first, then by rank
   return by
 }
 
@@ -57,15 +60,16 @@ function next(job, pool) {
 }
 // (one that's left out, failed a test or fails most of its work only comes after all the others: later, never out)
 function pick(job, pool) {
-  const lad = ladder(pool, job.category, job.images, job.kind)
-  const fresh = (l) => lad[l].filter((m) => !job.tried.has(key(m)))
+  const lad = ladder(pool, job.images, job.kind)
+  const untried = (l) => lad[l].filter((m) => !job.tried.has(key(m)))
+  const fresh = (l) => (l === 'Quick' && !untried(l).length ? untried('Unrated') : untried(l)) // Unrated: Quick's jobs, only when no Quick model can take one
   while (job.level < SIZES.length) {
     const at = fresh(SIZES[job.level])
     if (at.length) return job.stage === 'pair' ? at.slice(0, 2) : at.slice(0, 1)
     ;[job.level, job.stage] = [job.level + 1, 'single'] // an empty level (or all tried): the one above
   }
-  const rest = SIZES.flatMap(fresh)
-  return bestFirst(rest, job.category).slice(0, 1)
+  const rest = LEVELS.flatMap(untried)
+  return bestFirst(rest).slice(0, 1)
 }
 
 // What a copy changed, brought into the project (each file kept for /rewind first)
@@ -102,8 +106,7 @@ async function bringBack(s, dir) {
 
 // The card in the conversation, the live line above the input (ui.jobs) and the dialog (Alt+O) read a
 // job's record: its tries (model, why it was picked, how it ended), steps, tokens, cost, files, the watch's notes.
-const WORDS = { coding: 'coding', webui: 'web UI', agentic: 'long work with tools', research: 'research', writing: 'writing' }
-const whyOf = (m, job, lead = 'best') => `${lead} for ${WORDS[job.category]} at ${SIZES[Math.min(job.level, 3)]} (${Math.round(categoryScore(m, job.category) * 100)})${freeOf(m.provider, m.model) ? ', free' : ''}`
+const whyOf = (m, job, lead = 'best') => `${lead} at ${SIZES[Math.min(job.level, 3)]} (${Math.round(categoryScore(m) * 100)}, ${levelOf(m)})${freeOf(m.provider, m.model) ? ', free' : ''}`
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 export function jobNumbers(job, end = false) {
@@ -130,7 +133,8 @@ async function attempt(s, job, m, signal, id, root) {
     job.model = m.model
     job.provider = m.provider
     job.self = Boolean(m.self) // the orchestrator doing the job itself
-    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, worker: { provider: m.provider, model: m.model }, root, job, onHelper: (h) => (watch.helper = h) }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
+    const onHelper = (h) => ((watch.helper = h), (h.decideStuck = (why, done) => askDirector(s, job, m, why, done, signal)))
+    const answer = await s.subagent({ prompt: job.carry ? `${job.prompt}\n\n${job.carry}` : job.prompt, model: name(m), description: label, images: job.imagesGiven, only: true, worker: { provider: m.provider, model: m.model }, root, job, onHelper }, signal ? AbortSignal.any([signal, own.signal]) : own.signal, id)
     if (root === s.root) for (const f of watch.helper?.changed ?? []) if (!job.files.includes(f)) job.files.push(f)
     const bad = !String(answer ?? '').trim() ? 'no reply' : failed(answer) ? clip(answer.replace(/^error: /, ''), 200) : answer.includes(prompt('agent/no-final-answer', { model: m.model }).split('.')[0]) ? 'it stopped without a final answer' : resultBlock(answer)?.failed ? 'its result says it failed' : null
     return bad ? { m, why: bad } : { m, answer }
@@ -143,6 +147,24 @@ async function attempt(s, job, m, signal, id, root) {
   } finally {
     clearInterval(tick)
   }
+}
+
+// A worker looks stuck: the orchestrator's model decides, in a short request of its own, whether it keeps
+// going or stops (the job then runs again on the next model, going on from what was done). With no other
+// model to take the job, it keeps going (told again to change its approach). true: keep going.
+export async function askDirector(s, job, m, why, done, signal) {
+  const others = next({ ...job, tried: new Set([...job.tried, key(m)]) }, s.orchestrator.pool()).filter((x) => key(x) !== key(m))
+  if (others.length && (job.keptOn ??= new Set()).has(key(m))) return false // asked once already for this worker: stuck again, the next model takes it
+  if (!others.length) {
+    note(s, job, `${m.model} looks stuck (${clip(why, 80)}); no other model: told to change its approach`)
+    return true
+  }
+  const said = (await asPurpose(s.client, 'director', () => s.client.chat({ messages: [{ role: 'user', content: prompt('agent/director-stuck', { task: clip(job.prompt, 1500), why, done: String(done ?? '').slice(-1500), next: others[0].model }) }] }, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000), once: true }))).content.trim()
+  const keep = /^\W*keep\b/i.test(said)
+  if (keep) job.keptOn.add(key(m))
+  log('orchestrator', `job #${job.n}: ${m.model} stuck (${why}); the orchestrator says ${keep ? 'keep going' : 'stop and run it again'}`, said)
+  note(s, job, `${m.model} looks stuck (${clip(why, 80)}): the orchestrator says ${keep ? 'keep going' : `stop, ${others[0].model} takes it`}`)
+  return keep
 }
 
 const note = (s, job, text) => {
@@ -171,9 +193,9 @@ async function look(s, job, m, w, own) {
     note(s, job, `${m.model} quiet for ${Math.round(WARN_MS / 60_000) || `${WARN_MS / 1000} s`}${WARN_MS >= 60_000 ? ' minutes' : ''}: nudged`)
   }
   if (w.busy || Date.now() - w.at < CHECK_MS || w.seen === w.checked) return
-  // a cheap model (the best of the lowest research level that isn't this one) reads what it did
-  const checker = Object.values(ladder(s.orchestrator.pool(), 'research')).flat().find((x) => key(x) !== key(m))
-  if (!checker) return
+  // a cheap model (the best of the lowest level by score, Quick, that isn't this one; Unrated aside) reads what it did
+  const lad = ladder(s.orchestrator.pool())
+  const checker = SIZES.flatMap((l) => lad[l]).find((x) => key(x) !== key(m)) ?? m // no other model: the same one judges, in a fresh short request
   ;[w.busy, w.at, w.checked] = [true, Date.now(), w.seen]
   try {
     const { client } = await s.engineFor(checker)
@@ -198,8 +220,9 @@ async function look(s, job, m, w, own) {
 export async function runJob(s, args, signal, id) {
   const kind = String(args.kind ?? '').trim().toLowerCase()
   if (!WORK[kind]) return `error: "kind" is one of ${Object.keys(WORK).join(', ')}`
-  const asked = String(args.size ?? '').trim().toLowerCase()
-  if (!SIZES.includes(asked)) return `error: "size" is one of ${SIZES.join(', ')}`
+  const given = String(args.size ?? '').trim().toLowerCase()
+  const asked = SIZES.find((l) => l.toLowerCase() === given) ?? OLD_SIZES[given]
+  if (!asked) return `error: "size" is one of ${SIZES.join(', ')}`
   const jobs = (s.jobs ??= [])
   let job
   if (args.retry_of !== undefined && args.retry_of !== null && args.retry_of !== '') {
@@ -216,10 +239,7 @@ export async function runJob(s, args, signal, id) {
   } else {
     const task = String(args.prompt ?? '').trim()
     if (!task) return 'error: give the job in "prompt": everything the worker needs (it sees nothing of this conversation)'
-    // research first: a coding job waits until a research job did its part in this message
-    if (CODING.has(kind) && s.researchedTurn !== s.chat.turns.length) return prompt('agent/research-first')
-    // a new job starts at most at "big": "hardest" is for what failed below it
-    job = { n: jobs.length + 1, kind, size: asked, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: Math.min(SIZES.indexOf(asked), 2), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '', turn: s.chat.turns.length, started: Date.now(), steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' }
+    job = { n: jobs.length + 1, kind, size: asked, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: SIZES.indexOf(asked), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '', turn: s.chat.turns.length, started: Date.now(), steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' }
     jobs.push(job)
   }
   s.ui.jobs?.set(job.n, job) // the live line above the input while it works
@@ -303,5 +323,7 @@ export async function runJob(s, args, signal, id) {
   job.ended = Date.now()
   say(s, `${c.err(`✗ Job #${job.n} stopped`)} ${c.faint(`· every model that could take it failed · ${jobNumbers(job, true)}`)}`)
   event(s, { subtype: 'job_end', job: job.n, ok: false, secs: Math.round((job.ended - job.started) / 1000), steps: job.steps, tokens: job.tok, cost: job.priced ? job.cost : null, files: job.files, tries: job.tries.map((t) => ({ model: t.model, why: t.why })) })
-  return prompt('agent/job-stopped', { n: job.n, kind: job.kind, tries: job.tries.map((t) => `- ${t.model}: ${t.why}`).join('\n') || '- (no model of yours can take this job: none calls tools, or all are left out for now)' })
+  // research is the orchestrator's call (a hint, never a block): said when a coding job failed with none done this message
+  const hint = CODING.has(job.kind) && s.researchedTurn !== s.chat.turns.length ? `\n${prompt('agent/research-first')}` : ''
+  return prompt('agent/job-stopped', { n: job.n, kind: job.kind, tries: job.tries.map((t) => `- ${t.model}: ${t.why}`).join('\n') || '- (no model of yours can take this job: none calls tools, or all are left out for now)' }) + hint
 }

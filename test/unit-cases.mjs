@@ -367,7 +367,8 @@ test('permission switches: the levels are presets of today\'s behavior; a switch
   assert.deepEqual(['edit', 'command', 'readcmd', 'read', 'mcp'].map((k) => asks('ask', {}, k)), [true, true, true, true, true])
   assert.equal(asks('all', {}, 'setup'), false)
   assert.equal(asks('commands', {}, 'setup'), true)
-  assert.equal(effective('all').outside, 'no') // nothing outside the project is written, as before
+  assert.equal(effective('all').outside, undefined) // no "outside" switch: a file anywhere is an edit
+  assert.equal(asks('ask', { outside: 'no' }, 'outside'), true) // an old saved one is ignored; outside asks as an edit does
   // a switch flipped
   assert.equal(asks('all', { web: 'ask' }, 'read'), true)
   assert.equal(asks('all', { web: 'ask' }, 'command'), false)
@@ -376,27 +377,28 @@ test('permission switches: the levels are presets of today\'s behavior; a switch
   assert.deepEqual(fromLists('edit,web', 'shell'), { edit: 'allow', web: 'allow', shell: 'ask' })
   assert.throws(() => fromLists('nothing', ''), /no permission switch/)
   assert.throws(() => checkSwitches({ web: 'maybe' }), /allow or ask/)
-  assert.deepEqual(checkSwitches({ outside: 'no', edit: 'ask' }), { outside: 'no', edit: 'ask' })
+  assert.deepEqual(checkSwitches({ outside: 'no', edit: 'ask' }), { edit: 'ask' }) // the old outside switch is dropped
 })
 
-test('write outside the project: refused as before, until the switch says ask or allow; plan mode still blocks edits', async () => {
+test('files anywhere: read and written outside the project without asking; HeartCode\'s own folder never; plan mode still blocks edits', async () => {
   const { runTool } = await import('../src/tools.js')
+  const { HOME } = await import('../src/config.js')
   const dir = project()
   const other = project()
   const target = path.join(other, 'out.txt')
   const asked = []
   const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm(q, kind) { asked.push(kind); return true } }
   const s = { workflow: true, root: dir, ui, chat: { id: 'c', turns: [] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true }
-  assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /outside the project/)
-  assert.ok(!fs.existsSync(target))
-  ui.overrides = { outside: 'ask' }
   assert.match(await runTool('write_file', { path: target, content: 'x' }, s), /out\.txt/)
   assert.equal(fs.readFileSync(target, 'utf8'), 'x')
-  assert.ok(asked.includes('outside'))
-  ui.overrides = { outside: 'allow', edit: 'allow' }
-  const target2 = path.join(other, 'two.txt')
-  await runTool('write_file', { path: target2, content: 'y' }, s)
-  assert.equal(fs.readFileSync(target2, 'utf8'), 'y')
+  assert.ok(!asked.includes('outside'), 'no separate question for a place outside the project: it is an edit like any')
+  assert.match(await runTool('read_file', { path: target }, s), /1\| x/)
+  assert.match(await runTool('list_files', { path: other }, s), /out\.txt/)
+  fs.mkdirSync(HOME, { recursive: true })
+  fs.writeFileSync(path.join(HOME, 'secret.json'), '{}')
+  assert.match(await runTool('read_file', { path: path.join(HOME, 'secret.json') }, s), /HeartCode's own folder/)
+  assert.match(await runTool('write_file', { path: path.join(HOME, 'x.txt'), content: 'x' }, s), /HeartCode's own folder/)
+  assert.ok(!fs.existsSync(path.join(HOME, 'x.txt')))
   ui.permission = 'plan'
   const target3 = path.join(dir, 'plan.txt')
   assert.match(await runTool('write_file', { path: target3, content: 'z' }, s), /plan mode/i)
@@ -414,10 +416,12 @@ test('the system prompt says when the model\'s training data ends (models.dev) a
   const s = { workflow: true, root: project(), strat: {}, ui: {}, client: { provider: 'prov', baseUrl: '', model: 'm-1' } }
   const text = systemParts(s)[0][1]
   assert.match(text, /training data ends around 2024-06/)
-  assert.match(text, /you look up, never recall/)
+  assert.match(text, /look them up when they matter/)
+  assert.doesNotMatch(text, /You can see images/) // said only beside an image that's really there
+  assert.doesNotMatch(text, /Stay inside it/)
   s.client.model = 'unknown-model'
   assert.doesNotMatch(systemParts(s)[0][1], /training data ends/) // not listed: no date, the rule stays
-  assert.match(systemParts(s)[0][1], /you look up, never recall/)
+  assert.match(systemParts(s)[0][1], /look them up when they matter/)
 })
 
 test('docs for the installed version: packages found in code, the version from the lock file or manifest, local docs with the changes since the cutoff first, saved once', async () => {
@@ -473,7 +477,8 @@ test('the same error twice: found by its message (paths, line numbers and counts
   assert.equal(run('exit code 1\n/a/x.js:3:1: SyntaxError: bad token'), '') // once: nothing yet
   const second = run('exit code 1\n/b/y.js:40:9: SyntaxError: bad token') // other file and line, the same error
   assert.match(second, /came back: "SyntaxError: bad token"/)
-  assert.match(second, /web_search that exact message in quotes/)
+  assert.match(second, /Read it before the next try/) // read first; the web only when it isn't understood
+  assert.match(second, /web_search the exact message in quotes/)
   assert.doesNotMatch(run('exit code 1\n/b/y.js:41:9: SyntaxError: bad token'), /came back/) // said once
   assert.doesNotMatch(run('exit code 1\nError: something else'), /came back/) // a different error
   assert.equal(g.after('run_command', { command: 'x' }, 'ok\n'), '') // a command that worked
@@ -500,11 +505,11 @@ test('stuck: the same error 3 times, an edit going back and forth, or 8 calls fi
   assert.match(h.after('read_file', { path: 'x' }, 'error: nope'), /look stuck/)
 })
 
-test('the code guide tells to find a working example for a new library, and to try an uncertain call in a scratch folder first', async () => {
+test('the code guide tells to copy from a working example for a new library (no Unix-only scratch-folder detour)', async () => {
   const { prompt } = await import('../src/prompts.js')
   const guide = prompt('agent/guide-code', { memory: false, noUser: false })
-  assert.match(guide, /find a working example before you write against it/)
-  assert.match(guide, /scratch file in a temp folder outside the project/)
+  assert.match(guide, /copy from a working example/)
+  assert.doesNotMatch(guide, /mktemp/)
 })
 
 test('a step this model can not do goes to the best-ranked of your models that can: images, audio, making images, thinking, a huge text; who did it is shown', async () => {
@@ -562,8 +567,9 @@ test('a step this model can not do goes to the best-ranked of your models that c
   assert.deepEqual(seen.at(-1).modalities, ['image', 'text'])
   assert.equal(fs.readFileSync(path.join(root, 'art', 'dot.png')).toString(), 'fake png bytes')
   assert.match(await s.handOff({ ability: 'image-making', prompt: 'again', save_as: 'art/dot.png' }, null), /exists already/)
-  // a file outside the project isn't sent; an ability it has itself isn't handed off
-  assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x', files: ['/etc/hosts'] }, null).catch((e) => `error: ${e.message}`), /outside the project/)
+  // a file in HeartCode's own folder isn't sent; an ability it has itself isn't handed off
+  const { HOME } = await import('../src/config.js')
+  assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x', files: [path.join(HOME, 'config.json')] }, null).catch((e) => `error: ${e.message}`), /HeartCode's own folder/)
   s.strat.thinking = true
   assert.match(await s.handOff({ ability: 'reasoning', prompt: 'x' }, null), /you can do this yourself/)
   assert.match(await s.handOff({ ability: 'telepathy', prompt: 'x' }, null), /no ability "telepathy"/)
@@ -593,20 +599,23 @@ test('models.dev: hearing audio and making images are read from a model\'s modal
   assert.equal(limitsOf('prov', '', 'draws-1').audio, false)
 })
 
-test('installing what a task needs: the system prompt says which installers this machine has, uv for Python, the project\'s own Node manager; not under a program\'s own instructions', async () => {
-  const { systemParts } = await import('../src/agent.js')
-  const mk = (files, extra = {}) => ({ workflow: true, root: project(files), strat: {}, ui: {}, client: {}, ...extra })
+test('installing what a task needs: one line in the system prompt (uv, the project\'s own Node manager); the whole rules (this machine\'s installers, this OS) with the first result that shows an install is near, once', async () => {
+  const { systemParts, installFor } = await import('../src/agent.js')
+  const mk = (files, extra = {}) => ({ workflow: true, root: project(files), strat: {}, ui: {}, client: {}, chat: { sentNotes: [] }, ...extra })
   const part = (s) => systemParts(s).find(([n]) => n === 'installing')?.[1]
-  const text = part(mk({ 'pnpm-lock.yaml': '' }))
-  assert.match(text, /Installers found here: [a-z0-9, ]*npm/) // npm is what runs these tests
-  assert.match(text, /uv, never a bare pip into the system Python/)
-  assert.match(text, /Node: the project's own manager \(pnpm\)/)
-  assert.match(part(mk({ 'yarn.lock': '' })), /\(yarn\)/)
-  assert.match(part(mk({})), /Node: the project's own manager, not another/) // no lock file: no name
-  assert.match(text, process.platform === 'darwin' ? /macOS: brew/ : process.platform === 'linux' ? /Linux: the distro/ : /Windows: winget/)
-  assert.doesNotMatch(text, process.platform === 'darwin' ? /Windows: winget/ : /macOS: brew/) // only this OS's line
+  const s = mk({ 'pnpm-lock.yaml': '' })
+  assert.match(part(s), /uv \(never a bare pip\)/)
+  assert.match(part(s), /own manager \(pnpm\)/)
+  assert.doesNotMatch(part(s), /Installers found here/) // the whole rules aren't in every message
+  assert.equal(installFor(s, 'read_file', { path: 'a' }, '1|x'), '') // nothing near an install
+  const rules = installFor(s, 'find_command', { names: ['ffmpeg'] }, 'ffmpeg: not installed')
+  assert.match(rules, /Installers found here: [a-z0-9, ]*npm/) // npm is what runs these tests
+  assert.match(rules, /uv, never a bare pip into the system Python/)
+  assert.match(rules, process.platform === 'darwin' ? /macOS: brew/ : process.platform === 'linux' ? /Linux: the distro/ : /Windows: winget/)
+  assert.equal(installFor(s, 'run_command', { command: 'pip install x' }, 'exit code 0'), '') // once a conversation
+  assert.match(installFor(mk({}), 'run_command', { command: 'ffmpeg -i a' }, 'exit code 127\nsh: ffmpeg: command not found'), /Installers found here/)
   assert.equal(part(mk({}, { appendSystem: 'You are a bot' })), undefined)
-  assert.match(part(mk({}, { memory: { tagSummary: () => '' } })), /Note each install in memory/)
+  assert.equal(installFor(mk({}, { appendSystem: 'You are a bot' }), 'find_command', {}, 'x: not installed'), '')
 })
 
 test('the browser tool: a real headless Chrome (no packages) opens a project page, reads it, types, clicks, waits, shows console errors, takes a screenshot, and is gone after', async (t) => {
@@ -792,7 +801,7 @@ test('before "done": a plan of 4+ steps with criteria is checked once; cleanup l
   assert.equal(await notDone(s, null, false, 'done'), null)
 })
 
-test('the reviewer: a different family, cheap and fast first; small changes aren\'t reviewed; one started early is used', async () => {
+test('the reviewer: a different family; for a small change cheap and fast, for more the best-ranked; tiny changes aren\'t reviewed; one started early is used', async () => {
   const { reviewersOf, review, startReview } = await import('../src/agent.js')
   const team = [
     { provider: 'a', model: 'claude-big', price: { input: 15, output: 75 }, ms: 3000 },
@@ -806,7 +815,11 @@ test('the reviewer: a different family, cheap and fast first; small changes aren
   assert.deepEqual(order, ['gpt-free', 'gemini-flash', 'claude-worker']) // not claude (the worker's family) first; free before paid; this model last
   team[2].jobs = ['code']
   team.push({ provider: 'f', model: 'llama-x', tools: false })
-  assert.equal(reviewersOf(s)[0].model, 'gpt-free') // ticked for Code & logic comes first; one without tool calls never
+  assert.equal(reviewersOf(s)[0].model, 'gpt-free') // a small change: the cheapest, fastest of another family; one without tool calls never
+  const big = reviewersOf({ ...s, changed: new Set(['a', 'b', 'c']) }) // more than a small change: the best-ranked
+  assert.equal(big.length, 3)
+  assert.equal(big.at(-1).model, 'claude-worker')
+  assert.ok(!big.some((t) => t.model === 'llama-x'))
   // a small change: no review at all; a big one: the early reviewer's answer is used and no second request is made
   const dir = project({ 'a.js': 'x\n' })
   const asked = []
@@ -923,13 +936,13 @@ test('each model\'s strengths from its own results, per kind of job: the orchest
   const a = { provider: 'sa', model: 'alpha-ui' }
   const b = { provider: 'sb', model: 'beta-ui' }
   const d = { provider: 'sc', model: 'delta-ui' }
-  for (let i = 0; i < 4; i++) record(b, 'done', 'webui', 'ui') // b: right every time at ui
-  for (let i = 0; i < 4; i++) record(d, 'failed', 'webui', 'ui') // d: wrong every time
-  record(a, 'done', 'webui', 'ui') // a: one result: too few to count
+  for (let i = 0; i < 4; i++) record(b, 'done', 'all', 'ui') // b: right every time at ui
+  for (let i = 0; i < 4; i++) record(d, 'failed', 'all', 'ui') // d: wrong every time
+  record(a, 'done', 'all', 'ui') // a: one result: too few to count
   assert.ok(strengthOf(b, 'ui').score > 0.9 && strengthOf(d, 'ui').score === 0 && strengthOf(b, 'bugfix') === null)
   assert.deepEqual(byStrength([a, d, b], 'ui').map((m) => m.provider), ['sb', 'sa', 'sc']) // proven, unknown, bad
   assert.deepEqual(byStrength([a, d, b], 'bugfix').map((m) => m.provider), ['sa', 'sd'.replace('sd', 'sc'), 'sb']) // nothing proven for another kind: the order given
-  const lad = ladder([a, d, b].map((m) => ({ ...m, tools: true })), 'webui', false, 'ui')
+  const lad = ladder([a, d, b].map((m) => ({ ...m, tools: true })), false, 'ui')
   const first = Object.values(lad).find((l) => l.length > 1) ?? Object.values(lad).flat()
   assert.ok(first.findIndex((m) => m.provider === 'sb') < first.findIndex((m) => m.provider === 'sc') || !first.some((m) => m.provider === 'sc'))
 })
@@ -1112,13 +1125,15 @@ test('"I can\'t" in an answer: found in several phrasings and languages; sent ba
   const { saysCant, notDone } = await import('../src/agent.js')
   for (const t of ["I can't control desktop apps.", 'I am unable to open that file type.', "I don't have a tool for that.", 'Sorry, I cannot do this', 'No puedo hacerlo', 'Je ne peux pas faire ça', 'Ich kann das nicht', '我无法完成', 'できません', 'Не могу этого сделать']) assert.ok(saysCant(t), t)
   for (const t of ['Done: note.docx is made.', "I can see the error in line 3.", '', undefined]) assert.ok(!saysCant(t), String(t))
+  // the thing itself isn't there: an answer, not a missing tool (no web search for it)
+  for (const t of ["I can't describe the image: no image was attached.", "I can't open video.mp4: it doesn't exist.", "I couldn't find report.pdf anywhere, so I can't summarise it."]) assert.ok(!saysCant(t), t)
   const s = { root: process.cwd(), isSub: false, ui: { permission: 'all', noUser: true }, acted: false, changed: new Set(), chat: { todos: [], turns: [] }, ran: [], lastCheckAt: -1, lastChangeAt: -1, lastReview: null, messages: [] }
   const first = await notDone(s, undefined, false, "I can't do that.")
-  assert.match(String(first), /Before you say you can't: search how it's done on/)
+  assert.match(String(first), /If a program or tool you need is missing: search how it's done on/)
   assert.ok(s.cantTold, 'flag set')
-  assert.doesNotMatch(String(await notDone(s, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'once a message')
+  assert.doesNotMatch(String(await notDone(s, undefined, false, "I can't do that.") ?? ''), /a program or tool you need is missing/, 'once a message')
   const t = { ...s, cantTold: false, webUsed: true }
-  assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /Before you say you can't/, 'it searched the web')
+  assert.doesNotMatch(String(await notDone(t, undefined, false, "I can't do that.") ?? ''), /a program or tool you need is missing/, 'it searched the web')
 })
 
 test('the settings page fetches a provider\'s model list again (Refetch, Refetch all) and keeps it', async () => {
@@ -1147,6 +1162,9 @@ test('Reset to defaults on a settings page drops only that page\'s settings; the
     for (const k of ['replyStart', 'replyIdle', 'trackRecord', 'effort']) assert.equal(cfg[k], undefined, k)
     assert.deepEqual(cfg.rotation, { then }, 'the order stays; how a failure is handled goes')
     assert.equal(cfg.permissions, 'ask', 'another page\'s setting is untouched')
+    cfg.levelRanges = [40, 65, 85]
+    await s.api('POST /api/reset', { part: 'mode' })
+    assert.equal(cfg.levelRanges, undefined, 'the Mode page\'s level ranges go with its reset')
     await s.api('POST /api/reset', { part: 'notify' })
     assert.deepEqual(cfg.telegram, { token: 't', chat: 1 }, 'the bot stays connected')
     await assert.rejects(() => s.api('POST /api/reset', { part: 'providers' }))
@@ -1180,18 +1198,228 @@ test('adding a provider that\'s there already is refused: the same name, or the 
   }
 })
 
-test('BenchLM\'s leaderboard is read: overall as general, its coding and agentic lists, each model by name, slug and key', async () => {
+test('BenchLM\'s leaderboard is read: each ranked model\'s overall score as it is (0 to 1), by its name, slug and key; a row with no score is left out', async () => {
   const { parseBenchLM } = await import('../src/rank-sources.js')
-  const row = (model, slug, displayScore) => ({ model, slug, canonicalModelKey: slug, displayScore })
+  const row = (model, slug, displayScore) => ({ model, slug, canonicalModelKey: `lab/${slug}`, displayScore })
   const lists = parseBenchLM(JSON.stringify({
-    items: [row('Big One', 'big-one', 90), row('Small One', 'small-one', 40), { model: 'No Score', slug: 'x' }],
-    categories: { coding: [row('Big One', 'big-one', 70), row('Small One', 'small-one', 80)], math: [row('Big One', 'big-one', 99)] },
+    items: [row('Qwen3.8-27B', 'qwen3-8-27b', 53.5), row('Big One', 'big-one', 140), row('Neg', 'neg', -3), { model: 'No Score', slug: 'x' }, { slug: 'no-name', displayScore: 50 }],
+    categories: { coding: [row('Big One', 'big-one', 70)] }, // its category lists are not used
   }))
-  assert.deepEqual(lists.map((l) => l.kinds), [['general'], ['coding']])
-  const [all, coding] = lists
-  assert.equal(all.pct[all.names.indexOf('Big One')], 1)
-  assert.equal(all.pct[all.names.indexOf('big-one')], 1, 'the slug is another name for it')
-  assert.ok(!all.names.includes('No Score'))
-  assert.equal(coding.pct[coding.names.indexOf('Small One')], 1)
+  assert.equal(lists.length, 1)
+  const [l] = lists
+  assert.deepEqual(l.kinds, ['overall'])
+  const at = (n) => l.pct[l.names.indexOf(n)]
+  assert.equal(at('Qwen3.8-27B'), 0.535)
+  assert.equal(at('qwen3-8-27b'), 0.535, 'the slug is another name for it')
+  assert.equal(at('lab/qwen3-8-27b'), 0.535, 'so is its key')
+  assert.equal(at('Big One'), 1, 'clamped to 1')
+  assert.equal(at('Neg'), 0, 'and to 0')
+  assert.ok(!l.names.includes('No Score') && !l.names.includes('no-name'))
   assert.throws(() => parseBenchLM('{"items":[]}'), /no model/)
+})
+
+// the rankings of the sandbox's own made-up sources, and what they say (Nibedita's blend_test.go)
+async function withRankings(sources, models, config, body) {
+  const { HOME, readJson, writeJson, CONFIG_FILE } = await import('../src/config.js')
+  const R = await import('../src/rankings.js')
+  const dir = path.join(HOME, 'rankings')
+  const files = [...Object.keys(sources).map((k) => path.join(dir, `${k}.json`)), path.join(dir, 'fit.json'), path.join(HOME, 'model-lists.json'), path.join(HOME, 'levels.json')]
+  const was = readJson(CONFIG_FILE, {})
+  fs.mkdirSync(dir, { recursive: true })
+  for (const [k, lists] of Object.entries(sources)) fs.writeFileSync(path.join(dir, `${k}.json`), JSON.stringify({ v: 1, at: Date.now(), lists }))
+  fs.writeFileSync(path.join(HOME, 'model-lists.json'), JSON.stringify({ p: { baseUrl: 'x', models } }))
+  if (config) writeJson(CONFIG_FILE, { ...was, ...config })
+  R.forgetRankings()
+  try {
+    await body(R)
+  } finally {
+    await tick() // a level kept in the background lands first
+    for (const f of files) fs.rmSync(f, { force: true })
+    writeJson(CONFIG_FILE, was)
+    R.forgetRankings()
+  }
+}
+const tick = () => new Promise((done) => setImmediate(done))
+
+test('BenchLM decides: a model it has is its score there; the others\' mean is put on its scale by a line through the models both know; one no source knows is guessed', async () => {
+  const names = []
+  const overall = []
+  const others = []
+  // ten models both know: BenchLM = .2 + .5 x the others' percentile
+  for (let i = 0; i < 10; i++) names.push(`known-${i}`), overall.push(0.2 + 0.5 * (i / 9)), others.push(i / 9)
+  // two the others rank in a way BenchLM does not agree with: BenchLM wins
+  names.push('new-big', 'old-small'), overall.push(0.58, 0.53), others.push(0.1, 0.9)
+  const listed = [...names, 'only-others', 'nobody-7b']
+  const sources = { benchlm: [{ names, pct: overall, kinds: ['overall'] }], epoch: [{ names: [...names, 'only-others'], pct: [...others, 0.6], kinds: ['general'] }] }
+  await withRankings(sources, listed, null, async (R) => {
+    const p = (m) => R.priorOf(m)
+    assert.deepEqual(p('new-big'), { score: 0.58, guessed: false }, "BenchLM's score is the model's")
+    assert.ok(p('new-big').score > p('old-small').score, 'the others\' opposite order did not win')
+    // before the line is made the others stand as they are (provisional); once made, on BenchLM's scale
+    assert.equal(p('only-others').score, 0.6)
+    await R.fitted()
+    const want = 0.2 + 0.5 * 0.6
+    assert.ok(Math.abs(p('only-others').score - want) < 0.02 && !p('only-others').guessed, `only the others know it: ${p('only-others').score}, want about ${want}`) // the two that disagree pull the line a little
+    assert.equal(p('nobody-7b').guessed, true)
+    // the line is kept: a new run of it needs no pass over the models
+    const { HOME } = await import('../src/config.js')
+    assert.ok(JSON.parse(fs.readFileSync(path.join(HOME, 'rankings', 'fit.json'), 'utf8')).line.a > 0)
+  })
+})
+
+test('the line is fitted only with enough models both know, and only when it rises', async () => {
+  const { fitLine } = await import('../src/rankings.js')
+  const pts = (n, f) => Array.from({ length: n }, (_, i) => [i / n, f(i / n)])
+  const fit = (ps) => fitLine(ps.map((x) => x[0]), ps.map((x) => x[1]))
+  const l = fit(pts(8, (x) => 0.2 + 0.5 * x))
+  assert.ok(Math.abs(l.a - 0.5) < 1e-9 && Math.abs(l.b - 0.2) < 1e-9)
+  assert.equal(fit(pts(7, (x) => 0.2 + 0.5 * x)), null, 'fewer than 8: none')
+  assert.equal(fit(pts(10, (x) => 0.9 - 0.5 * x)), null, 'a line that falls would say the opposite of BenchLM')
+  assert.equal(fit(pts(10, () => 0.5)), null)
+})
+
+test('levels: Unrated for the models no ranking knows, then Quick, Everyday, Build, Expert by the boundaries (a boundary belongs to the level above); a model moves only 5 points past one', async () => {
+  const at = [['m95', 0.95], ['m85', 0.85], ['m80', 0.8], ['m79', 0.79], ['m60', 0.6], ['m59', 0.59], ['m35', 0.35], ['m34', 0.34], ['m0', 0], ['hold', 0.62]]
+  const sources = { benchlm: [{ names: at.map((x) => x[0]), pct: at.map((x) => x[1]), kinds: ['overall'] }] }
+  const names = [...at.map((x) => x[0]), 'nobody-7b']
+  await withRankings(sources, names, null, async (R) => {
+    const lv = (m) => R.levelOf({ provider: 'p', model: m })
+    assert.deepEqual(R.LEVELS, ['Unrated', 'Quick', 'Everyday', 'Build', 'Expert'])
+    assert.deepEqual(['m95', 'm85', 'm80', 'm79', 'm60', 'm59', 'm35', 'm34', 'm0', 'nobody-7b'].map(lv), ['Expert', 'Expert', 'Expert', 'Build', 'Build', 'Everyday', 'Everyday', 'Quick', 'Quick', 'Unrated'])
+    assert.equal(R.isSmall({ provider: 'p', model: 'm0' }), true)
+    assert.equal(R.isSmall({ provider: 'p', model: 'm95' }), false)
+    assert.equal(R.isSmall({ provider: 'p', model: 'nobody-400b' }), false, 'unknown, and its name says big: not small')
+    assert.equal(R.isSmall({ provider: 'p', model: 'nobody-0.8b' }), true, 'unknown, and its name says small')
+    // hysteresis: "hold" is Build at 62 and stays Build down to 55, is Everyday below; once Everyday it stays until 65
+    const set = async (v) => {
+      await tick()
+      const { HOME } = await import('../src/config.js')
+      fs.writeFileSync(path.join(HOME, 'rankings', 'benchlm.json'), JSON.stringify({ v: 1, at: Date.now() + v * 1000, lists: [{ names: ['hold'], pct: [v / 100], kinds: ['overall'] }] }))
+      R.forgetRankings()
+      await tick()
+    }
+    assert.equal(lv('hold'), 'Build')
+    await set(57)
+    assert.equal(lv('hold'), 'Build', '57 after Build: kept')
+    await set(54)
+    assert.equal(lv('hold'), 'Everyday', '54: past the margin')
+    await set(64)
+    assert.equal(lv('hold'), 'Everyday', '64 after Everyday: kept')
+    await set(65)
+    assert.equal(lv('hold'), 'Build', '65: moves')
+  })
+})
+
+test('the level boundaries are yours: three whole numbers 0 to 100 in steps of 5, each above the last; new ones apply at once, with no model held by the margin', async () => {
+  const { validRanges, DEFAULT_RANGES } = await import('../src/rankings.js')
+  assert.deepEqual(DEFAULT_RANGES, [35, 60, 80])
+  for (const bad of [[60, 35, 80], [35, 35, 80], [-5, 60, 80], [35, 60, 105], [35, 62, 80], [35, 60], 'x', null, [35.5, 60, 80]]) assert.equal(validRanges(bad), false, JSON.stringify(bad))
+  assert.equal(validRanges([0, 5, 100]), true)
+  const cfg = {}
+  for (const bad of [[60, 35, 80], [35, 60], [35, 61, 80], 'x']) assert.throws(() => setSetting(cfg, 'levelRanges', bad), /levelRanges/)
+  setSetting(cfg, 'levelRanges', [40, 65, 85])
+  assert.deepEqual(cfg.levelRanges, [40, 65, 85])
+  setSetting(cfg, 'levelRanges', [35, 60, 80])
+  assert.equal(cfg.levelRanges, undefined, 'the defaults are not kept')
+  const sources = { benchlm: [{ names: ['a', 'b', 'c'], pct: [0.9, 0.7, 0.5], kinds: ['overall'] }] }
+  await withRankings(sources, ['a', 'b', 'c'], { levelRanges: [10, 20, 30] }, async (R) => {
+    const lv = (m) => R.levelOf({ provider: 'p', model: m })
+    assert.deepEqual(['a', 'b', 'c'].map(lv), ['Expert', 'Expert', 'Expert'])
+    const { CONFIG_FILE, readJson, writeJson } = await import('../src/config.js')
+    await tick()
+    writeJson(CONFIG_FILE, { ...readJson(CONFIG_FILE, {}), levelRanges: [60, 80, 95] })
+    assert.deepEqual(['a', 'b', 'c'].map(lv), ['Build', 'Everyday', 'Quick'], 'exact, whatever the levels were')
+  })
+})
+
+test('the orchestrator\'s levels: a model no ranking knows serves Quick\'s jobs only when no Quick model can take one', async () => {
+  const sources = { benchlm: [{ names: ['strong', 'weak'], pct: [0.9, 0.2], kinds: ['overall'] }] }
+  await withRankings(sources, ['strong', 'weak', 'nobody-7b'], null, async () => {
+    const { ladder, SIZES, WORK } = await import('../src/orchestrator.js')
+    assert.deepEqual(SIZES, ['Quick', 'Everyday', 'Build', 'Expert'])
+    assert.deepEqual([...new Set(Object.values(WORK))], ['all'], 'one ladder for every kind of job')
+    const lad = ladder(['strong', 'weak', 'nobody-7b'].map((model) => ({ provider: 'p', model, tools: true })))
+    assert.deepEqual(Object.fromEntries(Object.entries(lad).map(([l, ms]) => [l, ms.map((m) => m.model)])), { Unrated: ['nobody-7b'], Quick: ['weak'], Everyday: [], Build: [], Expert: ['strong'] })
+  })
+})
+
+test('wasted time: empty looks and HeartCode\'s refusals count as finding nothing new (the stuck note at 8); a name that never came up gets a note, nothing refused', async () => {
+  const { newGuard, emptyResult, unseenName } = await import('../src/agent.js')
+  assert.ok(emptyResult('search', { query: 'x' }, 'no matches for x in 3 files searched'))
+  assert.ok(emptyResult('list_files', {}, 'no files'))
+  assert.ok(emptyResult('run_command', { command: 'find . -name "*.mp4"' }, 'exit code 0\n(no output)'))
+  assert.ok(!emptyResult('run_command', { command: 'mkdir out' }, 'exit code 0\n(no output)'), 'a command that changes things says nothing when it works')
+  assert.ok(!emptyResult('search', { query: 'x' }, 'a.js:1: x'))
+  const g = newGuard()
+  let note = ''
+  for (let i = 0; i < 8; i++) note += g.after('run_command', { command: `find / -name "v${i}.mp4"` }, i % 2 ? 'exit code 0\n(no output)' : 'Not run: in plan mode only commands that read run (ls, cat, grep, git status/log/diff). Put this command in the plan.')
+  assert.match(note, /You look stuck: you made 8 calls in a row that found nothing new/)
+  // the made-up name: not in the user's words nor any tool's result (a helper's job, written by a model, doesn't count)
+  const origin = { messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'what do you see in this' }, { role: 'tool', content: 'README.md\nengine/main.rs' }] }
+  const helper = { origin, messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'Find models_faster-2026.mp4 under /Users/me' }] }
+  const empty = 'exit code 1\n(no output)'
+  assert.match(unseenName(helper, 'run_command', { command: 'find ~ -name "models_faster-2026.mp4"' }, empty), /"models_faster-2026\.mp4" never came up/)
+  assert.equal(unseenName(helper, 'run_command', { command: 'find . -name "main.rs"' }, empty), '', 'a name a tool showed')
+  assert.equal(unseenName(helper, 'run_command', { command: 'find ~ -name "x.mp4"' }, 'exit code 0\n./x.mp4'), '', 'found: nothing to say')
+  assert.equal(unseenName({ messages: [{ role: 'user', content: 'open report.pdf' }] }, 'search', { query: 'q', path: 'report.pdf' }, 'no matches for q in 1 file searched'), '', 'the user named it')
+})
+
+test('a worker that looks stuck: the orchestrator\'s model decides (keep going or stop, the next model takes it); with no other model it keeps going, told to change its approach', async () => {
+  const { askDirector } = await import('../src/orchestrator.js')
+  const asked = []
+  const mk = (reply, pool) => ({ client: { chat: async ({ messages }) => (asked.push(messages[0].content), { content: reply }) }, orchestrator: { pool: () => pool }, ui: { print() {}, event() {} } })
+  const m = { provider: 'p', model: 'one', tools: true }
+  const other = { provider: 'p', model: 'two', tools: true }
+  const job = () => ({ n: 1, prompt: 'make x', tried: new Set(), level: 0, stage: 'single', watch: [] })
+  assert.equal(await askDirector(mk('stop: it is going in circles', [m, other]), job(), m, 'got the same error 3 times', 'ran x'), false)
+  assert.match(asked.at(-1), /keep going[\s\S]*or stop so the job runs again on two/)
+  assert.equal(await askDirector(mk('keep: it is close', [m, other]), job(), m, 'why', 'did'), true)
+  const n = asked.length
+  assert.equal(await askDirector(mk('stop', [m]), job(), m, 'why', 'did'), true, 'no other model: keep going')
+  assert.equal(asked.length, n, 'nobody asked then')
+})
+
+test('checks: npm\'s placeholder test and watch scripts aren\'t run; a small change is at most 2 files and 60 lines; names HeartCode showed in the system prompt or a search\'s words aren\'t "never came up"', async () => {
+  const { checkCommands } = await import('../src/tools.js')
+  const { smallChange, unseenName } = await import('../src/agent.js')
+  assert.deepEqual(checkCommands(project({ 'package.json': JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1', build: 'tsc' } }) })), ['npm run build'])
+  assert.deepEqual(checkCommands(project({ 'package.json': JSON.stringify({ scripts: { test: 'vitest --watch', lint: 'eslint .' } }) })), ['npm run lint'])
+  const dir = project({ 'a.js': 'x\n' })
+  const s = (now, before = 'x\n') => (fs.writeFileSync(path.join(dir, 'a.js'), now), { root: dir, changed: new Set(['a.js']), newFns: new Set(), chat: { turns: [{ files: { 'a.js': before } }] } })
+  assert.ok(smallChange(s('y\n')))
+  assert.ok(!smallChange(s(Array.from({ length: 80 }, (_, i) => `line ${i}`).join('\n'))), '80 lines in one file is more than small')
+  const empty = 'exit code 1\n(no output)'
+  const m = { messages: [{ role: 'system', content: 'Its root: src/ · rankings.js' }, { role: 'user', content: 'look around' }] }
+  assert.equal(unseenName(m, 'run_command', { command: 'find . -name rankings.js' }, empty), '', 'in the system prompt')
+  assert.equal(unseenName(m, 'search', { query: 'config.json' }, 'no matches for config.json in 3 files searched'), '', "a search's words aren't a file it looked for")
+  assert.match(unseenName(m, 'search', { query: 'x', path: 'made-up.json' }, 'no matches for x in 1 file searched'), /made-up\.json/)
+})
+
+test('the manage tool asks "this project or every project?" for what can be either, unless the message said; nothing changes when they don\'t choose', async () => {
+  const { Director } = await import('../src/director.js')
+  const done = []
+  const app = { root: project(), cfg: {}, applyScoped: (name, value, where) => (done.push([name, value, where]), `${name}: ${where}`), applySetting: (n, v) => (done.push([n, v, 'global']), 'ok'), reload() {}, settings: () => '' }
+  const d = new Director(app)
+  const asked = []
+  const ui = (answer) => ({ full: false, print() {}, warn() {}, step() {}, spinner() {}, stopSpin() {}, async confirm() { return true }, async pick(q, items) { asked.push(q); return answer ? items.find((i) => new RegExp(answer).test(i.label)) : null } })
+  // not said: asked; the answer decides
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'orchestrator', value: 'p/m' }, { ui: ui('Every project') }), /orchestrators: global/)
+  assert.match(asked.at(-1), /for this project only, or for every project\?/)
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'mode', value: 'manual' }, { ui: ui('This project') }), /mode: project/)
+  // said in the message: not asked
+  const n = asked.length
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'workers', value: 'p/m', scope: 'global' }, { ui: ui(null) }), /workers: global/)
+  assert.equal(asked.length, n)
+  // a global-only setting: never asked
+  await d.manage({ action: 'save', kind: 'setting', name: 'effort', value: 'high' }, { ui: ui(null) })
+  assert.equal(asked.length, n)
+  // Esc, no choice: nothing changed
+  const before = done.length
+  assert.match(await d.manage({ action: 'save', kind: 'setting', name: 'models', value: 'p/m' }, { ui: ui(null) }), /nothing was changed/)
+  assert.equal(done.length, before)
+  // a new skill: asked where it goes
+  const skill = '---\ndescription: says hi\n---\nSay hi.'
+  assert.match(await d.manage({ action: 'save', kind: 'skill', name: 'hello', content: skill }, { ui: ui('This project') }), /Saved the skill hello/)
+  assert.ok(fs.existsSync(path.join(app.root, '.heartcode', 'skills', 'hello.md')) || fs.readdirSync(path.join(app.root, '.heartcode')).length, 'in the project')
+  assert.match(asked.at(-1), /The skill hello: for this project only/)
 })

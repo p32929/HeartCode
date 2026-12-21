@@ -220,18 +220,24 @@ Here too: the thinking effort and the context window, for every model.
 
 ### 8. Mode and workers
 
-On **Mode & workers**, for the folder HeartCode was opened in: **orchestrator** (one model plans and checks,
+On **Mode & workers** (like everything on the settings page, for every project): **orchestrator** (one model plans and checks,
 and gives the jobs to the workers) or **manual** (your models answer themselves, in turn, and #1 gives side
 jobs, like a screenshot to look at or a review, to the workers). With no worker picked, the orchestrator does everything itself (in manual mode, the models that answer do; with one, it does all).
 **Choose models…** has a search and a switch per model (Orchestrator and Worker, or Answers and Worker), for
 when you want only some, like your uncensored ones. HeartCode gives each job to the best worker for it, from
-the tests, the rankings and the track record. The terminal's `/mode` and `/workers` change the same.
+the tests, the rankings and the track record. **Level ranges** sets where each model's score (0 to 100, from
+the public rankings, BenchLM's overall score first) puts it on a level: Quick, Everyday, Build, Expert (a job goes
+to a model of its level, and on to the next level up when that fails; a model no ranking knows is Unrated and
+takes Quick's jobs when no Quick model can). The terminal's `/mode`, `/select_model` and `/workers` change only the
+project they're typed in (kept in its `.heartcode/models.json`, and they win there); the page shows when the
+project you opened it from has its own, with a button to use the global picks there too.
 
 <img width="1440" alt="Mode and workers" src="docs/screenshots/settings-6-mode.webp" />
 <img width="1440" alt="Who does what" src="docs/screenshots/settings-7-who-does-what.webp" />
 
 **Permissions**: what HeartCode may do without asking first (everything, edits only, or ask first), a switch
-per kind of action (edits, read-only commands, other commands, web, MCP tools, writing outside the project),
+per kind of action (edits, read-only commands, other commands, web, MCP tools; a file anywhere on the computer is an edit like any,
+only HeartCode's own folder with your keys is never touched),
 and whether the model may set HeartCode itself up when you ask it to (it never sees API keys).
 
 <img width="1440" alt="Permissions" src="docs/screenshots/settings-8-permissions.webp" />

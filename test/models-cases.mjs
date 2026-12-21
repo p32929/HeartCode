@@ -204,16 +204,65 @@ test('thinking (reasoning_content) is read, shown as thinking, and sent back wit
   assert.match(JSON.stringify(second), /read the file first/, 'its earlier thinking is sent back')
 })
 
-test('a fix is checked: the project\'s test command is asked for before it says done', async () => {
+test('a fix is checked: HeartCode runs the project\'s test command itself; the model hears of it only when it fails', async () => {
   const cwd = project({ 'package.json': JSON.stringify({ scripts: { test: 'node test.js' } }), 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "const { add } = require('./add')\nif (add(2, 3) !== 5) { console.error('FAIL: add(2, 3) is ' + add(2, 3)); process.exit(1) }\nconsole.log('ok')\n" })
-  await fresh(todo('fix add'), write('add.js', 'exports.add = (a, b) => a + b\n'), todo('fix add', 'completed'), { text: 'Fixed: add now adds.' }, sh('npm test'), { text: 'Fixed and the test passes.' })
+  // a wrong fix first: HeartCode's own run of npm test fails and the model is told; the right fix passes and nothing more is said
+  await fresh(todo('fix add'), write('add.js', 'exports.add = (a, b) => a * b\n'), todo('fix add', 'completed'), { text: 'Fixed: add now adds.' }, write('add.js', 'exports.add = (a, b) => a + b\n'), { text: 'Fixed for real.' })
   const r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'add() in add.js returns the wrong result. Fix the bug.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
   assert.match(fs.readFileSync(path.join(cwd, 'add.js'), 'utf8'), /a \+ b/)
   const reqs = await fake.requests()
-  // after "Fixed" with nothing run since the change, HeartCode sends the model back to run it
-  const back = reqs.find((q) => /Fixed: add now adds/.test(sentText(q)) && /didn't run `npm test`/.test(q.last))
-  assert.ok(back, reqs.map((q) => q.last.slice(0, 200)).join('\n---\n'))
-  assert.ok(reqs.some((q) => /exit code 0[\s\S]*ok/.test(q.last)), 'the model then ran the test command')
+  const back = reqs.filter((q) => /HeartCode ran `npm test` after your changes and it failed/.test(q.last))
+  assert.equal(back.length, 1, reqs.map((q) => q.last.slice(0, 200)).join('\n---\n'))
+  assert.match(back[0].last, /FAIL: add\(2, 3\) is 6/)
+  assert.ok(!reqs.some((q) => (q.body.messages ?? []).some((m) => (m.tool_calls ?? []).some((c) => /npm test/.test(c.function.arguments)))), 'the model never had to run it')
+})
+
+test('the checks HeartCode runs: not again when the model ran them and they passed; a failure that was there before the change isn\'t sent back', async () => {
+  const runs = (cwd) => (fs.existsSync(path.join(cwd, 'runs.log')) ? fs.readFileSync(path.join(cwd, 'runs.log'), 'utf8').trim().split('\n').length : 0)
+  const pkg = JSON.stringify({ scripts: { test: 'node test.js' } })
+  // the model runs npm test itself after its change, and it passes: HeartCode doesn't run it a second time
+  let cwd = project({ 'package.json': pkg, 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "require('fs').appendFileSync('runs.log', 'run\\n')\nif (require('./add').add(2, 3) !== 5) process.exit(1)\n" })
+  await fresh(todo('fix add'), write('add.js', 'exports.add = (a, b) => a + b\n'), sh('npm test'), todo('fix add', 'completed'), { text: 'Fixed, and npm test passes.' })
+  let r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'add() in add.js returns the wrong result. Fix the bug.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.equal(runs(cwd), 1, 'only the model ran it')
+  // a test that failed before the change too, and the same way: said, not sent back
+  cwd = project({ 'package.json': pkg, 'notes.js': 'x\n', 'test.js': "console.error('legacy test broken')\nprocess.exit(1)\n" })
+  await fresh(todo('edit notes'), write('notes.js', 'y\n'), todo('edit notes', 'completed'), { text: 'Changed notes.js.' })
+  r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'Change notes.js to say y.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.ok(!(await fake.requests()).some((q) => /HeartCode ran `npm test`/.test(q.last)), 'not sent back for a failure that was there before')
+})
+
+test('picks: an older folder\'s picks become the global ones once; then a project\'s own picks win in it, and the global ones everywhere else', async () => {
+  const file = path.join(process.env.HEART_HOME, 'config.json')
+  const was = fs.readFileSync(file, 'utf8')
+  const pick = (model) => [{ provider: 'fake', model }]
+  try {
+    const c = JSON.parse(was)
+    delete c.picks // as before this version: no global picks yet
+    fs.writeFileSync(file, JSON.stringify(c))
+    const old = orchestra(project(), ['fake-b']) // picks an older version's settings page wrote into the folder
+    await fresh({ text: 'hi' })
+    let r = await heart(['-p', '--orchestrate', ...stream, 'Say hi.'], { cwd: old })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    assert.deepEqual(config().picks?.workers, pick('fake-b'), 'moved into the global picks')
+    assert.ok(!fs.existsSync(path.join(old, '.heartcode', 'models.json')), 'and out of the folder')
+    // another project, with nothing of its own: the global picks
+    await fresh({ text: 'hi' })
+    r = await heart(['-p', '--orchestrate', ...stream, 'Say hi.'], { cwd: project() })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    // a project with its own (the terminal's /workers): its own win there, the global ones stay as they are
+    const own = orchestra(project(), ['fake-c'])
+    await fresh({ text: 'hi' })
+    r = await heart(['-p', '--orchestrate', ...stream, 'Say hi.'], { cwd: own })
+    assert.equal(r.code, 0, r.err.slice(-300))
+    assert.deepEqual(config().picks?.workers, pick('fake-b'), 'not moved again: the global picks are there now')
+    assert.ok(fs.existsSync(path.join(own, '.heartcode', 'models.json')), "the project's own stay")
+  } finally {
+    fs.writeFileSync(file, was)
+  }
 })
 
 test('files summary: headless emits files_changed with what the message did', async () => {
@@ -325,11 +374,13 @@ test('orchestrator: its first worker is down, the next takes over; research firs
   assert.match(answerOf(r.out), /5/)
 })
 
-test('orchestrator: a coding job before any research is refused (research first)', async () => {
-  await fresh(job('make a.js', 'code', 'Create a.js'), job('look', 'research', 'look around'), job('make a.js', 'code', 'Create a.js'), { text: 'done' })
-  await fake.script('fake-b', [{ text: 'nothing there' }, write('a.js', 'x\n'), { text: 'made' }])
-  const r = await heart(['-p', '--orchestrate', ...stream, 'Create a.js'], { cwd: orchestra(project(), ['fake-b']) })
-  assert.ok(resultsOf(r.out).some((t) => /research first/.test(t)), resultsOf(r.out).join('\n---\n').slice(0, 800))
+test('orchestrator: research is the orchestrator\'s call: a coding job with no research before it runs', async () => {
+  await fresh(job('make a.js', 'code', 'Create a.js'), { text: 'done' })
+  await fake.script('fake-b', [write('a.js', 'x\n'), { text: 'made' }])
+  const cwd = orchestra(project(), ['fake-b'])
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create a.js'], { cwd })
+  assert.ok(fs.existsSync(path.join(cwd, 'a.js')), resultsOf(r.out).join('\n---\n').slice(0, 800))
+  assert.ok(!resultsOf(r.out).some((t) => /research first/i.test(t)), 'never refused for it')
 })
 
 test('orchestrator: every worker down: the job stops with what each ran into, and the run still ends', async () => {
@@ -638,7 +689,7 @@ test('a UI change in a project with a dev server starts the dev server for the l
   assert.match(logText(logs, 'agent.log'), /\[ui\] dev server started for the look: npm run dev/)
 })
 
-// A small model (not in the rankings: level "small") gets the core tools and more_tools, not the others
+// A small model (not in the rankings: level Unrated) gets the core tools and more_tools, not the others
 test('headless: a small model is sent the core tools and more_tools only', async () => {
   const cwd = project({ 'a.txt': 'hello small model\n' })
   await fresh({ text: 'It says: hello small model' })
@@ -656,8 +707,7 @@ test('the rules sent: Python packages by uv, not a bare pip (what the model is t
   await fresh({ text: 'uv add requests' })
   await heart(['-p', '--workflow', '-m', FAKE, ...json, 'What command installs the Python package requests in this project? Reply with just the command.'], { cwd: project({ 'app.py': 'import sys\n' }) })
   const system = systemOf((await fake.requests())[0])
-  assert.match(system, /uv add|uv pip install/)
-  assert.match(system, /never a bare pip/i)
+  assert.match(system, /Python packages with uv \(never a bare pip\)/)
 })
 
 // ---- learning in the background: chores go to another (cheap) model, not the one doing the work ----
@@ -800,18 +850,18 @@ test('"I can\'t" is sent back once to search how it is done (headless: no one to
   const r = await heart(['-p', '--workflow', '-m', FAKE, ...stream, 'Convert movie.webm to a gif.'], { cwd: project({ 'movie.webm': 'x' }) })
   assert.equal(r.code, 0, r.err.slice(-300))
   const reqs = await fake.requests()
-  const back = reqs.findIndex((q) => /Before you say you can't/.test(q.last))
+  const back = reqs.findIndex((q) => /If a program or tool you need is missing/.test(q.last))
   assert.ok(back > 0, reqs.map((q) => q.last.slice(0, 120)).join('\n---\n'))
   assert.match(reqs[back].last, /search how it's done on (macOS|Linux|Windows) \(web_search\)/)
-  assert.equal(reqs.filter((q) => /Before you say you can't/.test(q.last)).length, 1, 'sent back once')
-  assert.match(systemOf(reqs[0]), /never silent, and the answer is never "I can't"/, 'the install rule is in the system prompt')
+  assert.equal(reqs.filter((q) => /If a program or tool you need is missing/.test(q.last)).length, 1, 'sent back once')
+  assert.match(systemOf(reqs[0]), /Installing: Python packages with uv/, 'the install rule, in one line, is in the system prompt')
 })
 
 test('"I can\'t" said again after the nudge is not sent back twice', async () => {
   await fresh({ text: "I can't do that." }, { text: "I can't do that, sorry." })
   const r = await heart(['-p', '--workflow', '-m', FAKE, ...json, 'Convert movie.webm to a gif.'], { cwd: project() })
   assert.equal(r.code, 0, r.err.slice(-300))
-  assert.equal((await fake.requests()).filter((q) => /Before you say you can't/.test(q.last)).length, 1)
+  assert.equal((await fake.requests()).filter((q) => /If a program or tool you need is missing/.test(q.last)).length, 1)
 })
 
 test('"I can\'t" in the TUI: sent back once; the model asks before installing the tool (ask_user); answered No: no install command ran', { skip: pty }, async () => {
@@ -824,13 +874,28 @@ test('"I can\'t" in the TUI: sent back once; the model asks before installing th
   t.send(KEY.enter) // the first option: No
   await t.waitFor(/did not install anything/, 20_000)
   const reqs = await fake.requests()
-  assert.ok(reqs.some((q) => /Before you say you can't/.test(q.last)), 'sent back with the "Before you say you can\'t" text')
+  assert.ok(reqs.some((q) => /If a program or tool you need is missing/.test(q.last)), 'sent back with the "a program or tool you need is missing" text')
   const msgs = reqs.findLast((q) => q.body.messages.some((m) => m.role === 'tool' && (q.body.messages.find((a) => (a.tool_calls ?? []).some((c) => c.id === m.tool_call_id && c.function.name === 'ask_user'))))).body.messages
   const ask = msgs.findLast((m) => (m.tool_calls ?? []).some((c) => c.function.name === 'ask_user'))
   const answer = msgs.find((m) => m.role === 'tool' && m.tool_call_id === ask?.tool_calls.find((c) => c.function.name === 'ask_user').id)
   assert.ok(answer && /\bNo\b/.test(JSON.stringify(answer)), `the answer No went back to the model: ${JSON.stringify(answer)}`)
   assert.ok(!reqs.some((q) => q.body.messages.some((m) => m.role === 'tool' && /brew install|exit code/.test(JSON.stringify(m.content)))), 'no command ran')
   assert.ok(!reqs.some((q) => q.body.messages.some((m) => (m.tool_calls ?? []).some((c) => c.function.name === 'run_command'))), 'no run_command call was made')
+  await t.close()
+})
+
+test('"use fake-b as the orchestrator" in the TUI: asked "this project or every project?"; This project: only its .heartcode, the global picks untouched', { skip: pty }, async () => {
+  const cwd = manual(project(), 'fake-main')
+  await fresh({ tool: 'manage', args: { action: 'save', kind: 'setting', name: 'orchestrator', value: 'fake/fake-b' } }, { text: 'Done: fake-b plans and checks from the next message.' })
+  const t = await started([], { cwd })
+  t.mark()
+  t.send('Use fake-b as the orchestrator.' + KEY.enter)
+  await t.waitFor(/for this project only, or for every project\?/, 20_000).catch((e) => assert.fail(`${e.message}\n${t.since().slice(-900)}`))
+  t.send(KEY.enter) // the first: This project only
+  await t.waitFor(/fake-b plans and checks/, 20_000)
+  const own = JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
+  assert.deepEqual(own.orchestrators, [{ provider: 'fake', model: 'fake-b' }])
+  assert.equal(config().picks?.orchestrators, undefined, 'the global picks are untouched')
   await t.close()
 })
 

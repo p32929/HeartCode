@@ -7,10 +7,21 @@ import { log } from './log.js'
 import { DEFAULT_SERVERS } from './mcp.js'
 import { prompt } from './prompts.js'
 import { frontMatter, loadSkills, skillDirs } from './skills.js'
-import { declined } from './tools.js'
+import { declined, askUser } from './tools.js'
 import { c, diffLines, renderDiff } from './ui.js'
 
 const KINDS = ['skill', 'mcp', 'setting', 'provider', 'models']
+// settings that can be this project's own or every project's (the rest are global, like the settings page)
+export const SCOPED = new Set(['mode', 'orchestrators', 'workers', 'models', 'permission_switches'])
+// This project or every project: the user's message said it (scope given), or they're asked. null: they didn't choose
+async function whereTo(s, args, what) {
+  if (args.scope === 'global' || args.scope === 'project') return args.scope
+  if (TEMP) return 'global' // --temp: the throwaway folder, never the project
+  const said = await askUser(s, { question: `${what}: for this project only, or for every project?`, header: 'Where', options: [{ label: 'This project only', description: 'kept in its .heartcode folder; wins over the global one here' }, { label: 'Every project', description: 'global, like the settings page' }] })
+  return /Every project/i.test(said) ? 'global' : /This project/i.test(said) ? 'project' : null
+}
+const NOT_CHOSEN = "The user didn't say where (this project or every project): nothing was changed. Ask them which, or let them say it in their message."
+
 const safeName = (n) => String(n ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
 
 export class Director {
@@ -44,21 +55,29 @@ export class Director {
   async manage(args, s) {
     const { app } = this
     const kind = args.kind
-    const scope = args.scope === 'global' || TEMP ? 'global' : 'project' // --temp: saved in the throwaway folder, never in the project
     const name = safeName(args.name)
     if (args.action === 'help') return prompt('agent/director-help', Object.fromEntries(['args', '1', '2'].map((k) => [k, `{{${k}}}`]))) // the formats show these holes as they are
     if (!KINDS.includes(kind)) return `error: kind must be one of ${KINDS.join(', ')}`
     if (kind === 'setting') {
       if (args.action === 'list' || args.action === 'show') return app.settings()
+      const setting = String(args.name ?? '').trim().toLowerCase().replace(/^orchestrator$/, 'orchestrators').replace(/^permissionswitches$/, 'permission_switches')
+      if (args.action === 'save' && SCOPED.has(setting)) {
+        const where = await whereTo(s, args, `${setting.replace('_', ' ')} → ${String(args.value ?? args.content ?? '').trim() || 'none'}`)
+        return where ? app.applyScoped(setting, String(args.value ?? args.content ?? ''), where) : NOT_CHOSEN
+      }
       if (args.action === 'save') return app.applySetting(String(args.name ?? ''), String(args.value ?? args.content ?? ''))
       return 'error: settings can be listed or saved'
     }
     if (kind === 'provider' || kind === 'models') return app.manageModels(kind, args, s) // through the settings page's own code
     if (args.action === 'list') return this.#list(kind)
     if (!name) return `error: give the ${kind}'s name`
+    const existing = kind === 'skill' ? loadSkills(app.root).get(name) : null
+    // a new one (or an mcp server's change): where it goes is the user's call; an existing skill is changed where it is
+    const ask = args.action === 'save' && !(kind === 'skill' && existing && !args.scope)
+    const scope = ask ? await whereTo(s, args, `${kind === 'mcp' ? 'The MCP server' : 'The skill'} ${name}`) : args.scope === 'global' || TEMP ? 'global' : 'project'
+    if (!scope) return NOT_CHOSEN
     if (kind === 'mcp') return this.#mcp(args.action, name, scope, args.config ?? args.content, s)
     const dirs = skillDirs(app.root)
-    const existing = loadSkills(app.root).get(name)
     const dir = dirs[scope === 'global' ? 0 : 1]
     // saving changes the existing file, unless a scope is given that it isn't in (then a new one there)
     const file = existing && (!args.scope || existing.file.startsWith(dir + path.sep)) && !(TEMP && !existing.file.startsWith(HOME + path.sep)) ? existing.file : path.join(dir, `${name}.md`)

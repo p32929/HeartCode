@@ -295,14 +295,14 @@ test('a tool that fails: a command that exits non-zero, a file that is not there
   assert.equal(r.code, 0)
 })
 
-test('the same error again and again: the search nudge (2nd time), the stuck note (3rd), then a handover to another model', async () => {
+test('the same error again and again: the read-then-search nudge (2nd time), the stuck note (3rd), then a handover to another model', async () => {
   const cmd = (i) => sh(`node -e "throw new TypeError('x is not a function') // ${i}"`)
   await fresh()
   await fake.script('fake-main', [1, 2, 3, 4, 5, 6].map(cmd).concat({ text: 'gave up' }))
   await fake.script('fake-b', [{ text: 'The other model took over and says: fixed.' }])
   const r = await heart(['-p', '--workflow', ...stream, 'make node run without that TypeError'], { cwd: manual(project(), 'fake-main', 'fake-b') })
   const lasts = (await fake.requests('fake-main')).map((q) => q.last)
-  assert.ok(lasts.some((t) => /This error came back: .*web_search that exact message in quotes/.test(t)), 'the search nudge')
+  assert.ok(lasts.some((t) => /This error came back: .*Read it before the next try[\s\S]*web_search the exact message in quotes/.test(t)), 'the read-then-search nudge')
   assert.ok(lasts.some((t) => /You look stuck: you got the same error 3 times.*"Tried:"/s.test(t)), 'the stuck note')
   assert.ok(lasts.some((t) => /4 commands in a row failed/.test(t)), 'the run of failures')
   const taken = (await fake.requests('fake-b'))[0]
@@ -365,7 +365,7 @@ test('orchestrator: a worker that fails (400) hands the job to the next two at o
   const r = await heart(['-p', '--orchestrate', ...stream, 'Look around'], { cwd: orchestra(project(), ['fake-b', 'fake-c', 'nemotron-lite', 'nemotron-big']) })
   assert.equal(r.code, 0)
   const res = resultsOf(r.out).join('\n')
-  assert.match(res, /Job #1 \(research, hardest\) done by fake fake-main/, 'no worker left: the orchestrator did the job itself')
+  assert.match(res, /Job #1 \(research, Expert\) done by fake fake-main/, 'no worker left: the orchestrator did the job itself')
   for (const m of ['fake-c', 'nemotron-big', 'nemotron-lite', 'fake-b']) assert.match(res, new RegExp(`${m}: 400`), `${m} named`)
   const order = (await fake.requests()).map((q) => q.model).filter((m) => m !== 'fake-main')
   assert.equal(order[0], 'fake-c', 'one model first')
