@@ -102,7 +102,7 @@ test('speed: Batch D, the orchestrator ladder with each model\'s strengths (a po
   const { ladder } = await import('../src/orchestrator.js')
   const pool = Array.from({ length: 60 }, (_, i) => ({ provider: `p${i % 5}`, model: `m${i}`, tools: true }))
   const runs = []
-  for (let i = 0; i < 20; i++) runs.push(ms(() => ladder(pool, 'coding', false, 'code')))
+  for (let i = 0; i < 20; i++) runs.push(ms(() => ladder(pool, false, 'code')))
   show('ladder for a job, 60 models (median of 20)', median(runs), LIMIT.ladder)
   assert.ok(median(runs) < LIMIT.ladder)
 })

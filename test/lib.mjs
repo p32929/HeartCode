@@ -239,7 +239,7 @@ export const orchestra = (cwd, workers = ['fake-c', 'fake-b']) => {
   fs.writeFileSync(path.join(cwd, '.heartcode', 'models.json'), JSON.stringify({ orchestrators: [{ provider: 'fake', model: 'fake-main' }], workers: workers.map((model) => ({ provider: 'fake', model })) }))
   return cwd
 }
-export const job = (description, kind, prompt, size = 'small') => ({ tool: 'agent', args: { description, prompt, kind, size } })
+export const job = (description, kind, prompt, size = 'Quick') => ({ tool: 'agent', args: { description, prompt, kind, size } })
 export const shellJob = (what) => job(what, 'shell', `${what} (one shell command; no research needed)`)
 
 

@@ -2,6 +2,28 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.262 (2026-12-21)
+
+- **Model scores, categories and levels now work exactly as Nibedita's** (ported from its `internal/rank`):
+  - One category for every kind of job (code, bugfix, review, ui, shell, research, data, writing, other): a
+    model's score is its overall one, from the rankings alone (its own results no longer move it; the
+    orchestrator still tries models proven at a kind of job first). The five categories are gone.
+  - **BenchLM is read as Nibedita reads it**: its overall score as it is (0 to 1, not percentiles; no category
+    lists). A model it has is that score; any other model's mean of the other sources is put on its scale by a
+    least-squares line fitted on the models both know (8 at least, and the line must rise; clamped 0 to 1);
+    a model no source knows is the name guess. The line is fitted over every model your providers list (about
+    0.8 s for 5,500, in the background in slices of 10 ms at most, kept in `~/.heart/rankings/fit.json`); until
+    it is made the others' mean stands and no level is kept for it. BenchLM's older kept copy is fetched again.
+  - **Five levels with Nibedita's names**: Unrated (no ranking knows the model; kept apart), Quick, Everyday,
+    Build, Expert. A boundary belongs to the level above; a model moves only 5 points past one; a free model goes
+    before a close one that is not. The orchestrator's job sizes are the same names (`small`, `medium`, `big`,
+    `hardest` still work), its prompt uses Nibedita's descriptions of each, and a job may start at Expert.
+    Unrated models take Quick's jobs when no Quick model can. `levels.json` is versioned (the old one is ignored).
+  - **Level ranges** on Mode & workers (config `levelRanges`, default 35, 60, 80): three whole numbers 0 to 100
+    in steps of 5, each above the last; a change applies at once, with no model held by the margin; part of that
+    page's Reset to defaults.
+  - Speed lists are left out of every score (there is no keyless speed source; Artificial Analysis needs a key).
+
 ## 0.1.261 (2026-12-21)
 
 - **No workers picked: the orchestrator does everything.** In orchestrator mode with no workers picked, the

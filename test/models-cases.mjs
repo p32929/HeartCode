@@ -638,7 +638,7 @@ test('a UI change in a project with a dev server starts the dev server for the l
   assert.match(logText(logs, 'agent.log'), /\[ui\] dev server started for the look: npm run dev/)
 })
 
-// A small model (not in the rankings: level "small") gets the core tools and more_tools, not the others
+// A small model (not in the rankings: level Unrated) gets the core tools and more_tools, not the others
 test('headless: a small model is sent the core tools and more_tools only', async () => {
   const cwd = project({ 'a.txt': 'hello small model\n' })
   await fresh({ text: 'It says: hello small model' })

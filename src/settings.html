@@ -1745,7 +1745,7 @@ const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.ha
 const stepBar = () => {}
 let MODE_STAMP = null // what the Mode page last showed
 // Each page with settings: Reset to defaults, for its own settings only (what's yours, like the model list, stays)
-const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'this folder\'s mode and picks (orchestrator, all models), and helpers', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays)', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
+const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'this folder\'s mode and picks (orchestrator, all models), helpers and the level ranges', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays)', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
 addEventListener('DOMContentLoaded', () => {
   for (const [part, what] of Object.entries(RESETS)) {
     const head = $('page-' + part)?.querySelector('.head')
@@ -1753,6 +1753,24 @@ addEventListener('DOMContentLoaded', () => {
     head.append(h('button', { type: 'button', className: 'small reset-btn', 'data-no-ic': '', textContent: '↺ Reset to defaults', title: `Back to the defaults: ${what}`, onclick: () => confirm(`Reset ${what} to the defaults?`) && act('/api/reset', { part }, `${what}: back to the defaults`).then(() => ((MODE_STAMP = null), S && drawMine(S))) }))
   }
 })
+// The Mode page's Level ranges: where Everyday, Build and Expert start on a model's score (0 to 100), as Nibedita's
+// Level ranges. Quick is below the first; Unrated is for the models no ranking knows.
+function drawRanges() {
+  const r = S.settings.levelRanges
+  const def = S.settings.levelRangesDefault
+  const same = String(r) === String(def)
+  const save = (next, said) => act('/api/setting', { name: 'levelRanges', value: next }, said)
+  const field = (i, label) => h('label', { className: 'muted', style: 'display:flex;gap:4px;align-items:center' }, label,
+    h('input', { type: 'number', className: 'tries', 'data-name': 'levelRanges', 'aria-label': `${label} starts at`, min: 0, max: 100, step: 5, value: r[i], onchange: (e) => {
+      const next = [0, 1, 2].map((j) => (j === i ? Math.round(Number(e.target.value)) : r[j]))
+      if (!next.every((x, j) => x >= 0 && x <= 100 && x % 5 === 0 && (j === 0 || x > next[j - 1]))) return (e.target.value = r[i]), toast('three whole numbers from 0 to 100, in steps of 5, each above the one before', true)
+      save(next, `levels: Everyday from ${next[0]}, Build from ${next[1]}, Expert from ${next[2]}`)
+    } }))
+  $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
+    h('div', { className: 't' }, h('b', { textContent: 'Level ranges' }), h('span', { textContent: `Each model's score (0 to 100, from the rankings) puts it on a level: Quick below ${r[0]}, Everyday ${r[0]} to ${r[1]}, Build ${r[1]} to ${r[2]}, Expert ${r[2]} and up. Unrated is for the models no ranking knows: they take Quick's jobs when no Quick model can. A job goes to a model of its level; when that fails, the next level up.` })),
+    h('div', { className: 'mt-setc' }, field(0, 'Everyday'), field(1, 'Build'), field(2, 'Expert'),
+      same ? null : h('button', { type: 'button', className: 'small ghost', textContent: `Default (${def.join(', ')})`, onclick: () => save(null, 'levels: the default ranges') }))))
+}
 let MD = null // the Mode page's model switches: what its dialog shows
 function openMD() { $('md-q').value = ''; drawMD(); $('md').showModal(); setTimeout(() => $('md-q').focus(), 0) }
 function drawMD() {
@@ -3566,7 +3584,7 @@ function drawMine(s) {
   const byLabel = Object.fromEntries([...settings.querySelectorAll('.mt-set, .h-order')].map((c) => [(c.title || '').split('\n')[0], c]))
   const rows = (...names) => names.map((x) => asRow(byLabel[x])).filter(Boolean)
   // the Mode page: built only while it's shown, and only when what it shows changed (a big table of switches)
-  const modeStamp = JSON.stringify([F, order.map(keyOf), orch, S.helpersAuto])
+  const modeStamp = JSON.stringify([F, order.map(keyOf), orch, S.helpersAuto, S.settings.levelRanges])
   if (page() === 'mode' && modeStamp !== MODE_STAMP) {
     MODE_STAMP = modeStamp
     put($('mode-card'), F && order.length
@@ -3585,6 +3603,7 @@ function drawMine(s) {
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
       if ($('md').open) drawMD()
     }
+    drawRanges() // not on the page's own condition: the levels are the same in every folder
   }
   $('mode-title').textContent = orch ? 'Mode: orchestrator & workers' : 'Mode: manual & workers'
   $('nav-mode').textContent = 'Mode & workers'
@@ -3642,12 +3661,10 @@ const sidewaysSeen = new ResizeObserver((seen) => seen.forEach((e) => sideways(e
 const yes = (v) => h('span', { className: (v ? 'yes' : 'no') + ' mid', textContent: v ? '✓' : '–' })
 // its score and place in LMArena's ranking of that skill (#1 is the best of all models there); the top tenth stands out
 const RANK_OF = { coding: 'coding', web: 'web apps (WebDev)', vision: 'vision' }
-// a model's score (0 to 100) and level per category, from all the ranking sources (a tooltip)
-const CAT_NAMES = { coding: 'coding', webui: 'web & UI', agentic: 'agentic', research: 'research', writing: 'writing' }
 // what it has proven at, per kind of job (the orchestrator routes by it first): kind how well% (results)
 const strengthsTip = (t) => ((e) => (e.length ? `\nStrengths from its results: ${e.map(([k, [n, pct]]) => `${k} ${pct}% (${n})`).join(' · ')}` : ''))(Object.entries(t.record?.kinds ?? {}).sort((a, b) => b[1][1] - a[1][1]))
 const strongAt = (t) => Object.entries(t.record?.kinds ?? {}).filter(([, [n, pct]]) => n >= 3 && pct >= 80).sort((a, b) => b[1][1] - a[1][1]).slice(0, 2).map(([k]) => k)
-const scoreTip = (t) => (t.scores ? `\nScores: ${Object.entries(t.scores.cats).map(([c, [pts, lv]]) => `${CAT_NAMES[c]} ${pts} (${lv})`).join(' · ')}\nRanked by: ${Object.keys(t.scores.src).join(', ') || 'no source, guessed from its name'}${t.scores.free ? ' · free' : ''}` : '')
+const scoreTip = (t) => (t.scores ? `\nScore: ${t.scores.points} (${t.scores.level})\nRanked by: ${Object.keys(t.scores.src).join(', ') || 'no source, guessed from its name'}${t.scores.free ? ' · free' : ''}` : '')
 // how each ranking source went, one line each (a tooltip)
 const sourceTip = () => (S.rankings?.sources ? '\n\n' + S.rankings.sources.map((x) => `${x.title}: ${x.ok ? `${x.entries} models, ${x.at ? new Date(x.at).toLocaleDateString() : '?'}` : 'none'}${x.err ? ` (${x.err})` : ''}`).join('\n') : '')
 const rankCell = (t, k) => {

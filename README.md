@@ -225,7 +225,10 @@ and gives the jobs to the workers) or **manual** (your models answer themselves,
 jobs, like a screenshot to look at or a review, to the workers). With no worker picked, the orchestrator does everything itself (in manual mode, the models that answer do; with one, it does all).
 **Choose models…** has a search and a switch per model (Orchestrator and Worker, or Answers and Worker), for
 when you want only some, like your uncensored ones. HeartCode gives each job to the best worker for it, from
-the tests, the rankings and the track record. The terminal's `/mode` and `/workers` change the same.
+the tests, the rankings and the track record. **Level ranges** sets where each model's score (0 to 100, from
+the public rankings, BenchLM's overall score first) puts it on a level: Quick, Everyday, Build, Expert (a job goes
+to a model of its level, and on to the next level up when that fails; a model no ranking knows is Unrated and
+takes Quick's jobs when no Quick model can). The terminal's `/mode` and `/workers` change the same.
 
 <img width="1440" alt="Mode and workers" src="docs/screenshots/settings-6-mode.webp" />
 <img width="1440" alt="Who does what" src="docs/screenshots/settings-7-who-does-what.webp" />

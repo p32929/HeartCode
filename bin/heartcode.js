@@ -391,7 +391,7 @@ class App {
   slot() {
     return this.orchestrating() ? 'orchestrators' : 'session'
   }
-  // The orchestrator's models, best first for planning and long work (agentic), those that call tools and
+  // The orchestrator's models, best first by their score, those that call tools and
   // passed their test; the next takes over when one fails (the rotation). Built at most every few seconds.
   orchestratorModels() {
     const all = this.myModels()
@@ -400,7 +400,7 @@ class App {
     if (picked.length) return picked
     if (this.orchMemo?.cfg === this.cfg && this.orchMemo.n === all.length && Date.now() - this.orchMemo.at < 5000) return this.orchMemo.list.slice()
     const able = all.filter((t) => this.abilities(t).tools && !failedTest(t))
-    const list = able.length ? [...bestFirst(able, 'agentic'), ...all.filter((t) => !able.includes(t))] : all
+    const list = able.length ? [...bestFirst(able), ...all.filter((t) => !able.includes(t))] : all
     this.orchMemo = { cfg: this.cfg, n: all.length, at: Date.now(), list }
     return list.slice()
   }

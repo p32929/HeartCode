@@ -181,14 +181,18 @@ export function parseEpoch(text) {
   return es
 }
 
-// BenchLM: an overall score (0 to 100) for each model, and one per category; each model by its name, slug and key
-const BENCHLM_KINDS = [['items', ['general']], ['coding', ['coding']], ['agentic', ['agentic']]]
+// BenchLM: one overall score (0 to 100) for each model, kept as is as a list of the 'overall' kind (0..1, not
+// percentiles; see rankings.js infoOf), each model by its name, slug and key (the first row with a name keeps it)
 export function parseBenchLM(text) {
   const d = JSON.parse(text)
-  const es = (rows) => (Array.isArray(rows) ? rows : []).filter((r) => r?.model && typeof r.displayScore === 'number').map((r) => ({ names: [r.model, r.slug, r.canonicalModelKey].filter(Boolean), val: r.displayScore }))
-  const lists = BENCHLM_KINDS.map(([k, kinds]) => listOf(es(k === 'items' ? d.items : d.categories?.[k]), kinds)).filter(Boolean)
-  if (!lists.length) throw new Error('no model with a score in it')
-  return lists
+  const l = { names: [], pct: [], kinds: ['overall'] }
+  for (const r of Array.isArray(d.items) ? d.items : []) {
+    if (!r?.model || typeof r.displayScore !== 'number') continue
+    const v = Math.min(Math.max(r.displayScore / 100, 0), 1)
+    for (const n of [r.model, r.slug, r.canonicalModelKey]) if (n && !l.names.includes(n)) (l.names.push(n), l.pct.push(v))
+  }
+  if (!l.names.length) throw new Error('no model with a score in it')
+  return [l]
 }
 
 // ---- fetching
@@ -290,7 +294,7 @@ function kept(key) {
     try {
       s = st ? JSON.parse(fs.readFileSync(file(key), 'utf8')) : null
     } catch {}
-    seen.set(key, { at, s: s?.v === V ? s : null })
+    seen.set(key, { at, s: s?.v === V && !(key === 'benchlm' && s.lists?.every((l) => l.kinds?.includes('overall')) === false) ? s : null }) // BenchLM's first form (percentile lists) is fetched again
   }
   return seen.get(key).s
 }
@@ -304,6 +308,9 @@ function keep(key, s) {
 }
 
 export const entriesOf = (lists) => new Set((lists ?? []).flatMap((l) => l.names.map((n) => n.toLowerCase()))).size
+
+// where each kept file stands (changes when one is fetched again)
+export const sourcesStamp = () => KEYS.map((key) => (kept(key), seen.get(key).at)).join(',')
 
 // What each source gave, from the files (no network): [{ key, lists }]
 export const keptSources = () => KEYS.flatMap((key) => ((s) => (s?.lists?.length ? [{ key, lists: s.lists }] : []))(kept(key)))

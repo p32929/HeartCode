@@ -184,7 +184,7 @@ A run is in one of two modes, chosen by the caller and fixed for the run:
 |---|---|---|
 | Who works | one model reads, edits and runs commands; it can hand a job to a helper (`agent` tool: one of the user's models, or itself) | one model (the orchestrator) plans, reads, searches and checks; it can't edit or run commands; each change, command or check is a **job** for a **worker** |
 | Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder; none picked: the orchestrator's own model(s) do every job and side job |
-| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and size (`small` to `hardest`), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. Research jobs go before coding jobs |
+| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and level (`Quick`, `Everyday`, `Build`, `Expert`, as Nibedita names them; the `size` parameter; one ladder for every kind, each model on the level its overall score from the rankings falls in, by the boundaries `levelRanges` (default 35, 60, 80); a model no ranking knows is Unrated and takes Quick's jobs only when no Quick model can), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. Research jobs go before coding jobs |
 | No worker can take the job, or all failed it | (n/a) | the orchestrator does the job itself with its own tools (`job_end` says `role: "orchestrator"`) |
 | Stream | `init.mode` is `normal` | `init.mode` is `orchestrator`, plus the `job_*` events below |
 
@@ -388,7 +388,7 @@ Besides reading, searching, editing, writing, running commands, the web and MCP 
 | `handoff` | only when the model lacks an ability (seeing images, hearing audio, making images, thinking hard, reading far more text than its window) and one of the user's other models has it: the step goes to the best of those (the next when it fails) and its answer comes back |
 | `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list; only with `--workflow` |
 | `batch` | only for a model whose provider takes one tool call per reply: several read-only lookups in one call |
-| `more_tools` | only for small models (by the rankings): they get the core tools and call this to turn the others on; only with `--workflow` |
+| `more_tools` | only for small models (Quick by the rankings, or unknown and guessed small): they get the core tools and call this to turn the others on; only with `--workflow` |
 | `todo` | the plan; a step can carry `criteria` |
 | `skill`, `background`, `lsp` | the user's skills, long-running commands, language-server answers |
 | `guide`, `memory` | guides for kinds of work, notes; only with `--workflow` |

@@ -365,7 +365,7 @@ test('orchestrator: a worker that fails (400) hands the job to the next two at o
   const r = await heart(['-p', '--orchestrate', ...stream, 'Look around'], { cwd: orchestra(project(), ['fake-b', 'fake-c', 'nemotron-lite', 'nemotron-big']) })
   assert.equal(r.code, 0)
   const res = resultsOf(r.out).join('\n')
-  assert.match(res, /Job #1 \(research, hardest\) done by fake fake-main/, 'no worker left: the orchestrator did the job itself')
+  assert.match(res, /Job #1 \(research, Expert\) done by fake fake-main/, 'no worker left: the orchestrator did the job itself')
   for (const m of ['fake-c', 'nemotron-big', 'nemotron-lite', 'fake-b']) assert.match(res, new RegExp(`${m}: 400`), `${m} named`)
   const order = (await fake.requests()).map((q) => q.model).filter((m) => m !== 'fake-main')
   assert.equal(order[0], 'fake-c', 'one model first')

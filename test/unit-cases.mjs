@@ -923,13 +923,13 @@ test('each model\'s strengths from its own results, per kind of job: the orchest
   const a = { provider: 'sa', model: 'alpha-ui' }
   const b = { provider: 'sb', model: 'beta-ui' }
   const d = { provider: 'sc', model: 'delta-ui' }
-  for (let i = 0; i < 4; i++) record(b, 'done', 'webui', 'ui') // b: right every time at ui
-  for (let i = 0; i < 4; i++) record(d, 'failed', 'webui', 'ui') // d: wrong every time
-  record(a, 'done', 'webui', 'ui') // a: one result: too few to count
+  for (let i = 0; i < 4; i++) record(b, 'done', 'all', 'ui') // b: right every time at ui
+  for (let i = 0; i < 4; i++) record(d, 'failed', 'all', 'ui') // d: wrong every time
+  record(a, 'done', 'all', 'ui') // a: one result: too few to count
   assert.ok(strengthOf(b, 'ui').score > 0.9 && strengthOf(d, 'ui').score === 0 && strengthOf(b, 'bugfix') === null)
   assert.deepEqual(byStrength([a, d, b], 'ui').map((m) => m.provider), ['sb', 'sa', 'sc']) // proven, unknown, bad
   assert.deepEqual(byStrength([a, d, b], 'bugfix').map((m) => m.provider), ['sa', 'sd'.replace('sd', 'sc'), 'sb']) // nothing proven for another kind: the order given
-  const lad = ladder([a, d, b].map((m) => ({ ...m, tools: true })), 'webui', false, 'ui')
+  const lad = ladder([a, d, b].map((m) => ({ ...m, tools: true })), false, 'ui')
   const first = Object.values(lad).find((l) => l.length > 1) ?? Object.values(lad).flat()
   assert.ok(first.findIndex((m) => m.provider === 'sb') < first.findIndex((m) => m.provider === 'sc') || !first.some((m) => m.provider === 'sc'))
 })
@@ -1147,6 +1147,9 @@ test('Reset to defaults on a settings page drops only that page\'s settings; the
     for (const k of ['replyStart', 'replyIdle', 'trackRecord', 'effort']) assert.equal(cfg[k], undefined, k)
     assert.deepEqual(cfg.rotation, { then }, 'the order stays; how a failure is handled goes')
     assert.equal(cfg.permissions, 'ask', 'another page\'s setting is untouched')
+    cfg.levelRanges = [40, 65, 85]
+    await s.api('POST /api/reset', { part: 'mode' })
+    assert.equal(cfg.levelRanges, undefined, 'the Mode page\'s level ranges go with its reset')
     await s.api('POST /api/reset', { part: 'notify' })
     assert.deepEqual(cfg.telegram, { token: 't', chat: 1 }, 'the bot stays connected')
     await assert.rejects(() => s.api('POST /api/reset', { part: 'providers' }))
@@ -1180,18 +1183,147 @@ test('adding a provider that\'s there already is refused: the same name, or the 
   }
 })
 
-test('BenchLM\'s leaderboard is read: overall as general, its coding and agentic lists, each model by name, slug and key', async () => {
+test('BenchLM\'s leaderboard is read: each ranked model\'s overall score as it is (0 to 1), by its name, slug and key; a row with no score is left out', async () => {
   const { parseBenchLM } = await import('../src/rank-sources.js')
-  const row = (model, slug, displayScore) => ({ model, slug, canonicalModelKey: slug, displayScore })
+  const row = (model, slug, displayScore) => ({ model, slug, canonicalModelKey: `lab/${slug}`, displayScore })
   const lists = parseBenchLM(JSON.stringify({
-    items: [row('Big One', 'big-one', 90), row('Small One', 'small-one', 40), { model: 'No Score', slug: 'x' }],
-    categories: { coding: [row('Big One', 'big-one', 70), row('Small One', 'small-one', 80)], math: [row('Big One', 'big-one', 99)] },
+    items: [row('Qwen3.8-27B', 'qwen3-8-27b', 53.5), row('Big One', 'big-one', 140), row('Neg', 'neg', -3), { model: 'No Score', slug: 'x' }, { slug: 'no-name', displayScore: 50 }],
+    categories: { coding: [row('Big One', 'big-one', 70)] }, // its category lists are not used
   }))
-  assert.deepEqual(lists.map((l) => l.kinds), [['general'], ['coding']])
-  const [all, coding] = lists
-  assert.equal(all.pct[all.names.indexOf('Big One')], 1)
-  assert.equal(all.pct[all.names.indexOf('big-one')], 1, 'the slug is another name for it')
-  assert.ok(!all.names.includes('No Score'))
-  assert.equal(coding.pct[coding.names.indexOf('Small One')], 1)
+  assert.equal(lists.length, 1)
+  const [l] = lists
+  assert.deepEqual(l.kinds, ['overall'])
+  const at = (n) => l.pct[l.names.indexOf(n)]
+  assert.equal(at('Qwen3.8-27B'), 0.535)
+  assert.equal(at('qwen3-8-27b'), 0.535, 'the slug is another name for it')
+  assert.equal(at('lab/qwen3-8-27b'), 0.535, 'so is its key')
+  assert.equal(at('Big One'), 1, 'clamped to 1')
+  assert.equal(at('Neg'), 0, 'and to 0')
+  assert.ok(!l.names.includes('No Score') && !l.names.includes('no-name'))
   assert.throws(() => parseBenchLM('{"items":[]}'), /no model/)
+})
+
+// the rankings of the sandbox's own made-up sources, and what they say (Nibedita's blend_test.go)
+async function withRankings(sources, models, config, body) {
+  const { HOME, readJson, writeJson, CONFIG_FILE } = await import('../src/config.js')
+  const R = await import('../src/rankings.js')
+  const dir = path.join(HOME, 'rankings')
+  const files = [...Object.keys(sources).map((k) => path.join(dir, `${k}.json`)), path.join(dir, 'fit.json'), path.join(HOME, 'model-lists.json'), path.join(HOME, 'levels.json')]
+  const was = readJson(CONFIG_FILE, {})
+  fs.mkdirSync(dir, { recursive: true })
+  for (const [k, lists] of Object.entries(sources)) fs.writeFileSync(path.join(dir, `${k}.json`), JSON.stringify({ v: 1, at: Date.now(), lists }))
+  fs.writeFileSync(path.join(HOME, 'model-lists.json'), JSON.stringify({ p: { baseUrl: 'x', models } }))
+  if (config) writeJson(CONFIG_FILE, { ...was, ...config })
+  R.forgetRankings()
+  try {
+    await body(R)
+  } finally {
+    await tick() // a level kept in the background lands first
+    for (const f of files) fs.rmSync(f, { force: true })
+    writeJson(CONFIG_FILE, was)
+    R.forgetRankings()
+  }
+}
+const tick = () => new Promise((done) => setImmediate(done))
+
+test('BenchLM decides: a model it has is its score there; the others\' mean is put on its scale by a line through the models both know; one no source knows is guessed', async () => {
+  const names = []
+  const overall = []
+  const others = []
+  // ten models both know: BenchLM = .2 + .5 x the others' percentile
+  for (let i = 0; i < 10; i++) names.push(`known-${i}`), overall.push(0.2 + 0.5 * (i / 9)), others.push(i / 9)
+  // two the others rank in a way BenchLM does not agree with: BenchLM wins
+  names.push('new-big', 'old-small'), overall.push(0.58, 0.53), others.push(0.1, 0.9)
+  const listed = [...names, 'only-others', 'nobody-7b']
+  const sources = { benchlm: [{ names, pct: overall, kinds: ['overall'] }], epoch: [{ names: [...names, 'only-others'], pct: [...others, 0.6], kinds: ['general'] }] }
+  await withRankings(sources, listed, null, async (R) => {
+    const p = (m) => R.priorOf(m)
+    assert.deepEqual(p('new-big'), { score: 0.58, guessed: false }, "BenchLM's score is the model's")
+    assert.ok(p('new-big').score > p('old-small').score, 'the others\' opposite order did not win')
+    // before the line is made the others stand as they are (provisional); once made, on BenchLM's scale
+    assert.equal(p('only-others').score, 0.6)
+    await R.fitted()
+    const want = 0.2 + 0.5 * 0.6
+    assert.ok(Math.abs(p('only-others').score - want) < 0.02 && !p('only-others').guessed, `only the others know it: ${p('only-others').score}, want about ${want}`) // the two that disagree pull the line a little
+    assert.equal(p('nobody-7b').guessed, true)
+    // the line is kept: a new run of it needs no pass over the models
+    const { HOME } = await import('../src/config.js')
+    assert.ok(JSON.parse(fs.readFileSync(path.join(HOME, 'rankings', 'fit.json'), 'utf8')).line.a > 0)
+  })
+})
+
+test('the line is fitted only with enough models both know, and only when it rises', async () => {
+  const { fitLine } = await import('../src/rankings.js')
+  const pts = (n, f) => Array.from({ length: n }, (_, i) => [i / n, f(i / n)])
+  const fit = (ps) => fitLine(ps.map((x) => x[0]), ps.map((x) => x[1]))
+  const l = fit(pts(8, (x) => 0.2 + 0.5 * x))
+  assert.ok(Math.abs(l.a - 0.5) < 1e-9 && Math.abs(l.b - 0.2) < 1e-9)
+  assert.equal(fit(pts(7, (x) => 0.2 + 0.5 * x)), null, 'fewer than 8: none')
+  assert.equal(fit(pts(10, (x) => 0.9 - 0.5 * x)), null, 'a line that falls would say the opposite of BenchLM')
+  assert.equal(fit(pts(10, () => 0.5)), null)
+})
+
+test('levels: Unrated for the models no ranking knows, then Quick, Everyday, Build, Expert by the boundaries (a boundary belongs to the level above); a model moves only 5 points past one', async () => {
+  const at = [['m95', 0.95], ['m85', 0.85], ['m80', 0.8], ['m79', 0.79], ['m60', 0.6], ['m59', 0.59], ['m35', 0.35], ['m34', 0.34], ['m0', 0], ['hold', 0.62]]
+  const sources = { benchlm: [{ names: at.map((x) => x[0]), pct: at.map((x) => x[1]), kinds: ['overall'] }] }
+  const names = [...at.map((x) => x[0]), 'nobody-7b']
+  await withRankings(sources, names, null, async (R) => {
+    const lv = (m) => R.levelOf({ provider: 'p', model: m })
+    assert.deepEqual(R.LEVELS, ['Unrated', 'Quick', 'Everyday', 'Build', 'Expert'])
+    assert.deepEqual(['m95', 'm85', 'm80', 'm79', 'm60', 'm59', 'm35', 'm34', 'm0', 'nobody-7b'].map(lv), ['Expert', 'Expert', 'Expert', 'Build', 'Build', 'Everyday', 'Everyday', 'Quick', 'Quick', 'Unrated'])
+    assert.equal(R.isSmall({ provider: 'p', model: 'm0' }), true)
+    assert.equal(R.isSmall({ provider: 'p', model: 'm95' }), false)
+    assert.equal(R.isSmall({ provider: 'p', model: 'nobody-400b' }), false, 'unknown, and its name says big: not small')
+    assert.equal(R.isSmall({ provider: 'p', model: 'nobody-0.8b' }), true, 'unknown, and its name says small')
+    // hysteresis: "hold" is Build at 62 and stays Build down to 55, is Everyday below; once Everyday it stays until 65
+    const set = async (v) => {
+      await tick()
+      const { HOME } = await import('../src/config.js')
+      fs.writeFileSync(path.join(HOME, 'rankings', 'benchlm.json'), JSON.stringify({ v: 1, at: Date.now() + v * 1000, lists: [{ names: ['hold'], pct: [v / 100], kinds: ['overall'] }] }))
+      R.forgetRankings()
+      await tick()
+    }
+    assert.equal(lv('hold'), 'Build')
+    await set(57)
+    assert.equal(lv('hold'), 'Build', '57 after Build: kept')
+    await set(54)
+    assert.equal(lv('hold'), 'Everyday', '54: past the margin')
+    await set(64)
+    assert.equal(lv('hold'), 'Everyday', '64 after Everyday: kept')
+    await set(65)
+    assert.equal(lv('hold'), 'Build', '65: moves')
+  })
+})
+
+test('the level boundaries are yours: three whole numbers 0 to 100 in steps of 5, each above the last; new ones apply at once, with no model held by the margin', async () => {
+  const { validRanges, DEFAULT_RANGES } = await import('../src/rankings.js')
+  assert.deepEqual(DEFAULT_RANGES, [35, 60, 80])
+  for (const bad of [[60, 35, 80], [35, 35, 80], [-5, 60, 80], [35, 60, 105], [35, 62, 80], [35, 60], 'x', null, [35.5, 60, 80]]) assert.equal(validRanges(bad), false, JSON.stringify(bad))
+  assert.equal(validRanges([0, 5, 100]), true)
+  const cfg = {}
+  for (const bad of [[60, 35, 80], [35, 60], [35, 61, 80], 'x']) assert.throws(() => setSetting(cfg, 'levelRanges', bad), /levelRanges/)
+  setSetting(cfg, 'levelRanges', [40, 65, 85])
+  assert.deepEqual(cfg.levelRanges, [40, 65, 85])
+  setSetting(cfg, 'levelRanges', [35, 60, 80])
+  assert.equal(cfg.levelRanges, undefined, 'the defaults are not kept')
+  const sources = { benchlm: [{ names: ['a', 'b', 'c'], pct: [0.9, 0.7, 0.5], kinds: ['overall'] }] }
+  await withRankings(sources, ['a', 'b', 'c'], { levelRanges: [10, 20, 30] }, async (R) => {
+    const lv = (m) => R.levelOf({ provider: 'p', model: m })
+    assert.deepEqual(['a', 'b', 'c'].map(lv), ['Expert', 'Expert', 'Expert'])
+    const { CONFIG_FILE, readJson, writeJson } = await import('../src/config.js')
+    await tick()
+    writeJson(CONFIG_FILE, { ...readJson(CONFIG_FILE, {}), levelRanges: [60, 80, 95] })
+    assert.deepEqual(['a', 'b', 'c'].map(lv), ['Build', 'Everyday', 'Quick'], 'exact, whatever the levels were')
+  })
+})
+
+test('the orchestrator\'s levels: a model no ranking knows serves Quick\'s jobs only when no Quick model can take one', async () => {
+  const sources = { benchlm: [{ names: ['strong', 'weak'], pct: [0.9, 0.2], kinds: ['overall'] }] }
+  await withRankings(sources, ['strong', 'weak', 'nobody-7b'], null, async () => {
+    const { ladder, SIZES, WORK } = await import('../src/orchestrator.js')
+    assert.deepEqual(SIZES, ['Quick', 'Everyday', 'Build', 'Expert'])
+    assert.deepEqual([...new Set(Object.values(WORK))], ['all'], 'one ladder for every kind of job')
+    const lad = ladder(['strong', 'weak', 'nobody-7b'].map((model) => ({ provider: 'p', model, tools: true })))
+    assert.deepEqual(Object.fromEntries(Object.entries(lad).map(([l, ms]) => [l, ms.map((m) => m.model)])), { Unrated: ['nobody-7b'], Quick: ['weak'], Everyday: [], Build: [], Expert: ['strong'] })
+  })
 })

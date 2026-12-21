@@ -15,7 +15,7 @@ import { readJson, HOME, outOfGit, hideSecrets } from './config.js'
 import { c, diffLines, renderDiff, planPick } from './ui.js'
 import { pageCheck } from './check.js'
 import { killTree } from './spawn.js'
-import { scoreOf, levelOf } from './rankings.js'
+import { scoreOf, isSmall } from './rankings.js'
 import { byRecord } from './record.js'
 import { family } from './client.js'
 import { guarded, wouldStop, running } from './guard.js'
@@ -949,14 +949,14 @@ export const ABILITIES = {
 // The abilities this model lacks and one of the team has: the handoff tool's choices
 export const handoffAbilities = (me, team) => Object.keys(ABILITIES).filter((a) => !ABILITIES[a].has(me, me) && team.some((t) => ABILITIES[a].has(t, me)))
 
-// A small model (its level in the rankings, agentic work: rankings.js levelOf) gets the core tools and a
+// A small model (Quick in the rankings, or unknown and guessed small: rankings.js isSmall) gets the core tools and a
 // more_tools tool that turns the others on by name: each tool's text costs tokens a small model's window can't spare
 const CORE = new Set(['read_file', 'search', 'list_files', 'edit_file', 'write_file', 'run_command', 'todo', 'ask_user', 'more_tools'])
 export function smallModel(s) {
   const c = s.client
   if (!c?.model || !s.workflow) return false
   const key = `${c.provider}/${c.model}`
-  if (s.smallKey !== key) (s.smallKey = key), (s.small = levelOf({ provider: c.provider, model: c.model }, 'agentic') === 'small') // asked once per model
+  if (s.smallKey !== key) (s.smallKey = key), (s.small = isSmall({ provider: c.provider, model: c.model })) // asked once per model
   return s.small
 }
 export function toolsFor(s) {
@@ -1021,7 +1021,7 @@ export function extraTools(s) {
     if (s.orchestrator) {
       // the orchestrator's jobs: the kind of work and its size; HeartCode picks the model (orchestrator.js)
       const kinds = ['code', 'bugfix', 'ui', 'review', 'research', 'shell', 'data', 'writing', 'other']
-      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['small', 'medium', 'big', 'hardest'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
+      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
     } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
   return [...out, ...(s.director && s.workflow && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)

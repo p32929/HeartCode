@@ -22,7 +22,7 @@ import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
 import { SWITCHES, LEVELS, checkSwitches } from './permissions.js'
 import { loadSkills, frontMatter, skillFiles } from './skills.js'
-import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport } from './rankings.js'
+import { loadRankings, refreshRankings, rankIn, viewOf, sourceReport, rangesOf, validRanges, DEFAULT_RANGES } from './rankings.js'
 import { renameRecords, mergeRecords, allRecords } from './record.js'
 // a model's places in LMArena's public rankings, shown on Your models: { coding, web, vision } as { rank, of, score }
 const RANKED_ON = { coding: 'text:coding', web: 'webdev:webdev', vision: 'vision:overall' }
@@ -613,7 +613,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     helpers: helpersOf(cfg.helpers), // { 'provider/model': [jobs] }
     helpersAuto: cfg.helpersAuto === true, // picked for you (pickHelpers), again whenever what's known changes: the models #1 may start as helpers, and what you picked each for
     jobs: HELPER_JOBS,
-    settings: { permissions: cfg.permissions ?? 'all', permissionSwitches: cfg.permissionSwitches ?? {}, effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), ...speedOf(cfg) },
+    settings: { permissions: cfg.permissions ?? 'all', permissionSwitches: cfg.permissionSwitches ?? {}, effort: cfg.effort ?? 'default', theme: cfg.theme ?? 'dark', context: cfg.context ?? null, ...Object.fromEntries(Object.keys(TOGGLES).map((k) => [k, cfg[k] !== false])), logs: kindsOn(cfg), logDetail: cfg.logDetail === 'summary' ? 'summary' : 'full', logDays: logDays(cfg), testTimeout: testWaitOf(cfg), levelRanges: rangesOf(), levelRangesDefault: DEFAULT_RANGES, ...speedOf(cfg) },
     logs: { runs: tilde(path.join(LOGS, 'runs')), requests: tilde(REQUESTS) },
     voice: cfg.voice ? JSON.stringify(cfg.voice, null, 2) : '',
     statusBar: cfg.statusBar === undefined ? null : cfg.statusBar, // false (off), a list of lines, or null (default)
@@ -1036,7 +1036,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
         mode: () => {
           setFolder({ mode: 'orchestrator' })
           for (const k of PICK_KINDS) setFolder({ set: k, list: [] })
-          drop('helpersAuto')
+          drop('helpersAuto', 'levelRanges')
         },
         permissions: () => drop('permissions', 'permissionSwitches', 'director'),
         web: () => { const url = cfg.search?.searxng; cfg.search = url ? { searxng: url } : undefined; save('setting:search') },
@@ -1685,6 +1685,7 @@ export const SETTING_INFO = {
   context: ['a number of tokens, or empty for what the model says', "the context window, whatever the model's profile says"],
   replyStart: [`seconds, ${SPEED_LIMITS.replyStart.join(' to ')}`, "Give up: a model that hasn't started its reply by then failed (the next one takes over)"],
   replyIdle: [`seconds, ${SPEED_LIMITS.replyIdle.join(' to ')}`, 'Stalled: a reply that stops sending for this long failed'],
+  levelRanges: ['three whole numbers 0 to 100 in steps of 5, each above the last, like [35, 60, 80]; empty for those', 'Level ranges: where Everyday, Build and Expert start on a model\'s score (0 to 100); Quick is below the first, Unrated is for the models no ranking knows'],
   testTimeout: ['seconds, 1 to 600', "Tests wait: how long a model's test on the settings page waits for its answer"],
   logDetail: [DETAILS.join(' or '), "how much of each request the requests log keeps"],
   logDays: ['days, 1 to 3650', 'how long logs are kept'],
@@ -1705,8 +1706,9 @@ export function setSetting(cfg, name, value) {
   if (name === 'logDetail' && !DETAILS.includes(value)) throw new Error(`logDetail: ${DETAILS.join(' or ')}`)
   if (name === 'testTimeout' && !(Number.isInteger(value) && value >= 1 && value <= 600)) throw new Error('test timeout: a whole number of seconds, 1 to 600')
   if (name in SPEED_LIMITS && !(Number.isInteger(value) && value >= SPEED_LIMITS[name][0] && value <= SPEED_LIMITS[name][1])) throw new Error(`${name}: a whole number, ${SPEED_LIMITS[name][0]} to ${SPEED_LIMITS[name][1]}`)
+  if (name === 'levelRanges' && value !== null && !validRanges(value)) throw new Error('levelRanges: three whole numbers from 0 to 100, in steps of 5, each above the one before (like 35, 60, 80)')
   if (!(name in SETTING_INFO)) throw new Error(`no setting "${name}"`)
-  cfg[name] = (name === 'effort' && value === 'default') || (name === 'permissionSwitches' && !Object.keys(value).length) ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
+  cfg[name] = (name === 'effort' && value === 'default') || (name === 'levelRanges' && (value === null || String(value) === String(DEFAULT_RANGES))) || (name === 'permissionSwitches' && !Object.keys(value).length) ? undefined : name === 'context' ? (value === null ? undefined : Number(value)) : value
   const notes = ['replyStart', 'replyIdle', 'testTimeout'].includes(name) ? fitTimes(cfg, name) : [] // the others moved to fit
   if (name === 'logDetail') useRequestLog(cfg) // from the next request (a running HeartCode takes it in too: applySettings)
   if (name === 'logDays') pruneLogs(value) // older ones go now

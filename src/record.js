@@ -37,8 +37,7 @@ export function renameRecords(from, to) {
 // A faded count of results and their summed quality: { n, sum } (score = sum / n)
 const addQuality = (q, quality) => ({ n: (q?.n ?? 0) * 0.97 + 1, sum: (q?.sum ?? 0) * 0.97 + quality })
 
-// One event for a model ({ provider, model }); category (coding, webui, agentic, research, writing) says what kind of
-// work it was, so its score there is its own. Older events fade (each new one counts a little more
+// One event for a model ({ provider, model }); category (the one: rankings.js CATEGORY) and kind (code, bugfix, ui…) say what the work was. Older events fade (each new one counts a little more
 // than the last: after about 25 more, an event counts half), so a model that got better shows it.
 export function record(t, what, category, kind) {
   if (!records.on || !t?.model || !WEIGHT[what]) return
@@ -97,12 +96,6 @@ export function fumble(t, tool) {
 export const fumbled = (t) => (records.on && t?.provider ? Object.keys(recordOf(t)?.tools ?? {}) : [])
 export const allRecords = () => all()
 export const recordOf = (t) => all()[key(t)] ?? null
-// Its own results as { jobs, score } (score -0.5 to 1) for the ranking blend: in that category, else all its work; null with none
-export function ownOf(t, category) {
-  const r = records.on && t?.provider ? recordOf(t) : null
-  const q = r?.cats?.[category]?.n > 0 ? r.cats[category] : r?.q
-  return q?.n > 0 ? { jobs: q.n, score: q.sum / q.n } : null
-}
 // Its own results in one kind of job as { jobs, score } (score -0.5 to 1), null with none: what the orchestrator routes by
 export function strengthOf(t, kind) {
   const q = records.on && t?.provider ? recordOf(t)?.kinds?.[kind] : null
