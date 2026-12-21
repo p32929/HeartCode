@@ -38,8 +38,12 @@ With `--json`:
 ```json
 { "models": [
     { "id": "auto", "fallbacks": true },
-    { "id": "groq/openai/gpt-oss-120b", "provider": "groq", "model": "openai/gpt-oss-120b", "place": 1 },
-    { "id": "openrouter/qwen/qwen3-coder", "provider": "openrouter", "model": "qwen/qwen3-coder", "place": 2 } ],
+    { "id": "groq/openai/gpt-oss-120b", "provider": "groq", "model": "openai/gpt-oss-120b", "place": 1,
+      "tools": true, "vision": false, "thinking": true, "audio": false, "imageOutput": false, "context": 131072,
+      "guessed": false, "cost": { "input": 0.15, "output": 0.6 }, "test": { "works": true, "ms": 640, "at": 1797766597000 } },
+    { "id": "openrouter/qwen/qwen3-coder", "provider": "openrouter", "model": "qwen/qwen3-coder", "place": 2,
+      "tools": true, "vision": false, "thinking": false, "audio": false, "imageOutput": false, "context": 262144,
+      "guessed": false, "cost": null, "test": null } ],
   "providers": [
     { "name": "groq", "baseUrl": "https://api.groq.com/openai/v1", "list": true, "models": ["groq/…"] },
     { "name": "local", "baseUrl": "http://127.0.0.1:9/v1", "list": true, "models": [], "error": "cannot reach …" } ] }
@@ -52,6 +56,24 @@ With `--json`:
   chose a set of models for that folder in HeartCode (`/select_model`): then that set. (`default`
   is its old name and still works.)
 - **the user's models** (`place` 1, 2, …), as `provider/model`: #1 is the one `auto` starts with.
+
+With `--json`, each of the user's models also says what it can do, so a caller can pick one for a job
+(one that sees for a screenshot, one that calls tools for agent work):
+
+| Field | |
+|---|---|
+| `tools` | it calls tools (false: it works in a slower guided mode, the tool calls as text) |
+| `vision` | it sees images (false: an image sent with a task is described to it by one of the user's models that sees) |
+| `thinking` | it thinks before answering (`--effort` applies) |
+| `audio` | it takes audio in |
+| `imageOutput` | it makes images |
+| `context` | its context window in tokens (`null`: not known) |
+| `guessed` | `true`: neither its test, the user, nor models.dev knows it, so the fields above are HeartCode's assumptions |
+| `cost` | what its provider's own model list says it costs, in US dollars per million tokens: `{ input, output }` (each `null` when only the other is said); both `0`: free. `null`: the provider doesn't say. One shape whatever the provider calls it (`pricing`, `cost`, `input_price`…); read from the list as the settings page last fetched it. Not models.dev's prices (for a proxy they're often wrong) |
+| `test` | its last test on the settings page: `{ works, ms, at }` (and `error` when it failed), or `null` if never tested |
+
+These come from the model's own test (what it really did), what the user set on the settings page, then
+models.dev, in that order.
 
 No model set up yet: `models` is empty (and `heart -p` fails with "no model set up").
 `heart models [--all] <filter>` keeps only the ids that contain `<filter>`.
@@ -161,7 +183,7 @@ A run is in one of two modes, chosen by the caller and fixed for the run:
 | | Normal (the default) | Orchestrator (`--orchestrate`) |
 |---|---|---|
 | Who works | one model reads, edits and runs commands; it can hand a job to a helper (`agent` tool: one of the user's models, or itself) | one model (the orchestrator) plans, reads, searches and checks; it can't edit or run commands; each change, command or check is a **job** for a **worker** |
-| Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder, else any of the user's models |
+| Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder; none picked: the orchestrator's own model(s) do every job and side job |
 | Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and size (`small` to `hardest`), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. Research jobs go before coding jobs |
 | No worker can take the job, or all failed it | (n/a) | the orchestrator does the job itself with its own tools (`job_end` says `role: "orchestrator"`) |
 | Stream | `init.mode` is `normal` | `init.mode` is `orchestrator`, plus the `job_*` events below |
@@ -303,8 +325,8 @@ tools still work, in a slower guided mode.
 
 In normal mode the model in use knows the user's other models and works with them through its `agent` tool.
 The models it can hand a job to are the workers, the same list as orchestrator mode's: the ones the user picked
-on the settings page's *Mode & workers* (or `/workers`), else this run's models (a run pinned with `-m`: none
-besides it), best-ranked first. For each model it's told what it can do (context, tools, images,
+on the settings page's *Mode & workers* (or `/workers`), else this run's models (a run pinned with `-m`, or one selected model: none
+besides it, that model does every side job itself; orchestrator mode with no workers picked: the orchestrator's models), best-ranked first. For each model it's told what it can do (context, tools, images,
 thinking), its places in LMArena's rankings, how fast it answered its test and its track
 record in HeartCode, and picks with that. A helper that fails is handed to the best-ranked capable model not tried yet
 (rankings and track record, among the workers, then the model in use) until one does the job; the

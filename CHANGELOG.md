@@ -2,6 +2,81 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.261 (2026-12-21)
+
+- **No workers picked: the orchestrator does everything.** In orchestrator mode with no workers picked, the
+  orchestrator's own model(s) take the jobs and every side job (helpers, council, handoffs, image descriptions,
+  reviews, chores, summaries); before, any of your models could. In manual mode the side jobs go to the models
+  that answer, so with one model selected it does all of them and no other model is asked. One function,
+  `sideModels()`, decides this for every picker. The settings page and the docs say so.
+
+## 0.1.260 (2026-12-21)
+
+- **BenchLM is one more source of model scores** (benchlm.ai's public leaderboard, no key): its overall score
+  counts as a general ranking, its coding and agentic lists for those categories. Fetched daily like the others,
+  kept in `~/.heart/rankings/benchlm.json`. (Artificial Analysis, the other source Nibedita uses, needs an API key.)
+
+## 0.1.259 (2026-12-21)
+
+- **`heart models --json` gives each model's price as its provider lists it**, in one shape whatever the
+  provider calls it: `cost: { input, output }` in US dollars per million tokens (both 0: free; `null`: the
+  provider doesn't say). SKILL.md documents it.
+
+## 0.1.258 (2026-12-21)
+
+- **`heart models --json` says what each model can do**: `tools`, `vision`, `thinking`, `audio`, `imageOutput`,
+  `context`, `guessed` (nothing knows it: assumed), and its last test (`works`, `ms`, `error`, `at`), from its
+  test, what you set, then models.dev. 5,000 models in under a second. Plain `heart models` is unchanged.
+  SKILL.md documents the fields.
+
+## 0.1.257 (2026-12-21)
+
+- **Fixed: searching Providers for a provider's name found nothing** when none of its models had the word in
+  them ("local"); a provider whose name or address matches now shows, as do the ones with a model that matches.
+
+## 0.1.256 (2026-12-21)
+
+- **A custom model can be deleted**: in a provider's models dialog, a model added by its name has **Delete**
+  (after a confirm; it leaves your list too when it's in it).
+
+## 0.1.255 (2026-12-21)
+
+- **Providers show whether they use a key**: a key icon after the name (hover: the key, masked), or an open lock
+  for one that answers without a key (a server on this computer, a free endpoint). Coding CLIs show neither (they
+  use their own sign-in).
+
+## 0.1.254 (2026-12-21)
+
+- **A provider that's there already isn't added again**: the same name, or the same address with the same key,
+  is refused with what to do ("edit it instead"); the same address with another key (another account) is still
+  fine, and editing a provider is too.
+
+## 0.1.253 (2026-12-21)
+
+- **Add provider shows it's working**: the button turns into a spinner and "Adding…" ("Saving…" when editing)
+  until the provider is saved, and can't be pressed twice.
+
+## 0.1.252 (2026-12-21)
+
+- **Dialogs close with a Dismiss button**, no cross: a provider's models, Mode & workers' models, a model's
+  details, and the test result dialogs (were "Close"). Clear buttons no longer get an × icon.
+
+## 0.1.251 (2026-12-21)
+
+- **A provider just added opens its models' dialog at once**, its list asked of it then, to pick from (free,
+  paid, all, by name).
+- **Fixed: a provider just added sometimes showed no models**: a request for only what's kept (when the page is
+  drawn) could be on its way when the real one was asked, and the real one was dropped; it's asked again once
+  that's back.
+
+## 0.1.250 (2026-12-21)
+
+- **Add free, paid or all models**: a provider's dialog has All · Free · Paid · Price unknown (with counts), and
+  Tick all shown takes what's shown; the Providers page has "Add the [free ▾] models of the ticked providers (or
+  all that are on) to your list", which loads the lists it needs first. Free: the provider lists it at $0, or its
+  name says free; paid: a price above $0, or the provider says it costs; the rest: price unknown.
+- **opencode Zen's prices are read** from its model list (cost.text.input/output), like OpenRouter's and others'.
+
 ## 0.1.249 (2026-12-20)
 
 - **Helpers are workers**: one list for both modes. In orchestrator mode the workers take the orchestrator's

@@ -1154,3 +1154,44 @@ test('Reset to defaults on a settings page drops only that page\'s settings; the
     s.close()
   }
 })
+
+test('a provider\'s own price is read from its model list, opencode Zen\'s shape too', async () => {
+  const { listedPrice } = await import('../src/settings.js')
+  assert.deepEqual(listedPrice({ cost: { text: { input: { price: 0, cache: { read: 0 } }, output: { price: 0 } } } }), { input: 0, output: 0 }, 'Zen: free')
+  assert.deepEqual(listedPrice({ cost: { text: { input: { price: 1.25 }, output: { price: 10 } } } }), { input: 1.25, output: 10 }, 'Zen: $ per million')
+  assert.deepEqual(listedPrice({ pricing: { prompt: '0.000001', completion: '0.000002' } }), { input: 1, output: 2 }, 'OpenRouter: per token')
+  assert.equal(listedPrice({ id: 'x' }), undefined, 'no price said')
+})
+
+test('adding a provider that\'s there already is refused: the same name, or the same address and key', async () => {
+  const { startSettings } = await import('../src/settings.js')
+  const cfg = { providers: { groq: { baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k1' } } }
+  const s = await startSettings({ cfg })
+  try {
+    await assert.rejects(() => s.api('POST /api/provider', { name: 'groq', baseUrl: 'https://other.example/v1', apiKey: 'k2' }), /named "groq" already/)
+    await assert.rejects(() => s.api('POST /api/provider', { name: 'groq2', baseUrl: 'https://api.groq.com/openai/v1/', apiKey: 'k1' }), /"groq" is this provider already/)
+    assert.deepEqual(Object.keys(cfg.providers), ['groq'], 'nothing added')
+    await s.api('POST /api/provider', { name: 'groq-work', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k2' }) // the same address with another key: another account
+    assert.ok(cfg.providers['groq-work'])
+    await s.api('POST /api/provider', { name: 'groq', baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k3', was: 'groq' }) // editing it is fine
+    assert.equal(cfg.providers.groq.apiKey, 'k3')
+  } finally {
+    s.close()
+  }
+})
+
+test('BenchLM\'s leaderboard is read: overall as general, its coding and agentic lists, each model by name, slug and key', async () => {
+  const { parseBenchLM } = await import('../src/rank-sources.js')
+  const row = (model, slug, displayScore) => ({ model, slug, canonicalModelKey: slug, displayScore })
+  const lists = parseBenchLM(JSON.stringify({
+    items: [row('Big One', 'big-one', 90), row('Small One', 'small-one', 40), { model: 'No Score', slug: 'x' }],
+    categories: { coding: [row('Big One', 'big-one', 70), row('Small One', 'small-one', 80)], math: [row('Big One', 'big-one', 99)] },
+  }))
+  assert.deepEqual(lists.map((l) => l.kinds), [['general'], ['coding']])
+  const [all, coding] = lists
+  assert.equal(all.pct[all.names.indexOf('Big One')], 1)
+  assert.equal(all.pct[all.names.indexOf('big-one')], 1, 'the slug is another name for it')
+  assert.ok(!all.names.includes('No Score'))
+  assert.equal(coding.pct[coding.names.indexOf('Small One')], 1)
+  assert.throws(() => parseBenchLM('{"items":[]}'), /no model/)
+})

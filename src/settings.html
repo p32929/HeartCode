@@ -83,6 +83,9 @@
   nav .step.done { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
   nav .count.bad { color: var(--red, #f87171); }
   .caps-inline:empty { display: none; }
+  .keyed { display: inline-flex; align-items: center; color: var(--c-amber, #e0af68); } .keyed.open { color: var(--muted); opacity: .75; } .keyed .icon { width: 14px; height: 14px; }
+  button.busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg) } }
   .head .reset-btn { margin-left: auto; align-self: flex-start; flex: none; } .head:has(.reset-btn) { display: flex; gap: 14px; align-items: flex-start; }
   .sb-widths { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; font: 13px/1.4 var(--font, -apple-system, system-ui, sans-serif); }
   #sb-preview { overflow-x: auto; }
@@ -97,6 +100,10 @@
   .pm-row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
   .pm-row.in .nm { color: var(--muted); } .pm-row .st { font-size: 12.5px; color: var(--muted); } .pm-row.in .st { color: var(--accent); }
   .pm-empty { padding: 22px; text-align: center; color: var(--muted); }
+  .pm-kinds { display: flex; gap: 4px; flex: none; }
+  .pm-acts { display: flex; gap: 10px; align-items: center; } .pm-del { color: var(--red, #f87171) !important; padding: 2px 8px; }
+  .cat-kind select { width: auto; min-width: 0; } #fold-all { display: none !important; }
+  .cat-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
   .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
   .catalog section > .rows { display: none; } /* a provider's models: in its dialog */
   section.page.on + section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
@@ -1001,6 +1008,7 @@
             <button class="small ghost" id="on-all" type="button" title="switch every provider on or off (off: kept, but HeartCode skips its models)"></button>
             <button class="small model-only" id="dev-all" type="button" title="ask models.dev what each listed model can do: tool calls, context, thinking, images, price">Update model info</button>
           </div>
+          <div class="cat-kind" id="cat-kind"></div>
           <div class="job-slot" data-where="catalog"></div>
           <div class="cat-list" id="p-list"></div>
           <div class="picks" id="picks" hidden></div>
@@ -1287,16 +1295,18 @@
   </main>
 </div>
 <dialog id="md" class="pm" aria-labelledby="md-title">
-  <div class="pm-h"><div><h2 id="md-title" style="margin:0"></h2><p class="sub" id="md-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="md-close" type="button" aria-label="close">✕</button></div>
+  <div class="pm-h"><div><h2 id="md-title" style="margin:0"></h2><p class="sub" id="md-sub" style="margin:4px 0 0"></p></div></div>
   <div class="pm-bar"><input type="search" id="md-q" placeholder="Search your models…" autocomplete="off"><label class="muted" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="md-only"> Picked only</label></div>
   <div class="pm-list" id="md-list"></div>
+  <div class="pm-foot"><span style="flex:1"></span><button class="small" id="md-close" type="button">Dismiss</button></div>
 </dialog>
 <dialog id="pm" class="pm" aria-labelledby="pm-title">
-  <div class="pm-h"><div><h2 id="pm-title" style="margin:0"></h2><p class="sub" id="pm-sub" style="margin:4px 0 0"></p></div><button class="small ghost" id="pm-close" type="button" aria-label="close">✕</button></div>
+  <div class="pm-h"><div><h2 id="pm-title" style="margin:0"></h2><p class="sub" id="pm-sub" style="margin:4px 0 0"></p></div></div>
   <div class="pm-bar"><input type="search" id="pm-q" placeholder="Search its models…" autocomplete="off"><button class="small" id="pm-tick" type="button">Tick all shown</button><button class="small" id="pm-refetch" type="button">Refetch</button></div>
+  <div class="pm-kinds" id="pm-kinds"></div>
   <div class="pm-list" id="pm-list"></div>
   <form class="pm-custom" id="pm-custom"><span class="muted">A model it has but doesn't list:</span><input type="text" name="name" placeholder="its exact name (several: commas)" autocomplete="off" spellcheck="false"><button class="small" type="submit">Add custom model</button></form>
-  <div class="pm-foot"><span id="pm-count" class="muted"></span><span style="flex:1"></span><button class="small ghost" id="pm-clear" type="button">Clear</button><button class="small primary" id="pm-add" type="button"></button></div>
+  <div class="pm-foot"><span id="pm-count" class="muted"></span><span style="flex:1"></span><button class="small ghost" id="pm-clear" type="button">Clear</button><button class="small" id="pm-close" type="button">Dismiss</button><button class="small primary" id="pm-add" type="button"></button></div>
 </dialog>
 <dialog id="ms" aria-labelledby="ms-title">
   <form>
@@ -1390,13 +1400,13 @@
     <div><h3>Sent</h3><pre id="hello-sent"></pre></div>
     <div><h3>Received <span id="hello-status"></span></h3><pre id="hello-got"></pre></div>
   </div>
-  <div class="actions"><button id="hello-again" type="button">Send again</button><span class="spacer"></span><button class="primary" id="hello-close" type="button">Close</button></div>
+  <div class="actions"><button id="hello-again" type="button">Send again</button><span class="spacer"></span><button class="primary" id="hello-close" type="button">Dismiss</button></div>
 </dialog>
 <dialog id="hellos" aria-labelledby="hellos-title">
   <h2 id="hellos-title"></h2>
   <p class="sub" id="hellos-said"></p>
   <div id="hellos-list"></div>
-  <div class="actions"><button id="hellos-ok" type="button">Tick the ones that answered</button><span class="spacer"></span><button class="primary" id="hellos-close" type="button">Close</button></div>
+  <div class="actions"><button id="hellos-ok" type="button">Tick the ones that answered</button><span class="spacer"></span><button class="primary" id="hellos-close" type="button">Dismiss</button></div>
 </dialog>
 <dialog id="pr" aria-labelledby="pr-title">
   <form>
@@ -1478,6 +1488,7 @@ const ICON = {
   swap: 'M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',
   filter: 'M3 4h18l-7 8v6l-4 2v-8z',
   key: 'M15 7a4 4 0 1 1-3.9 4.9L3 20v1h3l1-1v-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7zM16 8h.01',
+  unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 7.9-.9',
   clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2',
   tool: 'M4 20l6-6M14 4l6 6-8 8-6-6zM15 9l-6 6',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
@@ -1522,7 +1533,7 @@ const BUTTON_ICONS = [
   [/^save|^keep only/i, 'save', 'k-save'], [/^\+|^add|^new /i, 'plus', 'k-add'], [/^install/i, 'download', 'k-save'], [/^import/i, 'download', 'k-info'],
   [/^test|^send a test/i, 'play', 'k-test'], [/^request|^show the raw/i, 'eye', 'k-info'], [/^edit|^set up/i, 'pencil', 'k-edit'],
   [/^remove|^delete|^disconnect/i, 'trash', 'k-del'], [/^stop/i, 'stop', 'k-del'], [/^refresh|^refetch|^retry|^get from models|^look it up|^reset/i, 'refresh', 'k-refresh'],
-  [/^provider ranking/i, 'bars', 'k-info'], [/^clear|^select none/i, 'x', 'k-info'], [/^invert/i, 'swap', 'k-info'], [/^connect|^sign in/i, 'link', 'k-test'],
+  [/^provider ranking/i, 'bars', 'k-info'], [/^invert/i, 'swap', 'k-info'], [/^connect|^sign in/i, 'link', 'k-test'],
   [/^move to top/i, 'upload', 'k-info'], [/^move to bottom/i, 'download', 'k-info'], [/^models \(/i, 'list', 'k-info'], [/^order providers/i, 'bars', 'k-info'], [/^update model info/i, 'refresh', 'k-refresh'], [/^collapse|^expand/i, 'list', 'k-info'], [/^turn off/i, 'x', 'k-del'],
 ]
 // card titles: their icon and color
@@ -2065,17 +2076,24 @@ const MODELS = {} // provider → { list } | { error } | { loading }
 const filters = {}
 // the lists loading now, for the progress card: how many asked for since none was loading, and done
 const listLoads = { total: 0, done: 0, failed: 0 }
+const LOADING = {}
 function loadModels(name, again = false, fresh = false, kept = false) { // kept: what's saved only, nothing asked of the provider
-  if (MODELS[name] && !again) return
-  if (MODELS[name]?.loading) return // already on its way
-  MODELS[name] = { loading: true }
+  if (MODELS[name] && !again) return Promise.resolve()
+  const wait = () => (LOADING[name] ??= new Promise((r) => { const t = setInterval(() => !MODELS[name]?.loading && (clearInterval(t), delete LOADING[name], r()), 150) }))
+  if (MODELS[name]?.loading) {
+    // on its way already; but only what's kept was asked for (the page drawn) and this one asks the provider
+    // (a provider just added, Refetch): asked again once that's back, else a new provider showed no models
+    if (MODELS[name].kept && !kept) return wait().then(() => loadModels(name, true, fresh, false))
+    return wait()
+  }
+  MODELS[name] = { loading: true, kept }
   if (listLoads.done === listLoads.total) Object.assign(listLoads, { total: 0, done: 0, failed: 0 })
   listLoads.total++
   const show = () => listLoads.done === listLoads.total
     ? job('lists')
     : job('lists', { where: ['catalog'], what: 'Loading model lists', done: listLoads.done, total: listLoads.total, detail: listLoads.failed ? `${listLoads.failed} couldn't be listed` : 'from each provider, kept for next time' })
   show()
-  api('/api/models', { name, fresh, saved: kept })
+  return api('/api/models', { name, fresh, saved: kept }) // done when its list is in (addKind waits for it)
     .then(({ models, details, none }) => (MODELS[name] = { list: models, details: details ?? {}, none }), (e) => ((MODELS[name] = { error: e.message }), listLoads.failed++))
     .then(() => (listLoads.done++, show(), redraw()))
 }
@@ -2120,15 +2138,22 @@ $('p-save').onclick = async () => {
   const name = $('p-name').value.trim()
   const k = $('p-key').value.trim()
   const was = editing
-  const r = await act('/api/provider', { name, baseUrl: $('p-url').value, apiKey: k, keepKey: Boolean(was?.key && !k), was: was?.name })
+  const btn = $('p-save')
+  if (btn.disabled) return // already on its way
+  const label = btn.innerHTML
+  btn.disabled = true
+  btn.textContent = was ? 'Saving…' : 'Adding…'
+  btn.classList.add('busy')
+  const r = await act('/api/provider', { name, baseUrl: $('p-url').value, apiKey: k, keepKey: Boolean(was?.key && !k), was: was?.name }).finally(() => ((btn.disabled = false), (btn.innerHTML = label), btn.classList.remove('busy')))
   if (!r) return
   const added = r.providers.find((p) => p.name === name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''))
   if (!added) return
   if (was && $('p-list-on').checked !== was.list) await act('/api/provider/list', { name: added.name, on: $('p-list-on').checked }) // its list switched on or off
   if (was) delete MODELS[was.name]
-  loadModels(added.name, true) // a new one, or a new URL or key: its models (again)
+  loadModels(added.name, true, true) // a new one, or a new URL or key: its models, asked of it now
   toast(was ? `saved ${added.name}` : `added ${added.name}: its models are loading`)
   closeForm()
+  if (!was) return openPM(added.name) // a new provider: its models, to pick from at once
   document.querySelector(`[data-provider="${added.name}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 $('c-what').addEventListener('keydown', (e) => e.key === 'Enter' && $('c-add').click())
@@ -2170,10 +2195,12 @@ function catView(s = S) {
     const listed = m.list ?? []
     const has = new Set(listed)
     const extra = [...new Set([...p.added, ...s.order.filter((t) => t.provider === p.name).map((t) => t.model)])].filter((id) => !has.has(id))
+    // the search: a provider whose name (or address) matches shows with all its models; else the ones that match
+    const named = q && (p.name.toLowerCase().includes(q) || String(p.baseUrl ?? '').toLowerCase().includes(q))
     const ids = [...listed, ...extra]
-      .filter((id) => (!q || id.toLowerCase().includes(q)) && (!freeOnly || isFree(m.details?.[id])))
+      .filter((id) => (!q || named || id.toLowerCase().includes(q)) && (!freeOnly || isFree(m.details?.[id])))
       .sort((a, b) => TOP.test(b) - TOP.test(a) || (catSort === 'price' && costOf(m.details?.[a]) - costOf(m.details?.[b])) || byName(a, b))
-    if ((q || freeOnly) && !ids.length) return [] // searching or free only: the providers with one
+    if (((q && !named) || freeOnly) && !ids.length) return [] // searching or free only: the providers with one (or named so)
     return [{ p, m, ids, own: new Set(extra.filter((id) => !p.added.includes(id))) }]
   })
 }
@@ -2190,6 +2217,28 @@ const notInstalled = (p) => Boolean(cliIdOf(p) && CLIS && !CLIS.find((k) => k.id
 // on, except the CLIs not installed here: those are said, and left off
 const saidLeft = (r) => r?.notInstalled?.length && toast(`${r.notInstalled.join(', ')} ${r.notInstalled.length === 1 ? "isn't" : "aren't"} installed on this computer: left off (switch one on to install it)`, true, 7000)
 // Load models: only the ticked providers that are on are asked for their lists (one request each, side by side)
+// The page-wide add: the free (paid, unknown, all) models of the ticked providers, or of every provider that's on
+let CAT_KIND = 'free'
+function drawCatKind() {
+  if (!S) return
+  const ticked = [...new Set([...PROV_PICKED, ...[...TICKED].map((k) => k.split('/')[0])])].filter((n) => S.providers.some((p) => p.name === n))
+  const on = S.providers.filter((p) => !p.off && p.list !== false).map((p) => p.name)
+  const from = ticked.length ? ticked : on
+  put($('cat-kind'), h('span', { className: 'muted', textContent: 'Add the' }),
+    h('select', { onchange: (e) => (CAT_KIND = e.target.value) }, KINDS.map(([k, label]) => h('option', { value: k, textContent: k === 'all' ? 'all' : label.toLowerCase(), selected: CAT_KIND === k }))),
+    h('span', { className: 'muted', textContent: `models of ${ticked.length ? `the ${ticked.length} ticked provider${ticked.length === 1 ? '' : 's'}` : `all ${on.length} providers that are on`} to your list` }),
+    h('button', { type: 'button', className: 'small primary', 'data-no-ic': '', textContent: 'Add', disabled: !from.length, onclick: () => addKind(from, CAT_KIND) }),
+    ticked.length ? null : h('span', { className: 'muted', textContent: '(tick providers to choose some)' }))
+}
+async function addKind(names, kind) {
+  const need = names.filter((n) => !MODELS[n]?.list)
+  if (need.length) { toast(`loading the model lists of ${need.length} provider${need.length === 1 ? '' : 's'}…`); await Promise.all(need.map((n) => loadModels(n, true))) }
+  const add = names.flatMap((n) => (MODELS[n]?.list ?? []).filter((id) => placeOf(n, id) === undefined && (kind === 'all' || costKind(n, id) === kind)).map((model) => ({ provider: n, model })))
+  const word = kind === 'all' ? '' : kind === 'unknown' ? ' price-unknown' : ` ${kind}`
+  if (!add.length) return toast(`no${word} models to add: they're in your list already, or there are none`)
+  if (!confirm(`Add ${add.length}${word} model${add.length === 1 ? '' : 's'} from ${names.length} provider${names.length === 1 ? '' : 's'} to the end of your list?`)) return
+  saveOrder([...S.order, ...add], `${add.length}${word} models added to your list`)
+}
 // every provider that's on, its list again, in one click
 addEventListener('DOMContentLoaded', () => ($('refetch-all').onclick = () => S && loadSelected(S.providers.map((p) => p.name))))
 const loadSelected = (names) => {
@@ -2604,6 +2653,7 @@ addEventListener('scroll', hideHint, true)
 
 function drawProviders(s) {
   if ($('pm').open) drawPM() // a provider's models, open in its dialog
+  drawCatKind()
   const order = s.order
   const none = !s.providers.length
   // the steps: always on the page (nothing jumps when one is done), ticked off as you go
@@ -2744,9 +2794,10 @@ let PM = null // the provider shown
 const PM_TICK = new Set()
 function openPM(name) {
   PM = name
+  PM_KIND = 'all'
   PM_TICK.clear()
   $('pm-q').value = ''
-  if (!MODELS[name] || MODELS[name].error) loadModels(name, true)
+  if (!MODELS[name] || MODELS[name].error || MODELS[name].none) loadModels(name, true)
   drawPM()
   if (!$('pm').open) $('pm').showModal()
   setTimeout(() => $('pm-q').focus(), 0)
@@ -2757,7 +2808,10 @@ function drawPM() {
   if (!p) return $('pm').close()
   const m = MODELS[PM] ?? {}
   const q = $('pm-q').value.trim().toLowerCase()
-  const ids = [...new Set([...(m.list ?? []), ...(p.added ?? [])])].filter((id) => !q || id.toLowerCase().includes(q))
+  const every = [...new Set([...(m.list ?? []), ...(p.added ?? [])])]
+  const count = Object.fromEntries(KINDS.map(([k]) => [k, k === 'all' ? every.length : every.filter((id) => costKind(PM, id) === k).length]))
+  put($('pm-kinds'), KINDS.map(([k, label]) => h('button', { type: 'button', className: 'small' + (PM_KIND === k ? ' primary' : ''), textContent: `${label} ${count[k]}`, onclick: () => ((PM_KIND = k), drawPM()) })))
+  const ids = every.filter((id) => (!q || id.toLowerCase().includes(q)) && (PM_KIND === 'all' || costKind(PM, id) === PM_KIND))
   const inList = (id) => placeOf(PM, id) !== undefined
   $('pm-title').textContent = `${PM}'s models`
   $('pm-sub').textContent = m.loading ? 'Loading its models…' : m.error ? `Can't list its models: ${shortError(m.error)}` : `${(m.list?.length ?? 0) + (p.added?.length ?? 0)} models · ${S.order.filter((t) => t.provider === PM).length} in your list`
@@ -2767,8 +2821,18 @@ function drawPM() {
     } },
     h('input', { type: 'checkbox', checked: inList(id) || PM_TICK.has(id), disabled: inList(id), onchange: (e) => (e.target.checked ? PM_TICK.add(id) : PM_TICK.delete(id), drawPMFoot()) }),
     h('span', { className: 'nm', title: id, textContent: id + ((p.added ?? []).includes(id) && !(m.list ?? []).includes(id) ? '  · custom' : '') }),
-    h('span', { className: 'st', textContent: inList(id) ? '✓ in your list' : '+ Add' }))) : h('div', { className: 'pm-empty', textContent: m.loading ? 'Loading…' : q ? `No model matches "${q}".` : 'No models listed. Add one by its name below.' }))
+    h('span', { className: 'pm-acts' },
+      h('span', { className: 'st', textContent: inList(id) ? '✓ in your list' : '+ Add' }),
+      // one added by its name: deleted from the provider (and from your list, if it's there)
+      (p.added ?? []).includes(id) && !(m.list ?? []).includes(id) ? h('button', { type: 'button', className: 'small ghost pm-del', 'data-no-ic': '', textContent: 'Delete', title: `delete ${id}: a model added by its name`, onclick: (e) => (e.stopPropagation(), deleteCustom(PM, id)) }) : null))) : h('div', { className: 'pm-empty', textContent: m.loading ? 'Loading…' : q ? `No model matches "${q}".` : PM_KIND !== 'all' ? `None of its models is ${PM_KIND === 'unknown' ? 'without a price' : PM_KIND}.` : 'No models listed. Add one by its name below.' }))
   drawPMFoot()
+}
+async function deleteCustom(provider, id) {
+  const mine = placeOf(provider, id) !== undefined
+  if (!confirm(`Delete ${id}?${mine ? ' It leaves your list too.' : ''}`)) return
+  PM_TICK.delete(id)
+  if (mine && !(await saveOrder(S.order.filter((t) => t.provider !== provider || t.model !== id), `${id} removed`))) return
+  act('/api/provider/added', { name: provider, model: id, remove: true }, `${id} deleted`)
 }
 function drawPMFoot() {
   $('pm-count').textContent = PM_TICK.size ? `${PM_TICK.size} ticked` : 'Tick models, or click one to add it at once.'
@@ -2802,6 +2866,18 @@ addEventListener('DOMContentLoaded', () => {
     act('/api/provider/added', { name: PM, models: add }, `${add.join(', ')}: added to ${PM}, and ticked`)
   }
 })
+// A provider's model: 'free' (its list says $0, or its name says free), 'paid' (a price above $0, or it says
+// it costs) or 'unknown' (no price said)
+const FREE_NAME = /(^|[-_:/.\s])free($|[-_:/.\s])/i
+function costKind(provider, id) {
+  const d = MODELS[provider]?.details?.[id]
+  const pr = d?.price
+  const priced = pr && (pr.input > 0 || pr.output > 0)
+  if ((pr && !priced && (pr.input === 0 || pr.output === 0)) || (FREE_NAME.test(id) && !priced)) return 'free'
+  return priced || d?.paid ? 'paid' : 'unknown'
+}
+const KINDS = [['all', 'All'], ['free', 'Free'], ['paid', 'Paid'], ['unknown', 'Price unknown']]
+let PM_KIND = 'all'
 const removeMine = (provider, id) => {
   const rest = S.order.filter((t) => t.provider !== provider || t.model !== id)
   if (!rest.length && !confirm(`Take off ${id}? It's the only model: HeartCode then has none to use until one is chosen.`)) return
@@ -2939,6 +3015,8 @@ function buildCatalog(view, s) {
         h('input', { type: 'checkbox', className: 'p-on', checked: !p.off, 'aria-label': `${p.name} on` }), h('i')),
       h('div', { className: 'who' },
         h('span', { className: 'name' }, provIcon(p.name), p.name),
+        // uses an API key, or needs none (a server on this computer, a free endpoint, a coding CLI's own sign-in)
+        /^cli:/i.test(p.baseUrl) ? null : h('span', { className: 'keyed' + (p.key ? '' : ' open'), title: p.key ? `uses an API key (${p.key})` : 'no API key: it answers without one' }, ic(p.key ? 'key' : 'unlock')),
         p.off ? h('span', { className: 'tag', textContent: 'off' }) : null,
         notInstalled(p) ? h('span', { className: 'tag err', textContent: 'not installed', title: `${p.name}'s CLI isn't installed on this computer: switch it on to install it` }) : null,
         m.off ? h('span', { className: 'tag', textContent: 'list off', title: "its list isn't loaded: add a model by its name, in the box on the right" }) : m.loading ? h('span', { className: 'tag', textContent: 'loading…' }) : m.error ? h('span', { className: 'tag err', textContent: "can't list its models", title: m.error }) : m.none ? h('span', { className: 'tag', textContent: 'not loaded', title: p.off ? `${p.name} is off: its list isn't asked for` : 'tick it and press Load models' }) : h('span', { className: 'tag', textContent: `${m.list.length} model${m.list.length === 1 ? '' : 's'}` }),
@@ -2990,6 +3068,7 @@ function markCatalog(s = S) {
 }
 // The ticks on the rows and boxes there, and the bar under the list: what's ticked, and what to do with it
 function drawPicks(view = catView()) {
+  drawCatKind()
   if (!S) return
   for (const sec of $('p-list').querySelectorAll('section[data-provider]')) {
     let n = 0
@@ -3388,9 +3467,9 @@ function drawMine(s) {
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
-         cell('tool', 'Workers', "The models that take its jobs.\nAll: any of yours (the best for each job).\nOrchestrator: only the orchestrator's model(s), so one model can do everything.\nPicked: the ones you ticked (the Worker switches below).",
-           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: all of your models') },
-             [['all', 'all'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
+         cell('tool', 'Workers', "The models that take its jobs.\nNone picked: the orchestrator does everything itself, helpers and side jobs too.\nOrchestrator: the same, set on purpose.\nPicked: the ones you ticked (the Worker switches below).",
+           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: none picked (the orchestrator does everything)') },
+             [['all', 'none picked'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
     h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
   ]
@@ -3500,7 +3579,7 @@ function drawMine(s) {
       // the switches per model are in a dialog (a list can have thousands of models): search, and only what matches is drawn
       const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']] : [['session', 'Answers', 'answering'], ['workers', 'Worker', 'a worker']]
       const picked = cols.map(([k, label]) => { const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'}` }).join(' · ')
-      MD = { F, order, cols, has, flip, title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none: all of your models).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none: all of your models).' }
+      MD = { F, order, cols, has, flip, title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none picked: the orchestrator does everything).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none picked: the models that answer do them; one model: it does everything).' }
       $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
         h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked} picked. ${MD.about}` })),
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
@@ -3740,7 +3819,7 @@ function openDetails(key) {
   const o = outcome(tr)
   const F = S.folder
   const inFolder = (k) => (Array.isArray(F?.[k]) ? F[k] : []).some((x) => keyOf(x) === key)
-  const role = !F ? null : [F.mode === 'manual' ? inFolder('session') && 'answers' : inFolder('orchestrators') && 'orchestrator', inFolder('workers') ? 'worker' : F.workers === 'orchestrators' ? null : (F.workers?.length ? null : 'worker (all models are)')].filter(Boolean).join(' and ') || null
+  const role = !F ? null : [F.mode === 'manual' ? inFolder('session') && 'answers' : inFolder('orchestrators') && 'orchestrator', inFolder('workers') ? 'worker' : F.workers === 'orchestrators' ? null : (F.workers?.length ? null : 'none picked: the orchestrator does everything')].filter(Boolean).join(' and ') || null
   const hv = helpers()[key]
   const jobs = Array.isArray(hv) ? hv : Object.entries(hv ?? {}).filter(([, v]) => v).map(([k]) => k)
   const kv = (k, v, title) => h('div', { className: 'md-kv', title: title ?? '' }, h('span', { className: 'k', textContent: k }), h('span', {}, v))
@@ -3748,7 +3827,7 @@ function openDetails(key) {
   let d = $('m-drawer')
   if (!d) (d = h('aside', { id: 'm-drawer', className: 'm-drawer' })), document.body.append(d)
   put(d,
-    h('div', { className: 'md-h' }, h('div', {}, h('b', { textContent: t.model }), h('div', { className: 'sub', textContent: `${t.provider} · #${at + 1} in your list${isOff(t.provider) ? ' · its provider is off' : ''}` })), h('button', { className: 'small ghost', textContent: '✕', 'aria-label': 'close', onclick: closeDetails })),
+    h('div', { className: 'md-h' }, h('div', {}, h('b', { textContent: t.model }), h('div', { className: 'sub', textContent: `${t.provider} · #${at + 1} in your list${isOff(t.provider) ? ' · its provider is off' : ''}` })), h('button', { className: 'small', textContent: 'Dismiss', onclick: closeDetails })),
     kv('Works?', !tr ? 'not tested yet' : tr.going ? 'testing…' : o === 'works' ? `✓ answered${tr.ms ? ` in ${(tr.ms / 1000).toFixed(1)} s` : ''}` : `✗ ${o}`),
     kv('Context', ctx ? `${ctx.toLocaleString()} tokens${t.tested?.sure === false ? ' (assumed)' : ''}` : 'not known'),
     kv('Can do', [c.tools && 'tool calls', c.thinking && 'thinking', c.images && 'images'].filter(Boolean).join(' · ') || 'text only'),
@@ -4608,7 +4687,7 @@ function sbParts() {
   const seg = (role, text) => ({ role, text })
   return {
     provider: [seg('brand', '●')],
-    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'all'}`)] : [seg('info', name)],
+    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'none'}`)] : [seg('info', name)],
     mode: null, // only for a model that can't call tools
     thinking: [seg('think', `thinking${s.settings?.effort && s.settings.effort !== 'default' ? ` · ${s.settings.effort}` : ''}`)],
     images: [seg('muted', 'images')],

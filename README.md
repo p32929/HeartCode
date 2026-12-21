@@ -100,8 +100,8 @@ has none, so there's nothing for anyone to poison.
    agents at once, or one? With several, steps that stand alone run at the same time, each on its
    own files and on the model best at it. A step no model is sure to do well is done by two of your
    best-ranked models, each in a copy of the project, and the better result is kept (HeartCode checks
-   both, another model picks). Nobody to answer (`heart -p`): several. Every model is a worker
-   unless you pick some (*Mode & workers*). Every step on
+   both, another model picks). Nobody to answer (`heart -p`): several. Without workers picked
+   (*Mode & workers*), the orchestrator's own model does everything. Every step on
    screen names the model doing it.
 6. **It checks before it says it's done**: it must have tested what it changed, finished its todo
    list and made the files it names. A web page it changed, HeartCode opens in a browser itself.
@@ -222,7 +222,7 @@ Here too: the thinking effort and the context window, for every model.
 
 On **Mode & workers**, for the folder HeartCode was opened in: **orchestrator** (one model plans and checks,
 and gives the jobs to the workers) or **manual** (your models answer themselves, in turn, and #1 gives side
-jobs, like a screenshot to look at or a review, to the workers). Every model is a worker unless you pick some:
+jobs, like a screenshot to look at or a review, to the workers). With no worker picked, the orchestrator does everything itself (in manual mode, the models that answer do; with one, it does all).
 **Choose models…** has a search and a switch per model (Orchestrator and Worker, or Answers and Worker), for
 when you want only some, like your uncensored ones. HeartCode gives each job to the best worker for it, from
 the tests, the rankings and the track record. The terminal's `/mode` and `/workers` change the same.

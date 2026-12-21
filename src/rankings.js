@@ -1,7 +1,7 @@
 // What each model is good at, from public rankings. LMArena (people comparing two models' answers to the
 // same prompt, by skill: overall, coding, web apps, images) is kept in ~/.heart/rankings.json and shown on Your
 // models; with the other sources (rank-sources.js: Terminal-Bench, Aider, BigCodeBench, SWE-bench, EQ-Bench,
-// Epoch AI) it makes each model's score per category (categoryScore) and level (levelOf). Each source is
+// Epoch AI, BenchLM) it makes each model's score per category (categoryScore) and level (levelOf). Each source is
 // fetched again when a day old, in the background: what's kept is used meanwhile. A model is matched to its
 // entry by name (rank-match.js). Ported from Nibedita's internal/rank.
 import fs from 'node:fs'

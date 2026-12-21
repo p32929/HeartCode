@@ -664,6 +664,12 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       baseUrl = baseUrl.replace(/\/+$/, '')
       const old = cfg.providers[was ?? name]
       const key = keepKey ? old?.apiKey : String(apiKey ?? '').trim() || undefined
+      // a new one that's there already: not added again (the same name, or the same address and key)
+      if (!was) {
+        if (cfg.providers[name]) throw new Error(`there's a provider named "${name}" already: edit it, or pick another name`)
+        const same = Object.entries(cfg.providers).find(([, p]) => String(p.baseUrl ?? '').replace(/\/+$/, '').toLowerCase() === baseUrl.toLowerCase() && (p.apiKey || undefined) === key)
+        if (same) throw new Error(`"${same[0]}" is this provider already (the same address${key ? ' and key' : ''}): edit it instead`)
+      }
       if (was && was !== name) {
         if (cfg.providers[name]) throw new Error(`there's a provider named "${name}" already`)
         delete cfg.providers[was]
@@ -1761,6 +1767,7 @@ export function listedPrice(m) {
     [num(m.input_price), num(m.output_price), () => 1e6],
     [num(m.pricepermilliontokens), num(m.output_pricepermilliontokens), () => 0.01],
     [num(cfPrice(m, /^per M input tokens$/i)), num(cfPrice(m, /^per M output tokens$/i)), () => 1],
+    [num(m.cost?.text?.input?.price ?? m.cost?.input), num(m.cost?.text?.output?.price ?? m.cost?.output), () => 1], // opencode Zen and models.dev-shaped lists: $ per million
   ]) {
     if (i === undefined && o === undefined) continue
     const per = (x) => (x === undefined ? undefined : Number((x * k(x)).toPrecision(6)))
