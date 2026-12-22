@@ -4,19 +4,12 @@
 // comparing the project's files (size and time) from before the message with now.
 import fs from 'node:fs'
 import path from 'node:path'
-import { listFilesAsync } from './tools.js'
+import { work } from './work.js'
 import { diffLines, c } from './ui.js'
 
 const BIG = 2_000_000 // a file this big isn't read for its line counts
 export async function fileState(root) {
-  const m = new Map()
-  for (const f of await listFilesAsync(root, 20_000)) {
-    try {
-      const st = fs.statSync(path.join(root, f))
-      m.set(f, `${st.size}:${Math.floor(st.mtimeMs)}`)
-    } catch {}
-  }
-  return m
+  return new Map(await work('state', { root, limit: 20_000 })) // listed and looked at in a worker
 }
 
 const lines = (t) => (t === '' ? 0 : t.split('\n').length - (t.endsWith('\n') ? 1 : 0))

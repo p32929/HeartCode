@@ -13,7 +13,7 @@ import { listJobs, getJob, stopJob, removeJob, runningJobs, tailLines, ago as ra
 import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, packageDir, whatsNew } from '../src/update.js'
 import { treeItems, codePlan, move, leaving, leftText, leftFiles } from '../src/tree.js'
 import { UI, c, modelName, PERMISSIONS, duration, copyText, overSsh, prettyKey, rank, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from '../src/ui.js'
-import { listFiles, runCommand, clip, declined } from '../src/tools.js'
+import { listFilesAsync, runCommand, clip, declined } from '../src/tools.js'
 import { notify as telegram } from '../src/telegram.js'
 import { alert, playSound } from '../src/alert.js'
 import { ignoreSignal } from '../src/guard.js'
@@ -1034,9 +1034,16 @@ class App {
     }
     m = /(?:^|\s)@(\S*)$/.exec(before)
     if (m) {
-      if (!this.files || Date.now() - this.filesAt > 5000) [this.files, this.filesAt] = [listFiles(this.root), Date.now()]
+      // the list from a worker, refreshed at most every 5 s, one refresh at a time; the menu redraws when it comes
+      if (!this.filesBusy && (!this.files || Date.now() - this.filesAt > 5000)) {
+        this.filesBusy = true
+        listFilesAsync(this.root)
+          .then((l) => ((this.files = l), (this.filesAt = Date.now()), this.ui.refreshMenu?.()))
+          .catch(() => {})
+          .finally(() => (this.filesBusy = false))
+      }
       const start = cursor - m[1].length
-      return rank(this.files.map((f) => ({ value: f, start, end, space: true, insertOnly: true })), m[1]).slice(0, 50)
+      return rank((this.files ?? []).map((f) => ({ value: f, start, end, space: true, insertOnly: true })), m[1]).slice(0, 50)
     }
     return []
   }

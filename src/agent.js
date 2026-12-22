@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, FIND, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, listFilesAsync, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote, warmUp, lspLate } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -27,6 +27,7 @@ import { runJob } from './orchestrator.js'
 import { addUsage, limitsOf } from './usage.js'
 import { repoMapLater } from './repomap.js'
 import { mayRunOwn, asks as asksFirst } from './permissions.js'
+import { work } from './work.js'
 import { typeLate, cleanupFindings, newFunctions, isTestFile, hasTests, looksLikeBugFix } from './checks.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
@@ -726,7 +727,7 @@ export class Session {
   // It runs after the answer is back (wrapUpLater), beside whatever you do next: its own connection,
   // one wrap-up at a time; what it needs is taken from the task first, before the next one changes it.
   wrapUpLater(task, answer) {
-    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0, cantTold: this.cantTold }
+    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, dirsAt: this.dirsAt, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0, cantTold: this.cantTold }
     const job = (this.wrapping ?? Promise.resolve())
       .then(() => this.wrapUp(task, answer, undefined, at))
       .catch((e) => log('wrapup', `failed: ${e.message}`))
@@ -735,7 +736,7 @@ export class Session {
   }
 
   // at: the task's own state (wrapUpLater), else this message's
-  async wrapUp(task, answer, signal, at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs }) {
+  async wrapUp(task, answer, signal, at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, dirsAt: this.dirsAt, ran: this.ran, runs: this.runs }) {
     if (this.isSub || !this.workflow || !this.memory || this.ui.permission === 'plan') return
     // it struggled (said it was stuck, gave up, was handed over): what blocked it is learned, so the
     // next task like this starts knowing it. Solved: what got it out; not: what to know or try first
@@ -754,7 +755,8 @@ export class Session {
     const turn = at.turn
     const made = Object.entries(turn?.files ?? {}).filter(([rel, before]) => before === null && fs.existsSync(path.join(this.root, rel))).map(([rel]) => rel)
     // folders the task made that are still empty (a test folder): offered for cleanup too
-    if (at.dirsBefore) for (const d of foldersOf(this.root)) if (!at.dirsBefore.has(d) && isEmptyDir(path.join(this.root, d))) made.push(`${d}/`)
+    const before = await at.dirsBefore
+    if (before) for (const d of (await foldersAsync(this.root, signal)) ?? []) if ((!before.has(d) || bornSince(path.join(this.root, d), at.dirsAt)) && isEmptyDir(path.join(this.root, d))) made.push(`${d}/`)
     const ran = at.ran ?? []
     if (!pages.length && !made.length && !ran.length) return
     const commands = ran.map((r) => `- ${clip(r.command.replace(/\s+/g, ' '), 200)} → ${r.result}`).join('\n')
@@ -897,7 +899,7 @@ const alwaysSkill = (k) => {
 const mapOf = (s) => {
   if (!s.workflow) return ''
   if (s.isSub) return s.origin?.mapShown ?? s.origin?.mapText ?? ''
-  if (!s.mapBusy && !(Date.now() - s.mapAt < 5000)) { // not more often than every 5 s: starting git costs a few ms
+  if (!s.mapBusy && (s.mapText === undefined || s.mapShown === undefined) && !(Date.now() - s.mapAt < 5000)) { // made when it's needed (none yet, or the shown one dropped by compacting); not more often than every 5 s
     s.mapBusy = true
     s.mapAt = Date.now()
     const tokens = Math.min(4096, Math.max(1024, Math.floor((s.strat?.context || 32768) / 8)))
@@ -1302,7 +1304,7 @@ async function runNative(s, task, images, signal) {
   const theme = !s.isSub && s.workflow && UI_TASK.test(task) ? designTheme(s.root) : null
   const themed = theme && !(s.chat.sentNotes ??= []).includes(theme.key) ? (s.chat.sentNotes.push(theme.key), prompt('agent/design-theme', { file: theme.file, theme: theme.text })) : ''
   const text = [task, known, themed].filter(Boolean).join('\n\n')
-  if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersOf(s.root), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
+  if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersAsync(s.root), dirsAt: Date.now(), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
   // HeartCode named: its own guide with the message, once a conversation (a question about it starts no work, so it can't wait for that)
   const own = !s.isSub && s.workflow && !s.ownSystem && !(s.chat.sentNotes ??= []).includes('domain:heartcode') && detect(s.root, task).includes('heartcode') ? (s.chat.sentNotes.push('domain:heartcode'), `\n\n${guideText(s, 'heartcode')}`) : ''
   const said = (ui.permission === 'plan' && !s.isSub ? `${text}\n\n${prompt('agent/plan-mode')}` : text) + own
@@ -1312,7 +1314,7 @@ async function runNative(s, task, images, signal) {
   const askedAt = s.messages.length // this message's steps start here
   s.domainGuides = detect(s.root, task) // the guides for this kind of work, added once it starts on it (guidesFor)
   if (!s.isSub && !s.client.cli && s.workflow) setImmediate(() => readAhead(s, task).then((n) => n && log('ahead', `${n} file${n === 1 ? '' : 's'} read ahead`)).catch(() => {})) // (after the request is on its way: starting git costs 2 ms) beside the request: the likely files into the cache, nothing waits for it
-  if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
+  if (!s.client.cli) await attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
   // one that can't call tools; plan mode may be left mid-message)
   const toolList = () => toolsFor(s).filter((f) => allowed(s, f.name) && !(ui.permission === 'plan' && PLAN_HIDDEN.has(f.name)) && !(f.name === 'ask_user' && (ui.noUser || s.isSub))).map((f) => ({ type: 'function', function: f })) // ask_user: not headless, nor a helper (it reports to the main agent, which asks)
@@ -2300,8 +2302,9 @@ function oneAtATime(root, fn) {
 async function checkBefore(s, command, signal, timeout) {
   const files = Object.entries(s.chat.turns.at(-1)?.files ?? {}).filter(([rel]) => !path.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..'))
   if (!files.length) return null
-  const dir = copyProject(s.root)
+  let dir
   try {
+    dir = await copyProject(s.root, signal) // copied in a worker
     for (const [rel, before] of files) {
       const p = path.join(dir, rel)
       if (before === null) fs.rmSync(p, { force: true })
@@ -2311,9 +2314,10 @@ async function checkBefore(s, command, signal, timeout) {
     return await runCommand(dir, command, { signal, timeout }).finally(() => s.ui.stopSpin())
   } catch (e) {
     log('task', `the check before the change: ${e.message}`)
+    if (e.name === 'AbortError' || signal?.aborted) throw e
     return null
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 // The lines of a check's output that weren't in its output before (numbers, times and temp paths aside)
@@ -2363,7 +2367,7 @@ export async function notDone(s, signal, again, reply = '') {
     return prompt('agent/not-done', { cant: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux' })
   }
   // says it made files that aren't there
-  const missing = s.missingTold ? [] : missingFiles(s.root, reply) // once a message: an answer that says "I could not create it" names the file again
+  const missing = s.missingTold ? [] : await missingFiles(s.root, reply) // once a message: an answer that says "I could not create it" names the file again
   if (missing.length) {
     s.missingTold = true
     log('task', `the answer names files that don't exist: ${missing.join(', ')}`)
@@ -2402,7 +2406,7 @@ export async function notDone(s, signal, again, reply = '') {
   if (!small && !s.isSub && !s.testNudged && changed.length && s.ui.permission !== 'plan' && !changed.some(isTestFile)) {
     const code = changed.filter((f) => !DOC_FILE.test(f))
     const wrote = [...(s.newFns ?? [])]
-    if (code.length && (wrote.length || looksLikeBugFix(s.task)) && hasTests(s.root)) {
+    if (code.length && (wrote.length || looksLikeBugFix(s.task)) && (await hasTests(s.root))) {
       s.testNudged = true
       log('task', `changed code without touching a test (${wrote.length ? `new: ${wrote.join(', ')}` : 'a bug fix'}); asking once`)
       return prompt('agent/not-done', { tests: wrote.length ? `you added ${wrote.slice(0, 4).join('; ')}` : `this looks like a bug fix (${code.slice(0, 4).join(', ')})` })
@@ -2464,7 +2468,7 @@ const BIN = fileURLToPath(new URL('../bin/heartcode.js', import.meta.url))
 // with a folder, with a source/config/doc extension, while the answer says it created or wrote
 // something. A name that's anywhere in the project (by its file name) counts as there.
 const FILE_EXT = 'html?|css|scss|m?js|cjs|tsx?|jsx|json|md|py|go|rs|java|kts?|swift|rb|php|c|h|cpp|cs|sh|ya?ml|toml|xml|gradle|vue|svelte|sql|txt|env'
-export function missingFiles(root, reply) {
+export async function missingFiles(root, reply) {
   const text = String(reply ?? '')
   if (!/\b(created?|wrote|written|added|saved|generated|made|new file)\b/i.test(text)) return []
   const named = new Set()
@@ -2475,7 +2479,7 @@ export function missingFiles(root, reply) {
   for (const f of named) {
     if (/^(https?:|\/\/|~|\$)/.test(f) || path.isAbsolute(f)) continue
     if (fs.existsSync(path.join(root, f))) continue
-    names ??= new Set(listFiles(root).map((x) => path.basename(x)))
+    names ??= new Set((await listFilesAsync(root)).map((x) => path.basename(x))) // in a worker
     if (names.has(path.basename(f))) continue
     out.push(f)
   }
@@ -2484,27 +2488,17 @@ export function missingFiles(root, reply) {
 
 // Every folder in the project (relative paths), the ignored ones (.git, node_modules…) and
 // HeartCode's own left out: to tell the folders a task made.
-export function foldersOf(root) {
-  const out = new Set()
-  const walk = (rel, depth) => {
-    if (out.size > 20_000 || depth > 12) return
-    let entries = []
-    try {
-      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (!e.isDirectory() || IGNORED_DIRS.has(e.name) || e.name === '.heartcode') continue
-      const r = rel ? `${rel}/${e.name}` : e.name
-      out.add(r)
-      walk(r, depth + 1)
-    }
+// Every folder in the project, walked in a worker (files.js); null when it can't be
+export const foldersAsync = (root, signal) => work('folders', { root }, { signal }).then((l) => new Set(l), (e) => (e.name === 'AbortError' ? Promise.reject(e) : null))
+// made since `at` (a folder the walk at the start may have seen already, made a moment after it began)
+const bornSince = (abs, at) => {
+  try {
+    const st = fs.statSync(abs)
+    return (st.birthtimeMs || st.ctimeMs) >= at
+  } catch {
+    return false
   }
-  walk('', 0)
-  return out
 }
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.gradle', '.idea'])
 const isEmptyDir = (abs) => {
   try {
     return fs.readdirSync(abs).filter((f) => f !== '.DS_Store').length === 0
@@ -2960,9 +2954,9 @@ function dropStale(s) {
 
 // Files the user's message names go in as if the model had already read them: one round trip less
 // per file, and the model starts from the real content. Small text files only, at most 3.
-function attachNamed(s, task) {
+async function attachNamed(s, task) {
   if (!/\w\.\w|\w\/\w/.test(task)) return // nothing in the message looks like a file name: git isn't asked for the file list
-  const files = namedFiles(task, listFiles(s.root)).slice(0, 3)
+  const files = namedFiles(task, await listFilesAsync(s.root)).slice(0, 3) // the list in a worker
   const calls = []
   const results = []
   for (const f of files) {

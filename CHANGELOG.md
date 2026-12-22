@@ -2,6 +2,20 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.270 (2026-12-22)
+
+**No more freezes: slow file work runs in workers.** Searching a big folder (45 GB of Documents) ran on the main
+thread: the screen stopped drawing, keys and Esc did nothing, for minutes. Now every slow file job runs in a worker
+of its own (`src/work.js`, `src/worker.js`, `src/files.js`), in the full screen and headless alike:
+- **search** (git's search, then reading the files), **listing files** (the list_files tool, a folder of any size),
+  **walking the folders**, **the files' state** before and after a message, **the project map** (reading every code
+  file), **copying the project** (two models on one job, the check before a change), the `@` file completion's list,
+  guided mode's file list.
+- **Esc stops them at once** (the worker is ended); a copy stopped half way is removed.
+- **No races**: each job has its own worker and shares nothing; the folders at a message's start are taken in a
+  worker, and a folder made after the start still counts as new; the `@` list is refreshed one at a time.
+- Measured: searching all of Documents, the main thread's longest pause was 13 ms; Esc stopped it at once.
+
 ## 0.1.269 (2026-12-22)
 
 **Faster, smarter, better: 17 changes.**

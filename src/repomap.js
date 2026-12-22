@@ -4,7 +4,8 @@
 // Kept per file by its modification time: a message later, only what changed is read again.
 import fs from 'node:fs'
 import path from 'node:path'
-import { listFiles, listFilesAsync } from './tools.js'
+import { listFiles } from './files.js'
+import { work } from './work.js'
 import { outline, langOf } from './outline.js'
 
 const cache = new Map() // abs → { sig, names, words }
@@ -41,9 +42,13 @@ function fileInfo(root, rel) {
   return info
 }
 
-// The same, with the file list taken off the main thread (git runs beside it): the system prompt never waits for it
+// The same in a worker (listing and reading every code file there): the main thread never waits for it. The names it
+// read come back with it, for knownNames
+const fromWorker = new Map() // root → [{ file, name }]
 export async function repoMapLater(root, chars) {
-  return repoMap(root, chars, await listFilesAsync(root, 2000))
+  const { map, known } = await work('repomap', { root, chars })
+  fromWorker.set(root.replace(/[\\/]+$/, ''), known)
+  return map
 }
 
 // The map, or '' (no code files, or too few to need one). chars: the budget.
@@ -77,6 +82,8 @@ export function repoMap(root, chars = 8000, listed) {
 // The names the map has read so far (repoMap fills it): [{ file, name }] of what other files can use, from the cache
 // alone: no disk, no git. Empty until the first map is built.
 export function knownNames(root) {
+  const had = fromWorker.get(root.replace(/[\\/]+$/, '')) // the last map made in a worker
+  if (had) return had
   const out = []
   const prefix = root.replace(/[\\/]+$/, '') + path.sep
   for (const [abs, info] of cache) if (abs.startsWith(prefix)) for (const n of info.names) if (n.open === 2) out.push({ file: abs.slice(prefix.length).split(path.sep).join('/'), name: n.name })

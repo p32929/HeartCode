@@ -741,8 +741,8 @@ test('a new function with a name like one that exists, a diff\'s leftovers, test
   // tests and bug fixes
   assert.ok(isTestFile('src/a.test.ts') && isTestFile('tests/x.py') && isTestFile('pkg/a_test.go') && !isTestFile('src/latest.js'))
   assert.ok(looksLikeBugFix('the login crashes when the name is empty') && looksLikeBugFix('Fix the bug') && !looksLikeBugFix('add a dark mode'))
-  assert.equal(hasTests(project({ 'a.js': '1' })), false)
-  assert.equal(hasTests(project({ 'a.js': '1', 'test/a.test.js': '1' })), true)
+  assert.equal(await hasTests(project({ 'a.js': '1' })), false)
+  assert.equal(await hasTests(project({ 'a.js': '1', 'test/a.test.js': '1' })), true)
 })
 
 test('an edit through the tools: the type check\'s note comes with a Go edit, and a similar name with a new function', async () => {
@@ -1447,8 +1447,8 @@ test('search: every file (past the first 2,000), with lines around each match; t
   const files = Object.fromEntries(Array.from({ length: 2100 }, (_, i) => [`f/a${String(i).padStart(4, '0')}.txt`, 'nothing\n']))
   files['z/late.js'] = 'one\ntwo\nconst NEEDLE_99 = 1\nfour\nfive\n'
   const dir = project(files)
-  assert.match(searchFiles(dir, 'NEEDLE_99'), /z\/late\.js-2- two\nz\/late\.js:3: const NEEDLE_99 = 1\nz\/late\.js-4- four/)
-  assert.match(searchFiles(dir, 'NEEDLE_99', '', 50, 0), /^z\/late\.js:3: const NEEDLE_99 = 1$/)
+  assert.match(await searchFiles(dir, 'NEEDLE_99'), /z\/late\.js-2- two\nz\/late\.js:3: const NEEDLE_99 = 1\nz\/late\.js-4- four/)
+  assert.match(await searchFiles(dir, 'NEEDLE_99', '', 50, 0), /^z\/late\.js:3: const NEEDLE_99 = 1$/)
   // the system prompt: a new file at the root doesn't change it (its cache holds) until the conversation is compacted
   const { systemParts } = await import('../src/agent.js')
   const root = project({ 'a.js': 'x' })
@@ -1477,4 +1477,34 @@ test('a failed command shows the project\'s code where it failed; an edit\'s str
   const out = await runTool('write_file', { path: 'ok.json', content: '<<<<<<< SEARCH\n{"a": 2}\n>>>>>>> REPLACE\n' }, s)
   assert.match(out, /took out 2 stray lines/)
   assert.equal(fs.readFileSync(path.join(s.root, 'ok.json'), 'utf8').trim(), '{"a": 2}')
+})
+
+test('slow file work runs in a worker: a search through a big folder leaves the main thread free (the screen, keys and Esc), and Esc stops it at once', async () => {
+  const { searchFiles, listFilesAsync } = await import('../src/tools.js')
+  const os = await import('node:os')
+  const big = fs.mkdtempSync(path.join(os.tmpdir(), 'heart-big-')) // not a git folder: every file is walked and read
+  try {
+    for (let d = 0; d < 40; d++) {
+      fs.mkdirSync(path.join(big, `d${d}`))
+      for (let f = 0; f < 500; f++) fs.writeFileSync(path.join(big, `d${d}`, `f${f}.txt`), `line one\nline two ${d}-${f}\n`)
+    }
+    let ticks = 0
+    let longest = 0
+    let last = Date.now()
+    const iv = setInterval(() => ((longest = Math.max(longest, Date.now() - last)), (last = Date.now()), ticks++), 5)
+    const out = await searchFiles(project(), 'two 39-499', big, 50, 0)
+    clearInterval(iv)
+    assert.match(out, /f499\.txt:2: line two 39-499/)
+    assert.ok(longest < 250, `the main thread was never stopped for long: the longest gap ${longest} ms (${ticks} ticks)`)
+    assert.equal((await listFilesAsync(big, Infinity)).length, 20_000)
+    // Esc: stopped at once
+    const ac = new AbortController()
+    const p = searchFiles(project(), 'nothing like this', big, 50, 0, ac.signal)
+    setTimeout(() => ac.abort(), 30)
+    const t0 = Date.now()
+    await assert.rejects(p, { name: 'AbortError' })
+    assert.ok(Date.now() - t0 < 500, `stopped in ${Date.now() - t0} ms`)
+  } finally {
+    fs.rmSync(big, { recursive: true, force: true })
+  }
 })

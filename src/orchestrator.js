@@ -307,8 +307,12 @@ export async function runJob(s, args, signal, id) {
       say(s, `  ${c.warn(`⇉ two at once, each in a copy of the project: ${ms.map((m) => modelName(m.provider, m.model)).join(' and ')}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
       event(s, { subtype: 'job_switch', job: job.n, from: job.tries.at(-1)?.model, to: ms.map((m) => `${m.provider}/${m.model}`), why: job.tries.at(-1)?.why, chose: ms[0].why })
       // two at once, each in a copy of the project (Esc stops both)
-      const copies = ms.map(() => copyProject(s.root))
+      const copies = []
       try {
+        const made = await Promise.allSettled(ms.map(() => copyProject(s.root, signal))) // copied in workers
+        for (const c of made) if (c.status === 'fulfilled') copies.push(c.value)
+        const bad = made.find((c) => c.status === 'rejected')
+        if (bad) throw bad.reason // the copies made are removed below
         results = await Promise.all(ms.map((m, i) => attempt(s, job, m, signal, id, copies[i])))
         // both did it: the better one is kept, judged on what each changed and said (not just whichever came first)
         const done = results.filter((r) => r.answer)

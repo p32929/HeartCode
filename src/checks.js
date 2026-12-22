@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { spawnCmd, onPath } from './spawn.js'
 import { outline, langOf } from './outline.js'
 import { knownNames } from './repomap.js'
-import { listFiles } from './tools.js'
+import { listFilesAsync } from './tools.js'
 import { diffLines } from './ui.js'
 import { prompt } from './prompts.js'
 import { log } from './log.js'
@@ -215,10 +215,7 @@ export function cleanupFindings(root, turnFiles, task, changed = []) {
 // ── 27. Tests for new code, 21. a bug fix starts by reproducing it ─────────────────────────────────────
 export const looksLikeBugFix = (task) => /\b(bug|bugs|fix|fixes|fixing|broken|crash(es|ed|ing)?|fails|failing|failed|wrong|regression|exception|stack ?trace|doesn'?t work|does not work|not working|isn'?t working|no longer works)\b/i.test(String(task ?? ''))
 const testedRoots = new Map()
-export function hasTests(root) {
-  const was = testedRoots.get(root)
-  if (was !== undefined) return was
-  const has = listFiles(root, 3000).some(isTestFile)
-  testedRoots.set(root, has)
-  return has
+export async function hasTests(root) {
+  if (!testedRoots.has(root)) testedRoots.set(root, listFilesAsync(root, 3000).then((l) => l.some(isTestFile))) // the list in a worker; asked once a folder
+  return testedRoots.get(root)
 }
