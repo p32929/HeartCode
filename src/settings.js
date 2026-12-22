@@ -1049,8 +1049,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
           drop('helpersAuto', 'levelRanges')
         },
         permissions: () => drop('permissions', 'permissionSwitches', 'director'),
-        web: () => { const url = cfg.search?.searxng; cfg.search = url ? { searxng: url } : undefined; save('setting:search') },
-        behavior: () => drop('autoCompact', 'format', 'lsp', 'updateCheck', 'browserMute'),
+        web: () => { const url = cfg.search?.searxng; cfg.search = url ? { searxng: url } : undefined; save('setting:search'); drop('browserMute') },
+        behavior: () => drop('autoCompact', 'format', 'lsp', 'updateCheck'),
         appearance: () => { drop('theme', 'showThinking', 'mouse'); writeJson(THEME_FILE, {}); changed('setting:theme') },
         statusbar: () => drop('statusBar'),
         notify: () => { drop('alerts'); if (cfg.telegram) { delete cfg.telegram.events; delete cfg.telegram.on; save('setting:telegram') } },

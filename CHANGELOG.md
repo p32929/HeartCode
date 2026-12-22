@@ -2,6 +2,15 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.276 (2026-12-22)
+
+Settings page, one look throughout:
+- **Web search & browser**: the Browser card is full width like Search engines, and Mute HeartCode's browser is in
+  it (Reset to defaults on that page mutes it again).
+- **Every section of a page** has the same gap and divider before it (Look & notifications' Appearance and Voice
+  sat right under the cards above).
+- **Every card's title has its icon** (half of them had none).
+
 ## 0.1.275 (2026-12-22)
 
 - **Mute HeartCode's browser** is a switch on the settings page (Behavior), on by default: off, the pages and
