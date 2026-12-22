@@ -642,6 +642,10 @@ test('the browser tool: a real headless Chrome (no packages) opens a project pag
   assert.match(await b({ action: 'read' }), /no page is open/)
   assert.match(await b({ action: 'open', url: 'index.html' }), /Opened index\.html\nNow at http:\/\/127\.0\.0\.1:\d+\/index\.html \("Greeter"\)/)
   assert.ok(profiles() === before + 1) // its own temp profile
+  // muted: what it opens never plays on the user's speakers (its own Chrome, found by its temp profile)
+  const { execFileSync } = await import('node:child_process')
+  const chromes = execFileSync('ps', ['-axww', '-o', 'command='], { encoding: 'utf8' }).split('\n').filter((l) => /heart-chrome-/.test(l) && /--remote-debugging-port=0/.test(l) && !/--type=/.test(l)) // the browser itself, not its helper processes
+  assert.ok(chromes.length && chromes.every((l) => l.includes('--mute-audio')), chromes.join('\n').slice(0, 300))
   assert.match(await b({ action: 'read' }), /Hello there/)
   assert.match(await b({ action: 'type', selector: '#name', text: 'Ada' }), /Typed into #name/)
   assert.match(await b({ action: 'click', text: 'greet' }), /Clicked button "greet"/)

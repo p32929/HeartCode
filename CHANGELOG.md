@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.274 (2026-12-22)
+
+- **HeartCode's headless browser is muted**: a page or game it opens to check (the browser tool, the page check,
+  the UI look) never plays sound on your speakers.
+
 ## 0.1.273 (2026-12-22)
 
 - **Fix: two helpers or jobs at once could fail** with "Cannot read properties of undefined (reading 'thinkMark')":

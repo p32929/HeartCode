@@ -146,9 +146,10 @@ export async function openPage(url, { width = 1280, height = 800, signal } = {})
   const exe = await ensureChrome()
   if (!exe) throw new Error('no Chrome, Chromium or Edge found, and none could be fetched (set CHROME_PATH)')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heart-chrome-'))
+  // muted: a page or game it checks never plays sound on the user's speakers.
   // its own sandbox off only where the system won't let it make one (root; Ubuntu's AppArmor refusing
   // a browser it doesn't know): it's then tried again without
-  const launch = (bare) => spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(bare || process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const launch = (bare) => spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(bare || process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   let proc
   let said = ''
   let exited
