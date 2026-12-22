@@ -14,7 +14,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync, execFile } from 'node:child_process'
 import { HOME } from './config.js'
-import { runCommand } from './tools.js'
 import { onPath } from './spawn.js'
 import { log } from './log.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
@@ -195,6 +194,7 @@ export async function transcribe(file, cfg = {}, providers = {}, signal) {
     if (engine === 'hex') {
       const args = ['transcribe', '--json', ...(cfg.model ? ['--model', String(cfg.model)] : []), ...(cfg.language && cfg.language !== 'auto' ? ['--language', String(cfg.language)] : []), file]
       const q = (a) => `'${String(a).replace(/'/g, "'\\''")}'`
+      const { runCommand } = await import('./tools.js')
       const { code, output, stderr } = await runCommand(os.tmpdir(), [hexPath(), ...args].map(q).join(' '), { signal, timeout: 120_000, split: true })
       log('voice', `hex transcribe → exit ${code}`, output.slice(0, 2000))
       let said
@@ -217,6 +217,7 @@ export async function transcribe(file, cfg = {}, providers = {}, signal) {
       return clean((await res.json()).text)
     }
     const model = localModel(cfg)
+    const { runCommand } = await import('./tools.js')
     const { code, output, stderr } = await runCommand(os.tmpdir(), `whisper-cli -m '${model}' -f '${file}' -nt -np -l ${cfg.language ?? 'en'} -t ${Math.max(2, Math.min(8, os.cpus().length))}`, { signal, timeout: 120_000, split: true }) // its log goes to stderr
     log('voice', `whisper-cli → exit ${code}`, output.slice(0, 2000))
     if (code !== 0) throw new Error(`whisper-cli failed: ${(stderr || output).trim().split('\n').pop()}`)

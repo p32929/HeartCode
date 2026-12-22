@@ -7,15 +7,15 @@ import { skillFiles, readSkillFile } from './skills.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { est, estMessages, estLater, Client, tokensOf, COMPACT_SHARE, family, inputLimit } from './client.js'
-import { scoreOf, rankIn, loadRankings, bestFirst } from './rankings.js'
+import { scoreOf, rankIn, loadRankings, bestFirst, speedOf } from './rankings.js'
 import { record, byRecord, recordOf, unreliable, failedTest, records, fumble, fumbled } from './record.js'
 import { repairCall, exampleCall } from './repair.js'
 import { pageCheck } from './check.js'
 import { resultBlock, FIND, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { asPurpose, askUser, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, listFiles, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
-import { serversNote } from './lsp.js'
+import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, listFilesAsync, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { serversNote, warmUp, lspLate } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
 import { takeConfigErrors, HELPER_JOBS, readJson, writeJson } from './config.js'
@@ -26,7 +26,8 @@ import { detect, guideText, guideVars } from './guides.js'
 import { runJob } from './orchestrator.js'
 import { addUsage, limitsOf } from './usage.js'
 import { repoMapLater } from './repomap.js'
-import { mayRunOwn } from './permissions.js'
+import { mayRunOwn, asks as asksFirst } from './permissions.js'
+import { work } from './work.js'
 import { typeLate, cleanupFindings, newFunctions, isTestFile, hasTests, looksLikeBugFix } from './checks.js'
 import { importsOf, lookUp } from './docs.js'
 import { snapshot } from './snapshots.js'
@@ -101,6 +102,7 @@ export class Session {
     // the system prompt's parts are built (and the project map started) a moment after the start, while the user is
     // still typing, so the first message doesn't wait for them
     setTimeout(() => { try { if (!this.mapAt) SYSTEM(this) } catch {} }, 100).unref()
+    setTimeout(() => { if (this.workflow && this.root) warmUp(this.root) }, 200).unref() // the language servers used here before, started now: ready by the first edit
     // the project's conventions are learned beside the work, a few seconds after the session starts, with the first message (a person's session; not a program's run, a helper's or a one-off folder's)
     setTimeout(() => { if (!this.isSub && this.workflow && !this.ui?.noUser && this.root && !this.client?.cli && !this.maxTurns) learnConventions(this, chore, (m) => this.ui.step('conventions', m, '', { note: true })).catch((e) => log('conventions', `failed: ${e.message}`)) }, 4000).unref()
   }
@@ -162,6 +164,12 @@ export class Session {
       }
       body = body.slice(0, body.length - tail.length)
     }
+    // a summary made ahead (prepareCompact, from 70% full) of the turns that are still the same: used, and what came
+    // after it stays word for word; the compaction is then instant
+    const pre = this.pre
+    this.pre = null
+    const early = native && pre?.summary && chat.messages[head.length + pre.upto - 1] === pre.last && body.length + tail.length > pre.upto
+    if (early) [body, tail] = [[...body, ...tail].slice(0, pre.upto), [...body, ...tail].slice(pre.upto)]
     const units = native ? turnUnits(body) : chat.history.map((h) => `User: ${h.task}\nAssistant: ${h.answer}`)
     const conversation = units.join('\n\n')
     if (!conversation.trim()) return null
@@ -173,8 +181,9 @@ export class Session {
     // as text) instead of summarizing: so it's told what it is, and a reply that isn't a summary
     // is asked for again once. One request when it fits (a cheap model, then this one); else (or
     // when that fails) in parts, at the same time (summarizeParts).
-    let summary = ''
-    if (conversation.length <= room) {
+    let summary = early ? pre.summary : ''
+    if (early) log('compact', `the summary made ahead is used (${pre.upto} messages); ${tail.length} newer stay as they are`)
+    if (!summary && conversation.length <= room) {
       const need = Math.ceil(conversation.length / 3.5 * (strat.ratio ?? 1)) + 2000 // the summary: a cheap, fast model with room for it, then this one
       const ask = (extra = '') =>
         choreAsk(this, 'compact', { messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: prompt('compact/summarize', { conversation, focus, branch: false, files: '' }) + extra }] }, signal, need)
@@ -208,6 +217,26 @@ export class Session {
     ui.stopSpin()
     ui.print(`${c.faint('✻')} ${c.muted(`Compacted the conversation: ~${kTokens(before)} → ~${kTokens(after)} tokens`)}`)
     return summary
+  }
+
+  // From 70% full: the summary of the conversation up to its last user message is made in the background, by a
+  // cheap model, while the work goes on, so the compaction at 85% has it ready (compact uses it when those turns
+  // are still the same). Once per compaction; one that fails or is too big for one request: compact does it then.
+  prepareCompact() {
+    const { chat, strat } = this
+    if (this.pre || strat.actions !== 'tools' || !chat.messages?.length) return
+    const head = chat.messages[0].role === 'system' ? 1 : 2
+    const body = chat.messages.slice(head)
+    let upto = 0
+    for (let i = body.length - 1; i > 0 && !upto; i--) if (body[i].role === 'user') upto = i
+    const conversation = turnUnits(body.slice(0, upto)).join('\n\n')
+    if (upto < 2 || !conversation.trim() || conversation.length > roomOf(strat)) return
+    const pre = (this.pre = { upto, last: body[upto - 1] })
+    const need = Math.ceil(conversation.length / 3.5 * (strat.ratio ?? 1)) + 2000
+    log('compact', `${upto} messages: summarizing ahead, in the background`)
+    choreAsk(this, 'compact', { messages: [{ role: 'system', content: prompt('compact/summarizer') }, { role: 'user', content: prompt('compact/summarize', { conversation, focus: '', branch: false, files: '' }) }] }, undefined, need)
+      .then((r) => (pre.summary = notSummary(r.content)))
+      .catch((e) => log('compact', `summarizing ahead failed: ${e.message}`))
   }
 
   // A conversation (units: whole turns, as text) too big for one summary request: cut into parts that
@@ -456,8 +485,12 @@ export class Session {
       const was = client.retryIf
       client.retryIf = (e, attempt) => attempt < 3 && e.name !== 'TimeoutError' && e.status !== 429 && e.status !== 413 && (!was || was(e, attempt)) // silent (not starting, or stopping midway: each try would wait as long again), rate-limited or too large: the next model, not another try
     }
+    // a thinking model on a job: as much thinking as the job's level needs (Quick and Everyday low, Build medium, Expert
+    // high), unless you set the effort yourself
+    if (job && strat.thinking && !this.effortChosen && this.engineFor) client.effort = ['low', 'low', 'medium', 'high'][Math.min(job.level ?? 0, 3)]
     const label = clip(String(description ?? '').trim() || task.split('\n')[0], 60) // its model is named on the agent line
     const helper = new Session({ client, profile, strat, root, ui: helperUI(this.ui, label, client.model, job), chat: newChat(root) })
+    helper.label = label
     // an orchestrator's job: its tokens and cost counted on it (and in the chat's, as before)
     const spent = client.onSpend
     if (job) client.onSpend = function (u) {
@@ -490,6 +523,8 @@ export class Session {
       e.progress ??= progressOf(helper) // what it did before it failed: the next helper goes on from there
       throw e
     } finally {
+      helper.ended = true // its files are free for the others again
+      for (const [f, w] of this.liveEdits ?? []) if (w === helper) this.liveEdits.delete(f)
       if (job) client.onSpend = spent
       if (this.ui.helpers?.delete(label)) this.ui.render?.()
       this.#release(helper)
@@ -692,7 +727,7 @@ export class Session {
   // It runs after the answer is back (wrapUpLater), beside whatever you do next: its own connection,
   // one wrap-up at a time; what it needs is taken from the task first, before the next one changes it.
   wrapUpLater(task, answer) {
-    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0, cantTold: this.cantTold }
+    const at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, dirsAt: this.dirsAt, ran: this.ran, runs: this.runs, troubles: this.troubles?.splice(0) ?? [], stuckLeft: (this.chat.todos ?? []).some((t) => t.status === 'stuck'), review: this.lastReview, model: this.client.model, unstuckLearned: this.unstuckLearned, fixes: this.fixes ?? 0, cantTold: this.cantTold }
     const job = (this.wrapping ?? Promise.resolve())
       .then(() => this.wrapUp(task, answer, undefined, at))
       .catch((e) => log('wrapup', `failed: ${e.message}`))
@@ -701,7 +736,7 @@ export class Session {
   }
 
   // at: the task's own state (wrapUpLater), else this message's
-  async wrapUp(task, answer, signal, at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, ran: this.ran, runs: this.runs }) {
+  async wrapUp(task, answer, signal, at = { research: this.research, turn: this.chat.turns.at(-1), dirsBefore: this.dirsBefore, dirsAt: this.dirsAt, ran: this.ran, runs: this.runs }) {
     if (this.isSub || !this.workflow || !this.memory || this.ui.permission === 'plan') return
     // it struggled (said it was stuck, gave up, was handed over): what blocked it is learned, so the
     // next task like this starts knowing it. Solved: what got it out; not: what to know or try first
@@ -720,7 +755,8 @@ export class Session {
     const turn = at.turn
     const made = Object.entries(turn?.files ?? {}).filter(([rel, before]) => before === null && fs.existsSync(path.join(this.root, rel))).map(([rel]) => rel)
     // folders the task made that are still empty (a test folder): offered for cleanup too
-    if (at.dirsBefore) for (const d of foldersOf(this.root)) if (!at.dirsBefore.has(d) && isEmptyDir(path.join(this.root, d))) made.push(`${d}/`)
+    const before = await at.dirsBefore
+    if (before) for (const d of (await foldersAsync(this.root, signal)) ?? []) if ((!before.has(d) || bornSince(path.join(this.root, d), at.dirsAt)) && isEmptyDir(path.join(this.root, d))) made.push(`${d}/`)
     const ran = at.ran ?? []
     if (!pages.length && !made.length && !ran.length) return
     const commands = ran.map((r) => `- ${clip(r.command.replace(/\s+/g, ' '), 200)} → ${r.result}`).join('\n')
@@ -856,12 +892,14 @@ const alwaysSkill = (k) => {
   return k.body + (k.load ?? []).map((f) => `\n\n--- ${f} ---\n${readSkillFile(k, f)}`).join('') + (files.length ? `\n\n${prompt('agent/skill-files', { name: k.name, files: files.join('\n') })}` : '')
 }
 
-// The project's map (repomap.js), about an eighth of the model's context, 1k to 4k tokens; the main agent only
+// The project's map (repomap.js), about an eighth of the model's context, 1k to 4k tokens; a worker or helper gets
+// the main agent's (it knows where things are without looking).
 // Built beside the work, never in front of it: the text from the last build is used (none the first time, if the
 // first message comes before the build is done), and a newer build starts for the next message. s.mapText
 const mapOf = (s) => {
-  if (s.isSub || !s.workflow) return ''
-  if (!s.mapBusy && !(Date.now() - s.mapAt < 5000)) { // not more often than every 5 s: starting git costs a few ms
+  if (!s.workflow) return ''
+  if (s.isSub) return s.origin?.mapShown ?? s.origin?.mapText ?? ''
+  if (!s.mapBusy && (s.mapText === undefined || s.mapShown === undefined) && !(Date.now() - s.mapAt < 5000)) { // made when it's needed (none yet, or the shown one dropped by compacting); not more often than every 5 s
     s.mapBusy = true
     s.mapAt = Date.now()
     const tokens = Math.min(4096, Math.max(1024, Math.floor((s.strat?.context || 32768) / 8)))
@@ -870,19 +908,23 @@ const mapOf = (s) => {
       .catch(() => {})
       .finally(() => (s.mapBusy = false))
   }
-  return s.mapText ?? ''
+  // the map in the system prompt stays as first shown until the conversation is compacted (its start is rewritten
+  // then anyway): a new map every message would change the prompt's start, and the provider's cache of it (local
+  // vLLM's prefix cache too) would be lost each time. The model sees new files by looking.
+  if (s.mapShown === undefined && s.mapText) s.mapShown = s.mapText
+  return s.mapShown ?? ''
 }
 
 // The project's conventions (conventions.js), read once a session: the file written in an earlier one, or edited by the user
 const conventionsOf = (s) => {
-  if (s.isSub || !s.workflow) return ''
+  if (!s.workflow) return ''
   s.conventions ??= conventionsText(s.root)
   return s.conventions && prompt('agent/conventions-rules', { conventions: s.conventions })
 }
 
-// The project's check commands, once a session (main agent only)
+// The project's check commands, once a session (helpers and workers too: they run them on their own work)
 const checksOf = (s) => {
-  if (s.isSub || !s.workflow) return ''
+  if (!s.workflow) return ''
   s.checkList ??= checkCommands(s.root)
   return s.checkList.length ? prompt('agent/check-commands', { commands: s.checkList.map((x) => `\`${x}\``).join(', ') }) : ''
 }
@@ -903,7 +945,7 @@ export const systemParts = (s) => {
   if (s.ownSystem) return [['program', [s.ownSystem, prompt('agent/through'), s.appendSystem].filter(Boolean).join('\n\n')]] // --system-prompt: the program's, and one line on where the tools come from
   const instructions = userInstructions(s.root)
   return [
-    ['system rules', !s.workflow ? prompt('agent/system-lean', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), caller: Boolean(s.appendSystem), noUser: Boolean(s.ui.noUser || s.isSub) }) : prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: cutoffOf(s), rootList: rootList(s.root), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone)
+    ['system rules', !s.workflow ? prompt('agent/system-lean', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), caller: Boolean(s.appendSystem), noUser: Boolean(s.ui.noUser || s.isSub) }) : prompt('agent/system', { root: s.root, env: envLine(), today: new Date().toISOString().slice(0, 10), cutoff: cutoffOf(s), rootList: (s.rootShown ??= rootList(s.root)), servers: serversNote(s.root), files: '', more: '', caller: Boolean(s.appendSystem), noUser: Boolean(s.ui.noUser || s.isSub), memory: Boolean(s.memory) && !s.isSub, result: !s.isSub && !s.ui.noUser && s.ui.permission !== 'plan' })], // a finished answer ends with the Result block (askDone)
     ['instructions', instructions && prompt('agent/instructions', { instructions })],
     ['conventions', conventionsOf(s)],
     ['project map', mapOf(s)],
@@ -911,7 +953,7 @@ export const systemParts = (s) => {
     ['check commands', checksOf(s)],
     ['installing', installOf(s)],
     ['skills', [...(s.skills?.values() ?? [])].filter((k) => k.use === 'always').map(alwaysSkill).join('\n\n')], // skills that say how to work (use: always), with the files they bring
-    ['team', !s.isSub && (s.orchestrator ? prompt('agent/orchestrator', { brief: !s.ui.noUser }) : teamPrompt(s))], // the orchestrator doesn't pick models: HeartCode does
+    ['team', !s.isSub && (s.orchestrator ? prompt('agent/orchestrator', { brief: !s.ui.noUser, solo: Boolean(s.solo) }) : teamPrompt(s))], // the orchestrator doesn't pick models: HeartCode does
     ['helper', s.isSub && prompt('agent/subagent')],
     ['caller', s.appendSystem && prompt('agent/instructions', { instructions: s.appendSystem, caller: true })],
   ].filter(([, t]) => t)
@@ -1223,7 +1265,7 @@ async function runNative(s, task, images, signal) {
   // Still that full after compacting (what every request carries, the system prompt and the tools'
   // schemas, takes most of the window): compacting again won't free anything, so not until it has
   // grown by another 5% (not a summary request at every step).
-  const afterCompact = () => (s.compactFailedAt = used() >= strat.context * COMPACT_SHARE ? used() + Math.round(strat.context * 0.05) : 0)
+  const afterCompact = () => ((s.mapShown = s.rootShown = undefined), (s.compactFailedAt = used() >= strat.context * COMPACT_SHARE ? used() + Math.round(strat.context * 0.05) : 0)) // compacted: a fresh map with the next system prompt
   // Over the current model's window and your list holds a model that can take the whole conversation:
   // move to it instead of compacting — losing nothing beats summarizing when you have a roomier model.
   // Scanned in your list order, so it picks your highest-priority model that fits; false when none of
@@ -1262,7 +1304,7 @@ async function runNative(s, task, images, signal) {
   const theme = !s.isSub && s.workflow && UI_TASK.test(task) ? designTheme(s.root) : null
   const themed = theme && !(s.chat.sentNotes ??= []).includes(theme.key) ? (s.chat.sentNotes.push(theme.key), prompt('agent/design-theme', { file: theme.file, theme: theme.text })) : ''
   const text = [task, known, themed].filter(Boolean).join('\n\n')
-  if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersOf(s.root), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
+  if (!s.isSub) Object.assign(s, { research: [], ran: [], lastQuery: '', dirsBefore: foldersAsync(s.root), dirsAt: Date.now(), noResearch: !s.memory }) // this message's pages and commands (helpers add theirs), and the folders there were, for the wrap-up
   // HeartCode named: its own guide with the message, once a conversation (a question about it starts no work, so it can't wait for that)
   const own = !s.isSub && s.workflow && !s.ownSystem && !(s.chat.sentNotes ??= []).includes('domain:heartcode') && detect(s.root, task).includes('heartcode') ? (s.chat.sentNotes.push('domain:heartcode'), `\n\n${guideText(s, 'heartcode')}`) : ''
   const said = (ui.permission === 'plan' && !s.isSub ? `${text}\n\n${prompt('agent/plan-mode')}` : text) + own
@@ -1272,7 +1314,7 @@ async function runNative(s, task, images, signal) {
   const askedAt = s.messages.length // this message's steps start here
   s.domainGuides = detect(s.root, task) // the guides for this kind of work, added once it starts on it (guidesFor)
   if (!s.isSub && !s.client.cli && s.workflow) setImmediate(() => readAhead(s, task).then((n) => n && log('ahead', `${n} file${n === 1 ? '' : 's'} read ahead`)).catch(() => {})) // (after the request is on its way: starting git costs 2 ms) beside the request: the likely files into the cache, nothing waits for it
-  if (!s.client.cli) attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
+  if (!s.client.cli) await attachNamed(s, task) // files the message names: as if already read (saves a round trip each); a coding CLI reads them itself
   // the tools: built again each step (the model answering may change; client.js leaves them out for
   // one that can't call tools; plan mode may be left mid-message)
   const toolList = () => toolsFor(s).filter((f) => allowed(s, f.name) && !(ui.permission === 'plan' && PLAN_HIDDEN.has(f.name)) && !(f.name === 'ask_user' && (ui.noUser || s.isSub))).map((f) => ({ type: 'function', function: f })) // ask_user: not headless, nor a helper (it reports to the main agent, which asks)
@@ -1343,6 +1385,7 @@ async function runNative(s, task, images, signal) {
       throw Object.assign(new Error(`stopped after ${s.maxTurns} steps (--max-turns)`), { maxTurns: true })
     }
     // after a failed compaction, the next try waits until the conversation has grown by 5% of the window
+    if (s.autoCompact && strat.context > 0 && used() >= strat.context * 0.7) s.prepareCompact?.() // the summary, ready before it's needed
     if (nearlyFull() && dropStale(s)) log('compact', 'older copies of files read again shortened first')
     if (nearlyFull() && step !== s.compactedAt && !roomier()) {
       s.compactedAt = step
@@ -1388,7 +1431,21 @@ async function runNative(s, task, images, signal) {
     }
     const stream = strat.stream
     // A long tool call (a whole file) streams in silently: say what's being written.
-    const onToolDelta = (name, args) => {
+    // lookups started while the reply is still coming: a call is whole once the next one starts (the last one waits
+    // for the end); a read-only lookup with arguments that parse starts at once. What the reply then holds uses them
+    const ahead = new Map() // 'name {args}' → its result (a promise)
+    const onToolDelta = (name, args, i = 0, calls = []) => {
+      const done = i > 0 ? calls[i - 1] : null
+      if (done && !done.started) {
+        done.started = true
+        const n = done.function.name
+        let a = null
+        try {
+          a = JSON.parse(done.function.arguments || '{}')
+        } catch {}
+        const sig = a && `${n} ${JSON.stringify(a)}`
+        if (a && LOOKUPS.has(n) && allowed(s, n) && !ahead.has(sig)) ahead.set(sig, runTool(n, a, s, signal, done.id).catch((e) => `error: ${e.message}`))
+      }
       const file = /"path"\s*:\s*"([^"]+)"/.exec(args)?.[1]
       const what = name === 'run_command' ? 'writing a command' : EDITS.has(name) && file ? `writing ${file}` : `${{ read_file: 'reading', search: 'searching', list_files: 'listing', web_fetch: 'fetching', web_search: 'searching the web', todo: 'planning', agent: 'briefing a helper' }[name] ?? 'preparing'}${file ? ` ${file}` : ''}` // only an edit is "writing" a file
       ui.spinner(`${what}${args.length >= 2000 ? ` · ${(args.length / 1000).toFixed(1)}k characters` : '…'}`)
@@ -1687,11 +1744,10 @@ async function runNative(s, task, images, signal) {
     const helperLine = (a) => `${clip(String(a.description ?? '').trim() || 'helper', 70)} ${c.faint(`· ${s.helperModels?.(a, [a.images ?? []].flat().length > 0).order[0]?.model ?? (a.model || client.model)}`)}` // the model that will do it
     const together = new Map()
     const agents = res.toolCalls.filter((x) => x.function.name === 'agent').length
-    // the orchestrator's jobs side by side: the user says each time (else one after another)
-    const oneByOne = s.orchestrator && agents >= 2 && allowed(s, 'agent') && /One after/.test(await askUser(s, { question: `Run ${agents} jobs at the same time?`, header: 'Jobs', options: [{ label: 'All at once', description: 'faster: each on the model best for it' }, { label: 'One after the other', description: 'one job at a time' }] }))
+    // several jobs in one reply: all at the same time (Esc stops them all)
     for (const call of res.toolCalls) {
       const args = argsOf(call)
-      if (oneByOne || call.function.name !== 'agent' || !args || !allowed(s, 'agent') || agents < 2) continue
+      if (call.function.name !== 'agent' || !args || !allowed(s, 'agent') || agents < 2) continue
       ui.step('agent', helperLine(args))
       together.set(call.id, runTool('agent', args, s, signal, call.id))
     }
@@ -1712,11 +1768,12 @@ async function runNative(s, task, images, signal) {
     for (const call of res.toolCalls) {
       const name = call.function.name
       const args = argsOf(call)
-      if (!LOOKUPS.has(name) || !args || !allowed(s, name)) continue
+      const readCmd = name === 'run_command' && args && !args.background && readOnlyCommand(String(args.command ?? '')) && ui.permission !== 'plan' && !asksFirst(ui.permission, ui.overrides, 'readcmd') && res.toolCalls.filter((x) => x.function.name === 'run_command').length > 1
+      if ((!LOOKUPS.has(name) && !readCmd) || !args || !allowed(s, name)) continue
       const sig = `${name} ${JSON.stringify(args)}`
       const refused = guard.before(name, args)
       if (refused) early.set(call.id, { refused })
-      else early.set(call.id, { running: bySig.get(sig) ?? bySig.set(sig, runTool(name, args, s, signal, call.id)).get(sig) })
+      else early.set(call.id, { running: bySig.get(sig) ?? bySig.set(sig, ahead.get(sig) ?? runTool(name, args, s, signal, call.id)).get(sig) }) // started while the reply came (ahead), or now
     }
     for (const call of res.toolCalls) {
       const name = call.function.name
@@ -1746,7 +1803,9 @@ async function runNative(s, task, images, signal) {
       // refused one is easily taken for refused too), once a message; not a helper's (its job is its plan)
       const planFirst = !s.isSub && s.workflow && (!s.planAsked || s.planHeldIn === res) && EDITS.has(name) && args && allowed(s, name) && ui.permission !== 'plan' && !s.todoTouched && !(s.chat.todos ?? []).some((t) => t.status !== 'completed')
       if (planFirst) Object.assign(s, { planAsked: true, planHeldIn: res })
-      const refused = planFirst ? prompt('agent/plan-first', { file: String(args.path ?? args.file ?? 'the file'), brief: !ui.noUser }) : pre ? (pre.refused ?? null) : !together.has(call.id) && args && allowed(s, name) ? guard.before(name, args) : null
+      // the only model as orchestrator: small changes itself; past a small change, the rest is a job
+      const tooBig = s.orchestrator && s.solo && !s.isSub && EDITS.has(name) && !smallChange(s)
+      const refused = tooBig ? prompt('agent/orchestrator-big') : planFirst ? prompt('agent/plan-first', { file: String(args.path ?? args.file ?? 'the file'), brief: !ui.noUser }) : pre ? (pre.refused ?? null) : !together.has(call.id) && args && allowed(s, name) ? guard.before(name, args) : null
       let out = refused ?? (askedWith.has(call.id) ? 'Asked together with the first ask_user call of this reply: its result has this answer too.' : pre ? await pre.running : together.has(call.id) ? await together.get(call.id) : !allowed(s, name) ? `error: the tool ${name} is not allowed here` : args ? await runTool(name, args, s, signal, call.id) : (s.badCalls?.get(call.id) ?? 'error: the tool arguments were not valid JSON'))
       if (s.mended?.has(call.id) && !failed(out)) out += `\n(HeartCode mended this call: ${s.mended.get(call.id).join('; ')}. Call it that way next time.)`
       if (!refused && args) out += guard.after(name, args, out) + unseenName(s, name, args, out)
@@ -1773,6 +1832,13 @@ async function runNative(s, task, images, signal) {
             out += `\n\n${prompt('agent/reproduce-first')}`
           }
           if (args.path) s.changed.add(String(args.path))
+          // workers at the same time in one folder: a file another of them changed while both are at work is said (not refused)
+          if (args.path && s.isSub && s.origin && s.root === s.origin.root) {
+            const live = (s.origin.liveEdits ??= new Map())
+            const other = live.get(String(args.path))
+            if (other && other !== s && !other.ended) out += `\n\n${prompt('agent/other-worker-file', { file: String(args.path), who: other.label ?? 'another worker' })}`
+            live.set(String(args.path), s)
+          }
           if (args.path && s.workflow) startServer(s, String(args.path)) // a UI file: the dev server starts now, in the background, for the look before "done" (uilook.js)
           docsStart(s, args)
         } else if (CHECKS.has(name)) {
@@ -1825,7 +1891,7 @@ async function runNative(s, task, images, signal) {
         s.remindedAt = Math.min(s.remindedAt ?? u, u) // after compacting: counted from there
         if (u - s.remindedAt >= strat.context / 4) (s.remindedAt = u), (msg.content += `\n\n${prompt('agent/core-reminder')}`)
       }
-      msg.content += docsReady(s) + (await typeLate(s))
+      msg.content += docsReady(s) + (await typeLate(s)) + lspLate(s) // what the language server said late about an earlier edit
       if (name === 'read_file' && args && !args.start_line && !args.end_line && !failed(out)) replaceCopy(s, args.path, msg)
       s.messages.push(msg)
       s.onEvent?.({ type: 'tool', id: call.id, name, output: out, model: `${client.provider}/${client.model}` })
@@ -2197,7 +2263,7 @@ async function runChecks(s, checks, signal) {
     if ((s.ran ?? []).some((r) => r.ok && r.seq > s.lastChangeAt && r.command.includes(command))) continue // the model ran it, and it passed
     s.ui.spinner(`running ${command} to check the change`)
     const t0 = Date.now()
-    const r = await runCommand(s.root, command, { signal, timeout }).finally(() => s.ui.stopSpin())
+    const r = await oneAtATime(s.root, () => runCommand(s.root, command, { signal, timeout })).finally(() => s.ui.stopSpin()) // workers at the same time: their checks in turn (one test run doesn't trip over another)
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' })
     if (r.code === 'timeout') {
       s.ui.step('check', `${command}: skipped, it didn't finish in ${timeout / 1000}s`, '', { note: true, ok: false })
@@ -2225,12 +2291,20 @@ async function runChecks(s, checks, signal) {
   s.lastCheckAt = s.lastChangeAt
   return null
 }
+// HeartCode's own check runs in one folder, one after another (parallel workers' checks would fight over the same files)
+const checkLocks = new Map()
+function oneAtATime(root, fn) {
+  const run = (checkLocks.get(root) ?? Promise.resolve()).then(fn, fn)
+  checkLocks.set(root, run.catch(() => {}))
+  return run
+}
 // The check on the project as it was before this message's changes (a copy, the changed files put back); null when it can't be made
 async function checkBefore(s, command, signal, timeout) {
   const files = Object.entries(s.chat.turns.at(-1)?.files ?? {}).filter(([rel]) => !path.isAbsolute(rel) && !rel.split(/[\\/]/).includes('..'))
   if (!files.length) return null
-  const dir = copyProject(s.root)
+  let dir
   try {
+    dir = await copyProject(s.root, signal) // copied in a worker
     for (const [rel, before] of files) {
       const p = path.join(dir, rel)
       if (before === null) fs.rmSync(p, { force: true })
@@ -2240,9 +2314,10 @@ async function checkBefore(s, command, signal, timeout) {
     return await runCommand(dir, command, { signal, timeout }).finally(() => s.ui.stopSpin())
   } catch (e) {
     log('task', `the check before the change: ${e.message}`)
+    if (e.name === 'AbortError' || signal?.aborted) throw e
     return null
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 // The lines of a check's output that weren't in its output before (numbers, times and temp paths aside)
@@ -2268,7 +2343,7 @@ export async function notDone(s, signal, again, reply = '') {
   const changed = [...(s.changed ?? [])]
   // changed code: HeartCode runs the project's check (its tests first) itself, once per batch of changes;
   // the model hears of it only when it fails
-  const checks = s.isSub ? [] : (s.checkList ??= checkCommands(s.root))
+  const checks = s.isSub && s.role !== 'worker' ? [] : (s.checkList ??= checkCommands(s.root)) // an orchestrator's worker too: its job is checked before it's called done
   if (checks.length && changed.length && !changed.every((f) => DOC_FILE.test(f)) && s.ui.permission !== 'plan' && s.lastChangeAt > (s.checkedAt ?? -1) && mayRunOwn(s.ui)) {
     s.checkedAt = s.lastChangeAt
     const failing = await runChecks(s, checks, signal)
@@ -2292,7 +2367,7 @@ export async function notDone(s, signal, again, reply = '') {
     return prompt('agent/not-done', { cant: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux' })
   }
   // says it made files that aren't there
-  const missing = s.missingTold ? [] : missingFiles(s.root, reply) // once a message: an answer that says "I could not create it" names the file again
+  const missing = s.missingTold ? [] : await missingFiles(s.root, reply) // once a message: an answer that says "I could not create it" names the file again
   if (missing.length) {
     s.missingTold = true
     log('task', `the answer names files that don't exist: ${missing.join(', ')}`)
@@ -2331,7 +2406,7 @@ export async function notDone(s, signal, again, reply = '') {
   if (!small && !s.isSub && !s.testNudged && changed.length && s.ui.permission !== 'plan' && !changed.some(isTestFile)) {
     const code = changed.filter((f) => !DOC_FILE.test(f))
     const wrote = [...(s.newFns ?? [])]
-    if (code.length && (wrote.length || looksLikeBugFix(s.task)) && hasTests(s.root)) {
+    if (code.length && (wrote.length || looksLikeBugFix(s.task)) && (await hasTests(s.root))) {
       s.testNudged = true
       log('task', `changed code without touching a test (${wrote.length ? `new: ${wrote.join(', ')}` : 'a bug fix'}); asking once`)
       return prompt('agent/not-done', { tests: wrote.length ? `you added ${wrote.slice(0, 4).join('; ')}` : `this looks like a bug fix (${code.slice(0, 4).join(', ')})` })
@@ -2393,7 +2468,7 @@ const BIN = fileURLToPath(new URL('../bin/heartcode.js', import.meta.url))
 // with a folder, with a source/config/doc extension, while the answer says it created or wrote
 // something. A name that's anywhere in the project (by its file name) counts as there.
 const FILE_EXT = 'html?|css|scss|m?js|cjs|tsx?|jsx|json|md|py|go|rs|java|kts?|swift|rb|php|c|h|cpp|cs|sh|ya?ml|toml|xml|gradle|vue|svelte|sql|txt|env'
-export function missingFiles(root, reply) {
+export async function missingFiles(root, reply) {
   const text = String(reply ?? '')
   if (!/\b(created?|wrote|written|added|saved|generated|made|new file)\b/i.test(text)) return []
   const named = new Set()
@@ -2404,7 +2479,7 @@ export function missingFiles(root, reply) {
   for (const f of named) {
     if (/^(https?:|\/\/|~|\$)/.test(f) || path.isAbsolute(f)) continue
     if (fs.existsSync(path.join(root, f))) continue
-    names ??= new Set(listFiles(root).map((x) => path.basename(x)))
+    names ??= new Set((await listFilesAsync(root)).map((x) => path.basename(x))) // in a worker
     if (names.has(path.basename(f))) continue
     out.push(f)
   }
@@ -2413,27 +2488,17 @@ export function missingFiles(root, reply) {
 
 // Every folder in the project (relative paths), the ignored ones (.git, node_modules…) and
 // HeartCode's own left out: to tell the folders a task made.
-export function foldersOf(root) {
-  const out = new Set()
-  const walk = (rel, depth) => {
-    if (out.size > 20_000 || depth > 12) return
-    let entries = []
-    try {
-      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (!e.isDirectory() || IGNORED_DIRS.has(e.name) || e.name === '.heartcode') continue
-      const r = rel ? `${rel}/${e.name}` : e.name
-      out.add(r)
-      walk(r, depth + 1)
-    }
+// Every folder in the project, walked in a worker (files.js); null when it can't be
+export const foldersAsync = (root, signal) => work('folders', { root }, { signal }).then((l) => new Set(l), (e) => (e.name === 'AbortError' ? Promise.reject(e) : null))
+// made since `at` (a folder the walk at the start may have seen already, made a moment after it began)
+const bornSince = (abs, at) => {
+  try {
+    const st = fs.statSync(abs)
+    return (st.birthtimeMs || st.ctimeMs) >= at
+  } catch {
+    return false
   }
-  walk('', 0)
-  return out
 }
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.gradle', '.idea'])
 const isEmptyDir = (abs) => {
   try {
     return fs.readdirSync(abs).filter((f) => f !== '.DS_Store').length === 0
@@ -2525,7 +2590,7 @@ export function reviewersOf(s) {
 export function choreModels(s, need = 0, tools = false) {
   const own = { provider: s.client.provider, model: s.client.model }
   const ok = (x) => !(x.provider === own.provider && x.model === own.model) && (!tools || x.tools !== false) && (x.context ?? 0) >= need * 1.3 && !s.gaveUp?.has(`${x.provider}/${x.model}`) && !s.choreBad?.has(`${x.provider}/${x.model}`)
-  const by = (s.team?.() ?? []).filter(ok).sort((a, b) => Number(failedTest(a) || unreliable(a)) - Number(failedTest(b) || unreliable(b)) || costOf(a) - costOf(b) || (a.ms ?? 1e9) - (b.ms ?? 1e9)).slice(0, 3) // three at most, then this model
+  const by = (s.team?.() ?? []).filter(ok).sort((a, b) => Number(failedTest(a) || unreliable(a)) - Number(failedTest(b) || unreliable(b)) || costOf(a) - costOf(b) || speedOf(b) - speedOf(a) || (a.ms ?? 1e9) - (b.ms ?? 1e9)).slice(0, 3) // three at most, then this model
   return [...by, { ...own, self: true }]
 }
 async function choreClientOf(s, t) {
@@ -2889,9 +2954,9 @@ function dropStale(s) {
 
 // Files the user's message names go in as if the model had already read them: one round trip less
 // per file, and the model starts from the real content. Small text files only, at most 3.
-function attachNamed(s, task) {
+async function attachNamed(s, task) {
   if (!/\w\.\w|\w\/\w/.test(task)) return // nothing in the message looks like a file name: git isn't asked for the file list
-  const files = namedFiles(task, listFiles(s.root)).slice(0, 3)
+  const files = namedFiles(task, await listFilesAsync(s.root)).slice(0, 3) // the list in a worker
   const calls = []
   const results = []
   for (const f of files) {

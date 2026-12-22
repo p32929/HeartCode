@@ -741,8 +741,8 @@ test('a new function with a name like one that exists, a diff\'s leftovers, test
   // tests and bug fixes
   assert.ok(isTestFile('src/a.test.ts') && isTestFile('tests/x.py') && isTestFile('pkg/a_test.go') && !isTestFile('src/latest.js'))
   assert.ok(looksLikeBugFix('the login crashes when the name is empty') && looksLikeBugFix('Fix the bug') && !looksLikeBugFix('add a dark mode'))
-  assert.equal(hasTests(project({ 'a.js': '1' })), false)
-  assert.equal(hasTests(project({ 'a.js': '1', 'test/a.test.js': '1' })), true)
+  assert.equal(await hasTests(project({ 'a.js': '1' })), false)
+  assert.equal(await hasTests(project({ 'a.js': '1', 'test/a.test.js': '1' })), true)
 })
 
 test('an edit through the tools: the type check\'s note comes with a Go edit, and a similar name with a new function', async () => {
@@ -902,6 +902,9 @@ test('a small model (by its level in the rankings) gets the core tools and more_
   assert.equal(smallModel(big), false)
   assert.ok(toolsFor(big).some((f) => f.name === 'browser') && !toolsFor(big).some((f) => f.name === 'more_tools'))
   assert.ok(toolsFor(small).length < toolsFor(big).length)
+  // a small model as the orchestrator: its job tool (agent) is always there, not behind more_tools
+  const orch = { ...mk('qwen3.5-0.8b'), orchestrator: { pool: () => [] }, subagent: async () => '', team: () => [{ provider: 'p', model: 'w' }] }
+  assert.ok(toolsFor(orch).some((f) => f.name === 'agent'), toolsFor(orch).map((f) => f.name).join())
 })
 
 test('chores and corrections: the cheapest model with room does them, a correction is saved as a project memory, a plain request is not', async () => {
@@ -1422,4 +1425,86 @@ test('the manage tool asks "this project or every project?" for what can be eith
   assert.match(await d.manage({ action: 'save', kind: 'skill', name: 'hello', content: skill }, { ui: ui('This project') }), /Saved the skill hello/)
   assert.ok(fs.existsSync(path.join(app.root, '.heartcode', 'skills', 'hello.md')) || fs.readdirSync(path.join(app.root, '.heartcode')).length, 'in the project')
   assert.match(asked.at(-1), /The skill hello: for this project only/)
+})
+
+test('the agent tool\'s items: the same job for each, all at the same time, the answers together under each item', async () => {
+  const { runTool } = await import('../src/tools.js')
+  const started = []
+  let live = 0
+  let most = 0
+  const s = { root: project(), ui: { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {} }, chat: { id: 'c', turns: [] }, client: {}, strat: {}, track() {},
+    subagent: async (a) => { started.push(a); most = Math.max(most, ++live); await new Promise((r) => setTimeout(r, 50)); live--; return a.prompt.includes('Your item: b') ? (() => { throw new Error('b broke') })() : `done ${a.description}` } }
+  const out = await runTool('agent', { description: 'describe', prompt: 'Say what this folder is.', items: ['a', 'b', 'c'] }, s)
+  assert.equal(started.length, 3)
+  assert.equal(most, 3, 'all at the same time')
+  assert.match(started[0].prompt, /Say what this folder is\.\n\nYour item: a/)
+  assert.match(out, /## a\ndone describe: a[\s\S]*## b\nerror: b broke[\s\S]*## c\ndone describe: c/)
+  assert.match(await runTool('agent', { description: 'one', prompt: 'x' }, s), /done one/, 'no items: one job, as before')
+})
+
+test('search: every file (past the first 2,000), with lines around each match; the system prompt\'s start stays the same until compacting; a model\'s measured speed orders two about as good', async () => {
+  const { searchFiles } = await import('../src/tools.js')
+  const files = Object.fromEntries(Array.from({ length: 2100 }, (_, i) => [`f/a${String(i).padStart(4, '0')}.txt`, 'nothing\n']))
+  files['z/late.js'] = 'one\ntwo\nconst NEEDLE_99 = 1\nfour\nfive\n'
+  const dir = project(files)
+  assert.match(await searchFiles(dir, 'NEEDLE_99'), /z\/late\.js-2- two\nz\/late\.js:3: const NEEDLE_99 = 1\nz\/late\.js-4- four/)
+  assert.match(await searchFiles(dir, 'NEEDLE_99', '', 50, 0), /^z\/late\.js:3: const NEEDLE_99 = 1$/)
+  // the system prompt: a new file at the root doesn't change it (its cache holds) until the conversation is compacted
+  const { systemParts } = await import('../src/agent.js')
+  const root = project({ 'a.js': 'x' })
+  const s = { workflow: true, root, strat: {}, ui: {}, client: { provider: 'p', model: 'm' } }
+  const first = systemParts(s)[0][1]
+  fs.writeFileSync(path.join(root, 'b.js'), 'y')
+  assert.equal(systemParts(s)[0][1], first)
+  s.rootShown = undefined // what compacting does
+  assert.match(systemParts(s)[0][1], /b\.js/)
+  // speed: kept per model; between two about as good, the faster first
+  const { noteSpeed, speedOf, bestFirst } = await import('../src/rankings.js')
+  noteSpeed('p', 'slow-twin', 1000, 20_000)
+  noteSpeed('p', 'fast-twin', 1000, 1000)
+  assert.ok(speedOf({ provider: 'p', model: 'fast-twin' }) > speedOf({ provider: 'p', model: 'slow-twin' }))
+  assert.deepEqual(bestFirst([{ provider: 'p', model: 'slow-twin' }, { provider: 'p', model: 'fast-twin' }]).map((m) => m.model), ['fast-twin', 'slow-twin'])
+})
+
+test('a failed command shows the project\'s code where it failed; an edit\'s stray markers that broke a file are taken out', async () => {
+  const { sourceAt, runTool } = await import('../src/tools.js')
+  const dir = project({ 'src/a.js': 'one\ntwo\nthree\nboom()\nfive\n' })
+  const at = sourceAt(dir, `Error: boom\n    at f (${dir}/src/a.js:4:3)\n    at g (${dir}/node_modules/x/i.js:1:1)`)
+  assert.match(at, /The code where it failed:\nsrc\/a\.js:4\n[\s\S]*4> boom\(\)/)
+  assert.doesNotMatch(at, /node_modules/)
+  const ui = { permission: 'all', overrides: {}, print() {}, step() {}, result() {}, spinner() {}, stopSpin() {}, warn() {}, async confirm() { return true } }
+  const s = { workflow: true, root: project({ 'ok.json': '{"a": 1}\n' }), ui, chat: { id: 'c', turns: [{ files: {} }] }, client: {}, track() {}, formatters: new Map(), noFormat: true, noLsp: true, noTypes: true }
+  const out = await runTool('write_file', { path: 'ok.json', content: '<<<<<<< SEARCH\n{"a": 2}\n>>>>>>> REPLACE\n' }, s)
+  assert.match(out, /took out 2 stray lines/)
+  assert.equal(fs.readFileSync(path.join(s.root, 'ok.json'), 'utf8').trim(), '{"a": 2}')
+})
+
+test('slow file work runs in a worker: a search through a big folder leaves the main thread free (the screen, keys and Esc), and Esc stops it at once', async () => {
+  const { searchFiles, listFilesAsync } = await import('../src/tools.js')
+  const os = await import('node:os')
+  const big = fs.mkdtempSync(path.join(os.tmpdir(), 'heart-big-')) // not a git folder: every file is walked and read
+  try {
+    for (let d = 0; d < 40; d++) {
+      fs.mkdirSync(path.join(big, `d${d}`))
+      for (let f = 0; f < 500; f++) fs.writeFileSync(path.join(big, `d${d}`, `f${f}.txt`), `line one\nline two ${d}-${f}\n`)
+    }
+    let ticks = 0
+    let longest = 0
+    let last = Date.now()
+    const iv = setInterval(() => ((longest = Math.max(longest, Date.now() - last)), (last = Date.now()), ticks++), 5)
+    const out = await searchFiles(project(), 'two 39-499', big, 50, 0)
+    clearInterval(iv)
+    assert.match(out, /f499\.txt:2: line two 39-499/)
+    assert.ok(longest < 250, `the main thread was never stopped for long: the longest gap ${longest} ms (${ticks} ticks)`)
+    assert.equal((await listFilesAsync(big, Infinity)).length, 20_000)
+    // Esc: stopped at once
+    const ac = new AbortController()
+    const p = searchFiles(project(), 'nothing like this', big, 50, 0, ac.signal)
+    setTimeout(() => ac.abort(), 30)
+    const t0 = Date.now()
+    await assert.rejects(p, { name: 'AbortError' })
+    assert.ok(Date.now() - t0 < 500, `stopped in ${Date.now() - t0} ms`)
+  } finally {
+    fs.rmSync(big, { recursive: true, force: true })
+  }
 })

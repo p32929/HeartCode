@@ -17,7 +17,7 @@ const skip = !canPty && 'needs a pseudo-terminal (python3, macOS or Linux)'
 const OWN_ERROR = 'hit an error of its own'
 
 // every slash command HeartCode has (its own list, read from its source)
-const ALL = [...new Set([...fs.readFileSync(path.join(REPO, 'bin', 'heartcode.js'), 'utf8').matchAll(/\['(\/[a-z_]+)', '/g)].map((m) => m[1]))]
+const ALL = [...new Set([...fs.readFileSync(path.join(REPO, 'src', 'commands.js'), 'utf8').matchAll(/\['(\/[a-z_]+)', '/g)].map((m) => m[1]))]
 // the ones that leave, reach outside or need a model, tested elsewhere or not at all here:
 // exit (ends it), update (installs), voice (the microphone), copy (your clipboard), login_mcp and
 // install_skill (the network), init, compact, btw and tidy_memory (a model), settings and tab (below)

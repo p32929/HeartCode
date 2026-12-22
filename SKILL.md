@@ -184,7 +184,7 @@ A run is in one of two modes, chosen by the caller and fixed for the run:
 |---|---|---|
 | Who works | one model reads, edits and runs commands; it can hand a job to a helper (`agent` tool: one of the user's models, or itself) | one model (the orchestrator) plans, reads, searches and checks; it can't edit or run commands; each change, command or check is a **job** for a **worker** |
 | Which model | `-m`, or the list (`auto`) | the orchestrator: the model `-m` names, else the one the user picked for the folder, else the best of the user's models for long agentic work. Workers: the ones the user picked for the folder; none picked: the orchestrator's own model(s) do every job and side job |
-| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and level (`Quick`, `Everyday`, `Build`, `Expert`, as Nibedita names them; the `size` parameter; one ladder for every kind, each model on the level its overall score from the rankings falls in, by the boundaries `levelRanges` (default 35, 60, 80); a model no ranking knows is Unrated and takes Quick's jobs only when no Quick model can), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; the first good one is kept), then a level up. A worker that looks stuck: the orchestrator's model decides whether it keeps going or the job goes to the next model (with one model: it keeps going, told to change its approach). Research is the orchestrator's call, never a block |
+| Worker picked by | (n/a: the model names a helper, or HeartCode picks the one good at it) | HeartCode: by the job's kind (`code`, `bugfix`, `ui`, `review`, `research`, `shell`, `data`, `writing`, `other`) and level (`Quick`, `Everyday`, `Build`, `Expert`, as Nibedita names them; the `size` parameter; one ladder for every kind, each model on the level its overall score from the rankings falls in, by the boundaries `levelRanges` (default 35, 60, 80); a model no ranking knows is Unrated and takes Quick's jobs only when no Quick model can), from the rankings and the track record. It fails: the next two of that level at once (each in a copy of the project; when both finish, the orchestrator's model compares them and the better is kept), then a level up; with only one model, that model twice at once, judged the same way. A worker gets the project map, its conventions and check commands; HeartCode runs the checks after its job too; the job's result says the commands it ran and shows its changes. A thinking worker thinks as much as the job's level needs (Quick and Everyday low, Build medium, Expert high) unless `--effort` is set. The only model there is, orchestrating, makes a small change (2 files, 60 lines) itself. A worker that looks stuck: the orchestrator's model decides whether it keeps going or the job goes to the next model (with one model: it keeps going, told to change its approach). Research is the orchestrator's call, never a block |
 | No worker can take the job, or all failed it | (n/a) | the orchestrator does the job itself with its own tools (`job_end` says `role: "orchestrator"`) |
 | Stream | `init.mode` is `normal` | `init.mode` is `orchestrator`, plus the `job_*` events below |
 
@@ -313,7 +313,7 @@ heart -p -m auto "…"                            # the user's list, with its fa
 heart -p -m groq/openai/gpt-oss-120b "…"       # that provider and model alone, for this run
 heart -p -m groq/openai/gpt-oss-120b --fallback-model openrouter/qwen/qwen3-coder "…"   # and that one when it fails
 heart -p --provider ollama -m qwen3-coder "…"   # the same, written apart
-heart -p --effort high "…"                      # how hard a thinking model thinks (low unless set)
+heart -p --effort high "…"                      # how hard a thinking model thinks (low unless set; an orchestrator's jobs: by their level)
 heart -p --orchestrate "…"                      # orchestrator mode: see "Normal mode vs orchestrator mode"
 ```
 
@@ -384,7 +384,7 @@ Besides reading, searching, editing, writing, running commands, the web and MCP 
 
 | Tool | When it's there, and what it does |
 |---|---|
-| `agent` | another of the user's models (or the same one) does a job; several at once. In orchestrator mode: a job with a kind and size, HeartCode picks the worker |
+| `agent` | another of the user's models (or the same one) does a job; several at once (no question asked). `items`: the same job for each of several things, one worker each, all at once, the answers together under each item. In orchestrator mode: a job with a kind and size, HeartCode picks the worker; always in an orchestrator's tool list, small model or not |
 | `browser` | a real headless Chrome, Chromium or Edge, kept open between calls: open (a web address, localhost or a project file), click, type, read, screenshot, console, wait, close. No Chrome installed: the tool says so. Hidden in plan mode |
 | `handoff` | only when the model lacks an ability (seeing images, hearing audio, making images, thinking hard, reading far more text than its window) and one of the user's other models has it: the step goes to the best of those (the next when it fails) and its answer comes back |
 | `council` | the model, unsure of something that matters, asks the user's best-ranked models at once, and gets their answers compared. Needs other models in the list; only with `--workflow` |
@@ -414,6 +414,14 @@ when the permission allows other commands (else it says what is needed). That ru
 
 Without `--workflow` the model's first answer without tool calls is the answer, and your program does its own checking.
 `--workflow` also gives the model HeartCode's own system prompt (unless you pass `--system-prompt`).
+
+## Where it runs
+
+HeartCode's engine (the App, the Session, tools, model requests, the settings page) runs in a worker thread
+(`src/engine.js` → `src/app.js`); the main thread (`bin/heartcode.js` → `src/host.js`) keeps the terminal: the screen,
+keys and signals. Headless and `--acp` runs are in the worker too, with stdin and stdout passed through: the output is
+the same as before, and the process's exit code is the engine's. One process, two threads: a `kill` of the process
+ends both; the engine's exit hooks (MCP and language servers, background commands) run first when it ends on its own.
 
 ## What a run leaves, and the extra requests
 

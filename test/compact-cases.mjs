@@ -113,3 +113,19 @@ test('the 85% auto-compact still works: a conversation past it is summarized bef
   const dump = reqs.map((q) => `${q.model} ${sentText(q).length} ${q.reply?.error ?? ''} ${JSON.stringify(q.last.slice(0, 50))}`).join('\n')
   assert.match(answerOf(r.out), /AUTO DONE/, dump)
 })
+
+test('the summary is made ahead (from 70% full) in the background; the compaction then uses it, and what came after stays word for word', async () => {
+  await fresh()
+  const s = session('fake-main', 8, 20000)
+  await fake.script([{ match: '<conversation>', text: 'AHEAD: the user asked for changes in src/file0.js to src/file7.js.' }])
+  s.prepareCompact()
+  for (let i = 0; i < 50 && !s.pre?.summary; i++) await new Promise((r) => setTimeout(r, 20))
+  assert.match(s.pre?.summary ?? '', /AHEAD/, 'ready in the background')
+  s.chat.messages.push({ role: 'user', content: 'Request 8: one more' }, { role: 'assistant', content: 'Done 8.' })
+  const asked = (await fake.requests()).length
+  await s.compact({ midTask: true, task: 'Request 8' })
+  assert.equal((await fake.requests()).length, asked, 'no summary request at compaction time: the one made ahead was used')
+  const text = JSON.stringify(s.chat.messages)
+  assert.match(text, /AHEAD: the user asked/)
+  assert.match(text, /Request 8: one more/, 'the turn after it, word for word')
+})

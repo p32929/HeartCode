@@ -21,6 +21,11 @@ has none, so there's nothing for anyone to poison.
 
 ## What it does differently
 
+**The screen never waits.** HeartCode's engine (the models, the tools, compaction, the orchestrator's jobs, the
+settings page) runs in a worker thread; the main thread only draws the screen and reads your keys. A slow step, a
+huge search or a big conversation never freezes the terminal: typing, scrolling and Esc work meanwhile, and Esc twice
+stops the work at once.
+
 **It keeps working when a model doesn't**
 1. Give it a list of models, from any providers (free ones too). When one hits a rate limit, goes
   down or fails, the next one answers and the work goes on. A ↻ in the status bar shows it.

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { log, logRequest, requestLog } from './log.js'
-import { loadRankings, scoreOf } from './rankings.js'
+import { loadRankings, scoreOf, noteSpeed } from './rankings.js'
 import { byRecord, unreliable, record, failedTest } from './record.js'
 import { resultBlock } from './result.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
@@ -776,6 +776,7 @@ export class Client {
       if (out > 0 && ms > 0) {
         this.speed.tokens += out
         this.speed.ms += ms
+        noteSpeed(this.provider, this.model, out, ms) // kept: the faster of two about as good goes first (rankings.js)
       }
       log('reply', `${this.model} in ${Date.now() - sent}ms`, { content: r.content, reasoning: r.reasoning, toolCalls: r.toolCalls, usage: r.usage, finishReason: r.finishReason })
       this.#record(req, sent, { reply: r, firstAt })
@@ -886,7 +887,7 @@ export class Client {
           if (tc.function?.name) call.function.name ||= tc.function.name
           if (tc.function?.arguments) call.function.arguments += tc.function.arguments
           if (tc.extra_content) call.extra_content = { ...call.extra_content, ...tc.extra_content } // Gemini's thought_signature: refused next time without it
-          onToolDelta?.(call.function.name, call.function.arguments)
+          onToolDelta?.(call.function.name, call.function.arguments, i, calls)
           watch(`call ${i}`, call.function.arguments)
         }
         if (d.content) {

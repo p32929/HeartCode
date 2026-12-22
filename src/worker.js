@@ -1,0 +1,20 @@
+// One job in a worker of its own (work.js): the slow file work of files.js, off the main thread. Nothing shared:
+// it gets its arguments, sends back its result (or its error), and ends.
+import { parentPort, workerData } from 'node:worker_threads'
+import { listFiles, foldersOf, searchScan, copyTree, folderEntries, fileState } from './files.js'
+import { repoMap, knownNames } from './repomap.js'
+
+const JOBS = {
+  files: ({ root, limit }) => listFiles(root, limit),
+  folders: ({ root }) => [...foldersOf(root)],
+  search: (a) => searchScan(a),
+  copy: ({ root, dir }) => copyTree(root, dir),
+  folder: ({ root, abs, limit }) => folderEntries(root, abs, limit),
+  repomap: ({ root, chars }) => ({ map: repoMap(root, chars), known: knownNames(root) }),
+  state: ({ root, limit }) => [...fileState(root, limit)],
+}
+try {
+  parentPort.postMessage({ value: await JOBS[workerData.job](workerData.args) })
+} catch (e) {
+  parentPort.postMessage({ error: e.message, stack: e.stack })
+}

@@ -8,7 +8,7 @@ import { prompt } from './prompts.js'
 import { GUIDE_NAMES, guideList, guideText } from './guides.js'
 import path from 'node:path'
 import os from 'node:os'
-import { spawn, execFile, execFileSync } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
 import { typeNote, newFunctions, similarHelper } from './checks.js'
 import { applyEdit, closest, trimBlank } from './edit.js'
 import { readJson, HOME, outOfGit, hideSecrets } from './config.js'
@@ -36,8 +36,10 @@ import { fumble } from './record.js'
 import { syntaxError } from './syntax.js'
 import { browserTool } from './browser.js'
 import { findChrome } from './check.js'
+import { listFiles, IGNORE, OWN_DATA, isBinary, realOf, insideReal, folderEntries } from './files.js'
+import { work } from './work.js'
+export { listFiles }
 
-const IGNORE = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.venv', 'venv', '__pycache__', 'target', '.cache', '.DS_Store'])
 
 export const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + '…' : String(s))
 export const tail = (s, n) => (s.length > n ? '…' + s.slice(-n) : s)
@@ -87,18 +89,6 @@ export function resolveIn(root, p, read = false) {
   if (ownFolder(abs)) throw new Error(`${clean} is in HeartCode's own folder (its settings and keys): not read or written by a model`)
   return abs
 }
-// a path whose real place is in the project
-const insideReal = (root, p) => ((r, top) => r === top || r.startsWith(top + path.sep))(realOf(p), realOf(root))
-// The real place a path points to, its links followed; the part that doesn't exist yet, as it is
-function realOf(p) {
-  for (let q = p; ; q = path.dirname(q)) {
-    try {
-      return path.join(fs.realpathSync.native(q), path.relative(q, p))
-    } catch {
-      if (q === path.dirname(q)) return p
-    }
-  }
-}
 
 // A small model's mangled copy of the project's long path, meant inside it: any path with the
 // project folder's name in it ("/Users-me-…/myapp/index.html"): what comes after that name.
@@ -125,101 +115,16 @@ export function namedFiles(text, files) {
 }
 
 // git-aware file list (respects .gitignore), falling back to a plain walk.
-export function listFiles(root, limit = 2000) {
-  try {
-    const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      maxBuffer: 64 << 20,
-    })
-    return out
-      .split('\0')
-      .filter((f) => f && !OWN_DATA.test(f) && fs.existsSync(path.join(root, f))) // not HeartCode's own records
-      .sort()
-      .slice(0, limit)
-  } catch {}
-  const files = []
-  const walk = (dir) => {
-    let entries
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (files.length >= limit) return
-      if (IGNORE.has(e.name)) continue
-      const p = path.join(dir, e.name)
-      if (e.isDirectory()) walk(p)
-      else if (e.isFile() && !OWN_DATA.test(path.relative(root, p).split(path.sep).join('/'))) files.push(path.relative(root, p)) // not HeartCode's own records
-    }
-  }
-  walk(root)
-  return files.sort()
-}
-
 // listFiles's list without blocking (the screen froze for seconds in a folder of 20,000 files):
 // the same files in the same order, read with promises
-export async function listFilesAsync(root, limit = 2000) {
-  const git = await new Promise((done) => execFile('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 }, (e, out) => done(e ? null : out)))
-  const files = []
-  if (git !== null) {
-    const names = git.split('\0').filter((f) => f && !OWN_DATA.test(f)).sort() // not HeartCode's own records
-    for (let i = 0; i < names.length && files.length < limit; i += 256) {
-      const batch = names.slice(i, i + 256)
-      const there = await Promise.all(batch.map((f) => fs.promises.access(path.join(root, f)).then(() => true, () => false)))
-      for (let j = 0; j < batch.length && files.length < limit; j++) if (there[j]) files.push(batch[j])
-    }
-    return files
-  }
-  const walk = async (dir) => {
-    let entries
-    try {
-      entries = await fs.promises.readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (files.length >= limit) return
-      if (IGNORE.has(e.name)) continue
-      const p = path.join(dir, e.name)
-      if (e.isDirectory()) await walk(p)
-      else if (e.isFile() && !OWN_DATA.test(path.relative(root, p).split(path.sep).join('/'))) files.push(path.relative(root, p)) // not HeartCode's own records
-    }
-  }
-  await walk(root)
-  return files.sort()
-}
+export const listFilesAsync = (root, limit = 2000, signal) => work('files', { root, limit }, { signal }).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : (log('files', `listing ${root}: ${e.message}`), [])))
 
 // One folder's entries (the project root: ''), all of them: folders end in "/", what .gitignore
 // leaves out says "(ignored)". Names only. At most `limit`.
 export function folderView(root, rel = '', limit = 200) {
-  const abs = resolveIn(root, rel || '.', true)
-  let entries
-  try {
-    entries = fs.readdirSync(abs, { withFileTypes: true })
-  } catch (e) {
-    return { error: e.code === 'ENOENT' ? `no folder ${rel}` : e.code === 'ENOTDIR' ? `${rel} is a file, not a folder` : e.message }
-  }
-  let ignored = null // the entries .gitignore leaves out ("node_modules/", "dist/", ".env")
-  try {
-    const out = execFileSync('git', ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory', '--', abs], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20 })
-    ignored = new Set(out.split('\0').filter(Boolean).map((f) => f.replace(/\/$/, '')))
-  } catch {}
-  const here = path.relative(root, abs)
-  const names = entries
-    .map((e) => ({ name: e.name, dir: e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(abs, e.name), { throwIfNoEntry: false })?.isDirectory()) }))
-    .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name))
-  const shown = names.slice(0, limit).map(({ name, dir }) => {
-    const p = path.join(here, name).split(path.sep).join('/')
-    const off = ignored ? ignored.has(p) : IGNORE.has(name)
-    return `${name}${dir ? '/' : ''}${off && name !== '.git' ? ' (ignored)' : ''}`
-  })
-  return { entries: shown, more: Math.max(0, names.length - limit) }
+  return folderEntries(root, resolveIn(root, rel || '.', true), limit)
 }
 
-const isBinary = (buf) => buf.subarray(0, 8000).includes(0)
 export const numberLines = (lines, from = 1) => lines.map((l, i) => `${from + i}| ${l}`).join('\n')
 
 // symbol: just that function, class or method (its lines, by name); outline: what the file declares, a line
@@ -298,7 +203,9 @@ function readImage(s, p) {
   return s.team?.().some((t) => t.images) ? prompt('agent/tool-images', { files: rel, unseen: true }) : `${rel} is an image, and you can't see images.`
 }
 
-export function searchFiles(root, query, sub = '', limit = 50) {
+// search: the matching lines (file:line: text), each with `context` lines around it (file-line- text), every file of the
+// project searched (not the first few thousand)
+export async function searchFiles(root, query, sub = '', limit = 50, context = 2, signal) {
   const ci = query === query.toLowerCase()
   let re
   let literal = false // not a valid regular expression: searched as the text it is
@@ -327,28 +234,12 @@ export function searchFiles(root, query, sub = '', limit = 50) {
   } catch {}
   const saved = isSavedOutput(abs) || single
   const prefix = sub && !saved && !away ? path.relative(root, abs) : ''
-  const hits = []
-  let searched = 0
-  for (const f of saved ? [abs] : away ? listFiles(abs).map((f) => path.join(abs, f)) : listFiles(root)) {
-    if (prefix && f !== prefix && !f.startsWith(prefix + '/')) continue
-    if (only && !only.test(f)) continue
-    searched++
-    let buf
-    try {
-      if (fs.lstatSync(path.resolve(root, f)).isSymbolicLink() && !insideReal(root, path.resolve(root, f))) continue // a link out of the project: not searched through
-      buf = fs.readFileSync(path.resolve(root, f))
-    } catch {
-      continue
-    }
-    if (buf.length > 1 << 20 || isBinary(buf)) continue
-    const lines = buf.toString('utf8').split('\n')
-    for (let i = 0; i < lines.length; i++) {
-      if (!re.test(lines[i])) continue
-      hits.push(`${f}:${i + 1}: ${clip(lines[i].trim(), 200)}`)
-      if (hits.length >= limit) return hits.join('\n') + `\n… (stopped at ${limit} matches)`
-    }
-  }
-  if (hits.length) return hits.join('\n')
+  const around = Math.max(0, Math.min(10, Number.isInteger(Number(context)) ? Number(context) : 2))
+  const plain = !/[.*+?^${}()|[\]\\]/.test(query) || literal
+  // reading the files is in a worker (files.js): a folder of any size, and the screen, the keys and Esc stay free
+  const { hits, searched, stopped } = await work('search', { root, base: away ? abs : root, query, re, plain, ci, around, limit, prefix, only, file: saved ? abs : null, away, abs }, { signal })
+  if (stopped) return hits.join('\n') + `\n… (stopped at ${limit} matches)`
+  if (hits.length) return hits.join('\n').replace(/\n--$/, '')
   return searched ? `no matches for ${query} in ${searched} file${searched === 1 ? '' : 's'} searched${literal ? ' (as plain text: it isn\'t a valid regular expression)' : ''}` : `nothing was searched: no files${only ? ` fit ${pattern}` : ''} in ${sub || 'the project'} (this is not "no matches")`
 }
 
@@ -467,6 +358,9 @@ function changesTool(s, args) {
   return out.join('\n\n') || (want ? `No changes to ${want} ${where}.` : `No file changes ${where}${first.size ? ' (the files you changed are back as they were)' : ''}.`)
 }
 
+// The diffs of some files (this message's changes to them), for a job's result: the orchestrator sees what was done
+export const changesOf = (s, files) => files.map((f) => changesTool(s, { path: f })).filter((t) => !/^No (file )?changes/.test(t)).join('\n\n')
+
 // Files that are much smaller now than an earlier version of them (under 70% of its lines, 50 lines or
 // more gone): a sign that what an earlier message made was lost. One line each, or ''.
 export function shrunkNote(s, files) {
@@ -542,7 +436,6 @@ const PLACEHOLDER = /(\.\.\.|…)\s*(rest|existing|remaining|unchanged|other)|re
 // Shows the diff, asks the user, writes (next = null: deletes the file). Shared by both agent modes.
 // HeartCode's own records in the project: the conversations, saved outputs, worktrees and the folder's
 // model choice. A model never writes them (a small one once wrote its notes over this conversation).
-const OWN_DATA = /^\.heartcode\/(?:sessions|outputs|worktrees)(?:\/|$)|^\.heartcode\/models\.json$/
 
 // HeartCode's settings for this folder (hooks, MCP servers and formatters run commands, prompts and
 // skills steer it) and git's (its hooks run commands): asked about in every mode but runs everything
@@ -581,6 +474,24 @@ export async function proposeWrite(s, rel, old, next) {
 
 // After a write: the project's formatter (format.js), then a language server's errors (lsp.js).
 // The model is told both: its next edit must match the formatted text, and errors are its to fix.
+// Lines an edit left in by mistake that weren't in the file before: an edit format's markers, a fence around the
+// whole file. { text without them, n, what } or null
+const MARKER = /^\s*(?:<{7}(?: \w+)?|={7}|>{7}(?: \w+)?|\*\*\* (?:Begin|End|Update|Add) (?:Patch|File)\b.*)\s*$/
+function strayMarkers(old, text) {
+  const had = new Set(old.split('\n').filter((l) => MARKER.test(l) || /^\s*```/.test(l)).map((l) => l.trim()))
+  let lines = text.split('\n')
+  const gone = []
+  lines = lines.filter((l) => (MARKER.test(l) && !had.has(l.trim()) ? (gone.push(l.trim()), false) : true))
+  // the whole file in a ``` fence
+  const first = lines.findIndex((l) => l.trim())
+  const last = lines.findLastIndex((l) => l.trim())
+  if (first >= 0 && last > first && /^\s*```[\w-]*\s*$/.test(lines[first]) && /^\s*```\s*$/.test(lines[last]) && !had.has(lines[first].trim())) {
+    gone.push(lines[first].trim(), lines[last].trim())
+    lines = [...lines.slice(0, first), ...lines.slice(first + 1, last), ...lines.slice(last + 1)]
+  }
+  return gone.length ? { text: lines.join('\n'), n: gone.length, what: [...new Set(gone)].slice(0, 3).join(' ') } : null
+}
+
 async function afterWrite(s, rel, old, res) {
   const notes = []
   if (!s.noFormat) {
@@ -615,7 +526,17 @@ async function afterWrite(s, rel, old, res) {
   // still parses? (a quick check with what's on the machine; the language server's errors, when it gave
   // some, already say it)
   if (!notes.some((n) => /language server|reports \d+ error/.test(n)) && !res.deleted) {
-    const broken = await syntaxError(rel, res.text)
+    let broken = await syntaxError(rel, res.text)
+    // a mechanical slip that broke it (an edit's own markers left in: <<<<<<< ======= >>>>>>>, a ``` fence around the
+    // whole file, a patch's *** line), none of them in the file before: taken out when the file then parses
+    const stray = broken && strayMarkers(old ?? '', res.text)
+    if (stray && !(await syntaxError(rel, stray.text))) {
+      fs.writeFileSync(path.join(s.root, rel), stray.text)
+      res.text = stray.text
+      broken = ''
+      s.ui.result(`mended: ${stray.n} stray marker line${stray.n === 1 ? '' : 's'} taken out`)
+      notes.push(`(HeartCode took out ${stray.n} stray line${stray.n === 1 ? '' : 's'} your edit left in ${rel} (${stray.what}); it parses now. Don't write those markers into files.)`)
+    }
     if (broken) {
       s.ui.result(`it doesn't parse now`, { ok: false })
       notes.push(prompt('agent/edit-broken', { file: rel, error: broken }))
@@ -702,7 +623,36 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const at = job.code !== 0 ? tail.findLastIndex((l) => /\b(error|exception|failed|fail|assert\w*|cannot|not found|denied)\b/i.test(l)) : -1
   for (const l of at === -1 ? tail.slice(-3) : tail.slice(at, at + 3)) s.ui.print(`${s.isSub ? '      ' : '    '}${(job.code === 0 ? c.faint : c.err)(clip(l.trimEnd(), 120))}`)
   const changed = await changesSince(s, before)
-  return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
+  const where = job.code && !left ? sourceAt(s.root, output) : ''
+  return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${where}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
+}
+
+// A failed command's output names places in the code (a stack trace, a compiler's file:line): the project's own
+// lines there, a few around each, so the model sees the code at fault without a read first. Its first places that
+// are the project's files (not a package's), each once.
+export function sourceAt(root, output) {
+  const seen = new Set()
+  const out = []
+  for (const m of String(output).matchAll(/(?:^|[\s("'\[])((?:[A-Za-z]:)?[\w./\\-]+\.[A-Za-z][\w]{0,5})(?::|", line |\(|:line )(\d+)/g)) {
+    const [, file, n] = m
+    const abs = path.resolve(root, file.replace(/^file:\/\//, ''))
+    if (!(abs === root || abs.startsWith(root + path.sep)) || /[\\/](node_modules|\.venv|venv|site-packages|vendor|dist)[\\/]/.test(abs)) continue
+    const key = `${abs}:${n}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    let lines
+    try {
+      lines = fs.readFileSync(abs, 'utf8').split('\n')
+    } catch {
+      continue
+    }
+    const at = Number(n)
+    if (!(at >= 1 && at <= lines.length)) continue
+    const rel = path.relative(root, abs).split(path.sep).join('/')
+    out.push(`${rel}:${at}\n${lines.slice(Math.max(0, at - 3), at + 2).map((l, i) => `${String(Math.max(1, at - 2) + i).padStart(5)}${Math.max(1, at - 2) + i === at ? '>' : '|'} ${clip(l, 200)}`).join('\n')}`)
+    if (out.length >= 3) break
+  }
+  return out.length ? `\n\nThe code where it failed:\n${out.join('\n\n')}` : ''
 }
 
 // The background tool: what a command still running printed since the last look (after waiting
@@ -805,7 +755,7 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 // (descriptions read each time: a project's own prompts and the settings page's edits apply at once)
 export const TOOL_DEFS = [
   { name: 'read_file', get description() { return prompt('agent/tool-read_file') }, parameters: obj({ path: str, start_line: int, end_line: int, symbol: str, outline: { type: 'boolean' } }, ['path']) },
-  { name: 'search', get description() { return prompt('agent/tool-search') }, parameters: obj({ query: str, path: str }, ['query']) },
+  { name: 'search', get description() { return prompt('agent/tool-search') }, parameters: obj({ query: str, path: str, context: int }, ['query']) },
   { name: 'changes', get description() { return prompt('agent/tool-changes') }, parameters: obj({ path: str, all: { type: 'boolean' }, versions: { type: 'boolean' }, version: int }) },
   { name: 'list_files', get description() { return prompt('agent/tool-list_files') }, parameters: obj({ path: str, filter: str }) },
   { name: 'find_command', get description() { return prompt('agent/tool-find_command') }, parameters: obj({ names: { type: 'array', items: str } }, ['names']) },
@@ -907,15 +857,19 @@ export function toolsFor(s) {
   const all = [...TOOL_DEFS, ...extraTools(s)]
   if (!smallModel(s)) return all
   const on = (s.moreOn ??= new Set())
-  const off = all.filter((f) => !CORE.has(f.name) && !on.has(f.name))
-  if (!off.length) return all.filter((f) => CORE.has(f.name) || on.has(f.name))
+  const core = s.orchestrator ? new Set([...CORE, 'agent']) : CORE // the orchestrator's work is its jobs: the agent tool is always there
+  const off = all.filter((f) => !core.has(f.name) && !on.has(f.name))
+  if (!off.length) return all.filter((f) => core.has(f.name) || on.has(f.name))
   const key = off.map((f) => f.name).join()
   if (s.moreKey !== key) {
     s.moreKey = key
     s.moreDef = { name: 'more_tools', description: prompt('agent/tool-more_tools', { tools: off.map((f) => `- ${f.name}: ${String(f.description).split(/(?<=[.:])\s/)[0].slice(0, 90)}`).join('\n') }), parameters: obj({ names: { type: 'array', items: { type: 'string', enum: off.map((f) => f.name) } } }, ['names']) }
   }
-  return [...all.filter((f) => CORE.has(f.name) || on.has(f.name)), s.moreDef]
+  return [...all.filter((f) => core.has(f.name) || on.has(f.name)), s.moreDef]
 }
+
+// the agent tool's "items": the same job for each, at the same time
+const ITEMS = { type: 'array', items: { type: 'string' }, description: 'The same job for each of these (folders, files, pages, names): one worker each, all at the same time, the answers together under each item. prompt then says what to do with one item.' }
 
 export function extraTools(s) {
   const out = []
@@ -965,8 +919,8 @@ export function extraTools(s) {
     if (s.orchestrator) {
       // the orchestrator's jobs: the kind of work and its size; HeartCode picks the model (orchestrator.js)
       const kinds = ['code', 'bugfix', 'ui', 'review', 'research', 'shell', 'data', 'writing', 'other']
-      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
-    } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
+      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, items: ITEMS, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
+    } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, items: ITEMS, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
   return [...out, ...(s.director && s.workflow && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)
 }
@@ -1194,8 +1148,12 @@ async function comparePart(s, t, brief, signal, id) {
   const pair = [first, second]
   const name = (x) => `${x.provider} ${x.model}`
   s.ui.step('compare', `${clip(t.content, 50)}: ${first.model} and ${second.model}, each in a copy`, '', { note: true })
-  const copies = pair.map(() => copyProject(s.root))
+  const copies = []
   try {
+    const made = await Promise.allSettled(pair.map(() => copyProject(s.root, signal))) // copied in workers
+    for (const c of made) if (c.status === 'fulfilled') copies.push(c.value)
+    const bad = made.find((c) => c.status === 'rejected')
+    if (bad) throw bad.reason // the copies made are removed below
     const outs = await Promise.all(pair.map((x, i) => s.subagent({ prompt: brief, model: name(x), description: `${clip(t.content, 30)} · ${x.model}`, ownFiles: t.files, root: copies[i] }, signal, id).catch((e) => (e.name === 'AbortError' || signal?.aborted ? Promise.reject(e) : `error: ${e.message}`))))
     const results = await Promise.all(copies.map(async (dir, i) => {
       const diffs = []
@@ -1259,11 +1217,16 @@ async function comparePart(s, t, brief, signal, id) {
 
 // The project in a folder of its own, for a helper to work in apart (node_modules linked, not copied;
 // .git and HeartCode's own folder left out). ponytail: copies every other file; a huge project is slow to copy.
-export function copyProject(root) {
+// A copy of the project in a temp folder (two models on one job, the check before a change): copied in a worker,
+// a big project doesn't stop anything; a copy stopped half way is removed
+export async function copyProject(root, signal) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heartcode-part-'))
-  fs.cpSync(root, dir, { recursive: true, filter: (src) => src === root || !['node_modules', '.git', '.heartcode'].includes(path.basename(src)) })
-  if (fs.existsSync(path.join(root, 'node_modules'))) fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction') // a junction: Windows needs no admin rights for it
-  return dir
+  try {
+    return await work('copy', { root, dir }, { signal })
+  } catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true })
+    throw e
+  }
 }
 
 // ask_user: questions for the user mid-task, each with choices (and their own answer); several are
@@ -1893,6 +1856,7 @@ export const failed = (out) => /^error: /.test(String(out))
 const REFUSALS = [
   [/^NOT DONE: .*there's no plan yet/, 'not done: no plan yet'],
   [/^Not done: plan mode/, 'not done: plan mode'],
+  [/^Not done: this is more than a small change/, 'not done: a job for a worker'],
   [/^Not run: in plan mode/, 'not run: plan mode'],
   [/^Not done: the user's hook blocked it: (.*)/, (m) => `blocked by a hook: ${clip(m[1], 80)}`],
   [/^Not changed: \S+ belongs to another part/, "not changed: another part's file"],
@@ -1991,15 +1955,15 @@ async function tool(name, args, s, signal, id) {
         return IMAGE.test(String(args.path ?? '')) ? readImage(s, args.path) : readFileTool(root, args.path, args.start_line, args.end_line, 400, { symbol: args.symbol, outline: args.outline === true || args.outline === 'true', cached: s.fileCache })
       case 'list_files': {
         if (args.path !== undefined && args.path !== '' && !args.filter) {
-          const v = folderView(root, String(args.path))
+          const v = await work('folder', { root, abs: resolveIn(root, String(args.path), true), limit: 200 }, { signal }) // a folder of any size: in a worker
           return v.error ? `error: ${v.error}` : v.entries.join('\n') + (v.more ? `\n… ${v.more} more` : '') || '(empty folder)'
         }
         const under = String(args.path ?? '').replace(/^\.?\/+|\/+$/g, '') // with a filter too: the files under that folder that match
-        const files = listFiles(root).filter((f) => (!under || under === '.' || f === under || f.startsWith(`${under}/`)) && (!args.filter || f.includes(args.filter)))
+        const files = (await listFilesAsync(root, Infinity, signal)).filter((f) => (!under || under === '.' || f === under || f.startsWith(`${under}/`)) && (!args.filter || f.includes(args.filter)))
         return files.slice(0, 500).join('\n') + (files.length > 500 ? `\n… ${files.length - 500} more` : '') || 'no files'
       }
       case 'search':
-        return searchFiles(root, String(args.query ?? ''), args.path)
+        return await searchFiles(root, String(args.query ?? ''), args.path, 50, args.context ?? 2, signal)
       case 'changes':
         return changesTool(s, args)
       case 'find_command': {
@@ -2061,9 +2025,15 @@ async function tool(name, args, s, signal, id) {
         return await askCouncil(s, args.question, signal).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : `error: ${e.message}`))
       case 'brief':
         return await briefTool(s, args)
-      case 'agent':
+      case 'agent': {
         if (s.isSub) return 'error: a helper can\'t start helpers. Do the job yourself.' // hidden from helpers; a call anyway would nest without end
-        return await s.subagent(args, signal, id)
+        // the same job for each of several items (folders, files, pages): one each, all at the same time, the answers together
+        const items = (Array.isArray(args.items) ? args.items : []).map((x) => String(x ?? '').trim()).filter(Boolean)
+        if (!items.length) return await s.subagent(args, signal, id)
+        const one = (it) => s.subagent({ ...args, items: undefined, prompt: `${args.prompt}\n\nYour item: ${it}\n(Only this one; other workers do the others.)`, description: `${clip(String(args.description ?? 'job').trim(), 30)}: ${clip(it, 30)}` }, signal, id)
+        const outs = await Promise.all(items.map((it) => one(it).catch((e) => (e.name === 'AbortError' || signal?.aborted ? Promise.reject(e) : `error: ${e.message}`))))
+        return items.map((it, i) => `## ${it}\n${String(outs[i] ?? '').trim()}`).join('\n\n')
+      }
       case 'ask_user':
         return await askUser(s, args)
       case 'guide': {

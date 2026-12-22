@@ -32,7 +32,7 @@ export class Tabs {
 
   add(opts = {}) {
     const real = { input: this.input, output: this.output }
-    const tab = { name: opts.name ?? '' }
+    const tab = { name: opts.name ?? '', root: opts.root }
     const on = () => this.at === tab
     tab.input = new PassThrough()
     tab.input.isTTY = true
@@ -91,7 +91,7 @@ export class Tabs {
     if (this.locked) return
     const i = this.list.indexOf(this.at)
     if (what === 'close_tab') return this.at.ui.onCloseTab?.()
-    if (what === 'new_tab') return this.add({ root: this.at.app.root })
+    if (what === 'new_tab') return this.add({ root: this.at.root ?? this.at.app?.root })
     if (what === 'next_tab' || what === 'prev_tab') return this.show(this.list[(i + (what === 'next_tab' ? 1 : this.list.length - 1)) % this.list.length])
     const n = /^tab_(\d)$/.exec(what)?.[1]
     if (n) this.show(this.list[Number(n) - 1])
@@ -128,7 +128,7 @@ export class Tabs {
     this.list.forEach((t, i) => {
       const on = t === this.at
       const s = this.state(t)
-      const name = cut(t.name || t.app?.chat?.title || pathTail(t.app?.root), Math.min(NAME_MAX, room))
+      const name = cut(t.name || t.title || t.app?.chat?.title || pathTail(t.root ?? t.app?.root), Math.min(NAME_MAX, room))
       const text = ` ${i + 1} ${name}${s ? ' ' + s : ''} `
       const w = width(text)
       const line = on ? c.brand : c.ghost

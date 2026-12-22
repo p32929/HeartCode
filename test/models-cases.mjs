@@ -265,6 +265,15 @@ test('picks: an older folder\'s picks become the global ones once; then a projec
   }
 })
 
+test('read-only commands in one reply run at the same time, each result back to its own call', async () => {
+  await fresh({ tools: [{ tool: 'run_command', args: { command: 'ls' } }, { tool: 'run_command', args: { command: 'cat a.txt' } }, { tool: 'run_command', args: { command: 'cat b.txt' } }] }, { text: 'Done.' })
+  const cwd = project({ 'a.txt': 'AAA\n', 'b.txt': 'BBB\n' })
+  const r = await heart(['-p', '-m', FAKE, ...stream, 'Show a.txt and b.txt.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const res = resultsOf(r.out)
+  assert.ok(res.some((t) => /exit code 0\nAAA/.test(t)) && res.some((t) => /exit code 0\nBBB/.test(t)) && res.some((t) => /a\.txt[\s\S]*b\.txt/.test(t)), res.join('\n---\n').slice(0, 600))
+})
+
 test('files summary: headless emits files_changed with what the message did', async () => {
   const cwd = project({ 'old.js': 'x\n' })
   await fresh(todo(), write('t.js', 'const a = 1\n'), sh('rm old.js'), { text: 'Done.' })
@@ -381,6 +390,52 @@ test('orchestrator: research is the orchestrator\'s call: a coding job with no r
   const r = await heart(['-p', '--orchestrate', ...stream, 'Create a.js'], { cwd })
   assert.ok(fs.existsSync(path.join(cwd, 'a.js')), resultsOf(r.out).join('\n---\n').slice(0, 800))
   assert.ok(!resultsOf(r.out).some((t) => /research first/i.test(t)), 'never refused for it')
+})
+
+test('orchestrator: one job with items: a worker per item, all at the same time, the answers together', async () => {
+  await fresh({ tool: 'agent', args: { description: 'describe', prompt: 'Say what this folder is, in one line.', kind: 'research', size: 'Quick', items: ['alpha', 'beta', 'gamma'] } }, { text: 'All three described.' })
+  // each worker waits half a second: one after another that's 1.5 s or more, at once about 0.5 s
+  await fake.script('fake-b', ['alpha', 'beta', 'gamma'].map((x) => ({ match: `Your item: ${x}`, delay: 500, text: `${x} is a test folder` })))
+  const t0 = Date.now()
+  const r = await heart(['-p', '--orchestrate', ...stream, 'What is each of the folders alpha, beta and gamma?'], { cwd: orchestra(project(), ['fake-b']) })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const out = resultsOf(r.out).find((t) => /## alpha/.test(t)) ?? ''
+  assert.match(out, /## alpha[\s\S]*alpha is a test folder[\s\S]*## beta[\s\S]*beta is a test folder[\s\S]*## gamma[\s\S]*gamma is a test folder/, resultsOf(r.out).join('\n---\n').slice(0, 800))
+  const jobs = events(r.out).filter((e) => e.subtype === 'job_start')
+  assert.equal(jobs.length, 3, 'a job each')
+  const starts = jobs.map((e) => e.task.match(/Your item: (\w+)/)?.[1])
+  assert.deepEqual([...starts].sort(), ['alpha', 'beta', 'gamma'])
+  const ends = events(r.out).filter((e) => e.subtype === 'job_end')
+  assert.ok(ends.every((e) => e.secs < 2), 'each about half a second')
+  assert.ok(Date.now() - t0 < 15_000)
+})
+
+test('orchestrator: a worker gets the check commands, HeartCode runs the checks after its job, and the job\'s result has its commands and changes', async () => {
+  const cwd = orchestra(project({ 'package.json': JSON.stringify({ scripts: { test: 'node test.js' } }), 'add.js': 'exports.add = (a, b) => a - b\n', 'test.js': "require('fs').appendFileSync('runs.log', 'run\\n')\nif (require('./add').add(2, 3) !== 5) process.exit(1)\n" }), ['fake-b'])
+  await fresh(job('fix add', 'bugfix', 'add() in add.js subtracts: make it add.', 'Quick'), { text: 'Fixed.' })
+  await fake.script('fake-b', [write('add.js', 'exports.add = (a, b) => a + b\n'), sh('node -e "console.log(1)"'), { text: 'add now adds.' }])
+  const r = await heart(['-p', '--orchestrate', '--workflow', ...stream, 'add() in add.js subtracts. Fix it.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  const res = resultsOf(r.out).find((t) => /^Job #1/.test(t)) ?? ''
+  assert.match(res, /Commands it ran:\n- node -e/, res.slice(0, 600))
+  assert.match(res, /Its changes:[\s\S]*a \+ b/)
+  const worker = (await fake.requests('fake-b'))[0]
+  assert.match(JSON.stringify(worker.body.messages[0].content), /check commands: `npm test`/, "the worker's system prompt has them")
+  assert.ok(fs.existsSync(path.join(cwd, 'runs.log')), 'HeartCode ran the checks')
+})
+
+test('orchestrator, one model: its job failed, so it runs twice at once (each in a copy) and the better is kept, judged; small changes it makes itself', async () => {
+  const cwd = orchestra(project(), ['fake-main'])
+  await fresh(job('make w.txt', 'code', 'Create w.txt saying hello.', 'Quick'), { match: 'Create w.txt', text: '### Result\n❌ failed: tried: nothing worked' }, { match: 'Create w.txt', ...write('w.txt', 'hello A\n') }, { match: 'Create w.txt', ...write('w.txt', 'hello B\n') }, { match: 'Create w.txt', text: 'made it' }, { match: 'Create w.txt', text: 'made it too' }, { match: 'Pick the one', text: 'B: it is complete' }, { text: 'Done.' })
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Create w.txt saying hello.'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.ok((await fake.requests()).some((q) => /Pick the one that does the part better/.test(q.last)), 'the two were compared')
+  assert.match(fs.readFileSync(path.join(cwd, 'w.txt'), 'utf8'), /hello [AB]/)
+  // the only model, orchestrating: a small change itself, no job
+  await fresh(todo('note'), write('note.txt', 'hi\n'), todo('note', 'completed'), { text: 'Done.' })
+  const r2 = await heart(['-p', '--orchestrate', ...stream, 'Create note.txt saying hi.'], { cwd: orchestra(project(), ['fake-main']) })
+  assert.equal(r2.code, 0, r2.err.slice(-300))
+  assert.ok(!events(r2.out).some((e) => e.subtype === 'job_start'), 'no job for it')
 })
 
 test('orchestrator: every worker down: the job stops with what each ran into, and the run still ends', async () => {

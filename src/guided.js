@@ -8,10 +8,10 @@ import { prompt, userInstructions } from './prompts.js'
 import path from 'node:path'
 import { est } from './client.js'
 import { applyEdit, parseBlocks, cleanCode, lostNames, reindent } from './edit.js'
-import { listFiles, namedFiles, readFileTool, searchFiles, numberLines, proposeWrite, runConfirmed, suggestCommands, resolveIn, writeResult, clip, allowed, ASK_WAIT } from './tools.js'
+import { listFilesAsync, namedFiles, readFileTool, searchFiles, numberLines, proposeWrite, runConfirmed, suggestCommands, resolveIn, writeResult, clip, allowed, ASK_WAIT } from './tools.js'
 import { runHooks } from './hooks.js'
 import { record } from './record.js'
-import { foldersOf } from './agent.js'
+import { foldersAsync } from './agent.js'
 import { c } from './ui.js'
 
 // The steps, as "name: description" lines in prompts/guided/actions.md (read each time: a project's
@@ -163,18 +163,19 @@ export function cleanCommand(reply) {
   return line.replace(/^\$\s+/, '').replace(/^`+|`+$/g, '').trim()
 }
 
-export function runGuided(s, task, images, signal) {
-  return new Guided(s, task, signal).start(images)
+export async function runGuided(s, task, images, signal) {
+  const files = await listFilesAsync(s.root, 2000, signal) // the project's files, listed in a worker
+  return new Guided(s, task, signal, files).start(images)
 }
 
 class Guided {
-  constructor(s, task, signal) {
+  constructor(s, task, signal, files) {
     this.s = s
     this.task = task
     this.signal = signal
     this.notes = []
     this.changed = new Set()
-    this.files = listFiles(s.root)
+    this.files = files
     this.st = { reads: 0, edits: 0, editsSinceRun: 0, runs: 0, fixes: 0, lastRun: null, hasFiles: this.files.length > 0, editTries: 0, noAsk: Boolean(s.ui.noUser || s.isSub) } // ask: not headless, nor a helper (it reports to the main agent, which asks)
     this.calls = 0
     this.stops = 0
@@ -271,7 +272,7 @@ class Guided {
     this.images = images.length > 0
     const team = this.s.team?.() ?? []
     this.st.canDelegate = Boolean((team.some((t) => t.jobs) ? team.filter((t) => t.jobs) : team).some((t) => t.tools && (!this.images || t.images))) // one that sees them, with images; your helpers when you ticked some
-    if (!this.s.isSub) Object.assign(this.s, { research: [], ran: [], dirsBefore: foldersOf(this.s.root) }) // this message's, for the wrap-up (a helper adds to its main agent's)
+    if (!this.s.isSub) Object.assign(this.s, { research: [], ran: [], dirsBefore: foldersAsync(this.s.root), dirsAt: Date.now() }) // this message's, for the wrap-up (a helper adds to its main agent's)
     if (images.length) await this.describeImages(images)
     this.autoRead()
     this.ui.spinner('reading the task')
@@ -452,7 +453,7 @@ class Guided {
     const q = unquote(answerText(res.content).split('\n')[0].trim())
     if (!q) return 'search:'
     this.ui.step('search', q, this.s.client.model)
-    const out = await this.tool('search', { query: q }, () => searchFiles(this.s.root, q))
+    const out = await this.tool('search', { query: q }, () => searchFiles(this.s.root, q, '', 50, 2, this.signal))
     this.ui.result(out.startsWith('no matches') ? 'no matches' : `${out.split('\n').length} matches`)
     this.note(`search:${q}`, `search results for "${q}"`, out)
     return `search:${q}`

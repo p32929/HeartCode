@@ -2,6 +2,81 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.271 (2026-12-22)
+
+**The screen never waits: HeartCode's engine runs in a worker thread.** The main thread now owns only the terminal
+(`src/host.js`: drawing the screen, keys, mouse and pastes, the alternate screen, tabs, signals, the process's exit).
+Everything else runs in one worker thread, the engine (`src/engine.js` → `src/app.js`): the App, the Session and its
+tools, model requests and streaming, compaction, reviews, chores, the orchestrator's jobs, memory and research,
+rankings, sessions on disk, log pruning, the settings page's server. Headless (`-p`), `--acp`, `heart models` and the
+other subcommands run in the worker too (the main thread passes stdin and stdout through): their output is unchanged.
+- The two threads share nothing: the engine's `ui` is a proxy (`src/remote-ui.js`) that sends what to draw in order
+  and asks its questions (permissions, pickers, ask_user, the prompt) as requests with ids; what the screen draws
+  from (the status bar's items, the header, the plan, helpers and jobs at work) is pushed as it changes; what the
+  engine reads of the screen (the permission level and switches, the screen's lines for the session file, where a
+  message starts) is pushed the other way. Esc and Ctrl+C are a message to the engine, which aborts its work at once.
+- Tabs keep working side by side (each tab's App in the same engine thread), the settings page's live apply too.
+- A crashed engine is started again and each tab's conversation goes on from its last save; the screen says so.
+- Quitting ends the engine first (its exit hooks stop MCP and language servers and background commands), then the
+  process: nothing is left running. The kill guard still protects HeartCode's own PID (threads share it).
+- Measured (test/9-worker.test.mjs, `npm test -- --only worker`): the main thread's longest event-loop stall while a
+  reply streamed and the settings page built its state for 1,500 models: 28 ms (was 219 ms); in a 30-message session
+  with big tool results, then `/compact`: 72 ms (was 144 ms; most of it the screen's own drawing of 5,000 lines).
+  A key typed meanwhile shows within the terminal's own polling (~50 ms). Esc Esc stops a reply in flight in ~300 ms.
+- Startup: the header is drawn before the engine has loaded (sooner than before); `heart --version` loads only the
+  version. The prompt is live once the engine is up (about as before).
+- New tests: the screen live while the engine is busy, Esc Esc, two tabs at once, a question answered while another
+  tab streams, Ctrl+C mid-command leaving nothing running, an engine crash recovered, headless in the worker.
+
+## 0.1.270 (2026-12-22)
+
+**No more freezes: slow file work runs in workers.** Searching a big folder (45 GB of Documents) ran on the main
+thread: the screen stopped drawing, keys and Esc did nothing, for minutes. Now every slow file job runs in a worker
+of its own (`src/work.js`, `src/worker.js`, `src/files.js`), in the full screen and headless alike:
+- **search** (git's search, then reading the files), **listing files** (the list_files tool, a folder of any size),
+  **walking the folders**, **the files' state** before and after a message, **the project map** (reading every code
+  file), **copying the project** (two models on one job, the check before a change), the `@` file completion's list,
+  guided mode's file list.
+- **Esc stops them at once** (the worker is ended); a copy stopped half way is removed.
+- **No races**: each job has its own worker and shares nothing; the folders at a message's start are taken in a
+  worker, and a folder made after the start still counts as new; the `@` list is refreshed one at a time.
+- Measured: searching all of Documents, the main thread's longest pause was 13 ms; Esc stopped it at once.
+
+## 0.1.269 (2026-12-22)
+
+**Faster, smarter, better: 17 changes.**
+Faster:
+- **Search covers every file** of a project (it stopped at the first 2,000, so big projects got false "no matches"),
+  with git's own search for plain words; each match comes with 2 lines around it (`context`).
+- **The system prompt's start stays the same** across messages (the project map and root list as first shown, until
+  compacting), so a provider's cache, local vLLM's prefix cache too, keeps working.
+- **The summary for compacting is made ahead**, in the background from 70% full: at 85% the swap is instant.
+- **Language servers start with the session**; an edit waits at most a second for their report (a later one comes
+  with the next tool result).
+- **Each model's real speed is remembered**: between two about as good, the faster goes first.
+- **Lookups start while the reply is still coming** (a call is whole once the next begins).
+Smarter:
+- **Workers get the project map, conventions and check commands**, and HeartCode runs the checks after a worker's job.
+- **A job's result says what was done**: the commands it ran and its changes, not only its words.
+- **Two at once, both judged**: the better result is kept, not the first; with one model, it runs twice and is judged.
+- **A failed command shows the code where it failed** (the project's lines at the file:line its error names).
+- **Thinking effort by the job's level**: Quick and Everyday low, Build medium, Expert high (unless you set one).
+Better quality:
+- **Two workers on one file at once** are told, so neither undoes the other.
+- **An edit's leftover markers** (`<<<<<<<`, `=======`, a fence around the whole file) that broke a file are taken out.
+- **The only model, orchestrating, makes small changes itself** (2 files, 60 lines); bigger ones are jobs.
+
+## 0.1.268 (2026-12-22)
+
+**More at the same time.**
+- **One job for many things.** The agent tool takes `items` (each folder, file, page…): one worker each, all at once,
+  the answers together under each item. The orchestrator is told to use it for the same work on many things.
+- **No more "Run N jobs at the same time?"** or "Try both at once?": several jobs just run together (Esc stops them).
+- **Read-only commands in one reply run at the same time** (`ls`, `cat`, `du`, `git log`…), as file reads already did,
+  when they run without asking.
+- **The orchestrator always has its job tool.** A model rated small got only the core tools, so an orchestrator had
+  to turn on its own main tool first (two failed calls on the local model).
+
 ## 0.1.267 (2026-12-22)
 
 - SKILL.md: the model's file tools work anywhere on the computer but refuse `~/.heart` (`HEART_HOME`) outright.

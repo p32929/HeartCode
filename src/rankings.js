@@ -356,13 +356,28 @@ export const levelOf = (model) => LEVELS[levelIndex(model)]
 export const isSmall = (model) => ((l) => l === 1 || (l === 0 && categoryScore(model) * 100 < rangesOf()[1]))(levelIndex(model))
 
 // the models best first by their score (a free one before one within 0.05 of it)
+// How fast each model really writes here (tokens a second, measured on every reply, kept in ~/.heart/speeds.json):
+// between two models about as good, the faster goes first
+const SPEED_FILE = path.join(HOME, 'speeds.json')
+let speeds = null
+let speedsDirty = false
+export function noteSpeed(provider, model, tokens, ms) {
+  if (!provider || !model || !(tokens > 20) || !(ms > 0)) return // a few tokens say nothing of its speed
+  speeds ??= readJson(SPEED_FILE, {})
+  const k = `${provider}/${model}`
+  const tps = tokens / (ms / 1000)
+  speeds[k] = Math.round(speeds[k] ? speeds[k] * 0.8 + tps * 0.2 : tps) // the recent replies count most
+  if (!speedsDirty) (speedsDirty = true), setImmediate(() => ((speedsDirty = false), writeJson(SPEED_FILE, speeds)))
+}
+export const speedOf = (m) => (typeof m === 'string' ? 0 : ((speeds ??= readJson(SPEED_FILE, {}))[`${m.provider}/${m.model}`] ?? 0))
+
 export function bestFirst(models) {
-  const s = models.map((m) => ({ m, score: categoryScore(m), free: typeof m === 'string' ? false : freeOf(m.provider, m.model) }))
+  const s = models.map((m) => ({ m, score: categoryScore(m), free: typeof m === 'string' ? false : freeOf(m.provider, m.model), tps: speedOf(m) }))
   s.sort((a, b) => b.score - a.score)
   for (let i = 0; i < s.length; ) {
     let j = i + 1
     while (j < s.length && s[i].score - s[j].score <= CLOSE) j++
-    const g = s.slice(i, j).sort((a, b) => Number(b.free) - Number(a.free))
+    const g = s.slice(i, j).sort((a, b) => Number(b.free) - Number(a.free) || b.tps - a.tps)
     s.splice(i, j - i, ...g)
     i = j
   }

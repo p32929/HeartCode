@@ -203,6 +203,19 @@ function serverFor(root, server, language) {
 
 // The servers this project's kinds of file use: { ".ts": { server, language } }
 export const knownServers = (root) => readJson(SERVERS_FILE, {})[root] ?? {}
+// The servers used here before, started with the session (they take seconds to start): ready by the first edit
+const warmed = new Set()
+export function warmUp(root) {
+  if (!root || warmed.has(root)) return
+  warmed.add(root)
+  for (const k of new Map(Object.values(knownServers(root)).map((k) => [k.server, k])).values()) {
+    try {
+      serverFor(root, k.server, k.language)
+    } catch (e) {
+      log('lsp', `starting ${k.server}: ${e.message}`)
+    }
+  }
+}
 function remember(root, ext, server, language) {
   const all = readJson(SERVERS_FILE, {})
   const mine = (all[root] ??= {})
@@ -312,18 +325,26 @@ export async function diagnose(s, rel, text) {
   const server = serverFor(s.root, known.server, known.language)
   if (typeof server === 'string') return ''
   const abs = path.join(s.root, rel)
-  let list
+  // waited for a second at most: a later report comes with a later tool result (lspLate), the edit doesn't wait for it
   const keep = setInterval(() => {}, 1000) // the server is unref'd: this keeps HeartCode up while it answers
-  try {
-    list = await server.check(abs, text, server.checked ? 6000 : 30_000) // the first check waits for the server to start
-    server.checked = true
-  } catch (e) {
-    log('lsp', `${rel}: ${e.message}`)
+  const asked = server.check(abs, text, server.checked ? 6000 : 30_000).then((l) => ((server.checked = true), l), (e) => (log('lsp', `${rel}: ${e.message}`), null)).finally(() => clearInterval(keep))
+  const list = await Promise.race([asked, new Promise((r) => setTimeout(() => r(LATE), 1000).unref())])
+  if (list === LATE) {
+    const late = { done: false, text: '' }
+    asked.then((l) => Object.assign(late, { done: true, text: l ? report(s, rel, server, l) : '' }))
+    ;(s.lspLate ??= []).push(late)
     return ''
-  } finally {
-    clearInterval(keep)
   }
-  if (!list) return ''
+  return list ? report(s, rel, server, list) : ''
+}
+const LATE = Symbol('late')
+// What came late, from the edits before: added to the next tool result (nothing waits for one still coming)
+export function lspLate(s) {
+  const all = s.lspLate ?? []
+  s.lspLate = all.filter((x) => !x.done)
+  return all.filter((x) => x.done && x.text).map((x) => `\n\n${x.text}`).join('')
+}
+function report(s, rel, server, list) {
   const errors = list.filter((d) => (d.severity ?? 1) === 1)
   const had = (s.lspErrors ??= new Map()).get(rel)
   s.lspErrors.set(rel, errors.length)

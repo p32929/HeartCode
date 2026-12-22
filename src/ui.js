@@ -10,8 +10,10 @@ import { log } from './log.js'
 import { asks } from './permissions.js'
 import { HOME } from './config.js'
 import { listen, transcribePcm, voiceProblem, engineOf } from './voice.js'
+import { isMainThread, workerData } from 'node:worker_threads'
 
-export const color = (process.stdout.isTTY || Boolean(process.env.FORCE_COLOR)) && !process.env.NO_COLOR
+// in the engine's worker thread (src/engine.js) the terminal is the main thread's: it says whether it has colors
+export const color = (isMainThread ? process.stdout.isTTY || Boolean(process.env.FORCE_COLOR) : Boolean(workerData?.color)) && !process.env.NO_COLOR
 // 24-bit where the terminal says so, else the nearest of 256 (Terminal.app, xterm-256color), else 16.
 const depth = !color ? 0 : /truecolor|24bit/i.test(process.env.COLORTERM ?? '') ? 3 : /256/.test(process.env.TERM ?? '') || process.env.TERM_PROGRAM === 'Apple_Terminal' ? 2 : 1
 const to256 = ([r, g, b]) => {
@@ -1231,6 +1233,7 @@ export class UI {
         if (!was) return
         this.log.length = was.n
         this.log[was.n - 1] = was.open
+        this.dirty(was.n - 1)
         this.afterBlock = was.after
         this.replying = false
         think = text = was = null
@@ -1520,6 +1523,7 @@ export class UI {
       this.fullLog()
       const re = new RegExp([...swap.keys()].map((x) => x.replace(/[[\]\\^$.|?*+()]/g, '\\$&')).join('|'), 'g')
       this.log = this.log.map((l) => l.replace(re, (m) => swap.get(m)))
+      this.dirty(0)
       if (this.rl) this.rl.setPrompt(this.rl._prompt.replace(re, (m) => swap.get(m))) // the input's ♥, while it waits
       if (this.mainPrompt) this.mainPrompt = this.mainPrompt.replace(re, (m) => swap.get(m)) // and while it works
       this.wrapped = []
@@ -1545,11 +1549,17 @@ export class UI {
       }
     }
     if (this.log.at(-1) !== '') this.log.push('')
+    this.dirty(0)
     this.wrapped = []
     this.memo = null
     this.scroll = 0
     this.tail = '\n\n'
     this.render()
+  }
+  // the log changed before its open line (a step drawn again, a part read in, a command's output taken
+  // back): the engine's copy is brought up to date from there (host.js syncLog)
+  dirty(at) {
+    this.logDirty = Math.min(this.logDirty ?? Infinity, at)
   }
 
   // The parts of the log not read yet (their first line is lazy.ph): their numbers.
@@ -1564,6 +1574,7 @@ export class UI {
     const L = this.lazy
     const lines = markdownRows(L.load(n))
     for (let k = 0; k < L.size; k++) this.log[n * L.size + k] = lines[k]
+    this.dirty(n * L.size)
   }
   // Reads part n, and keeps what's on screen where it was: it grew above (or below) the rows shown, which isn't
   // a new line at the bottom. Returns how many rows it added.
@@ -1634,6 +1645,7 @@ export class UI {
     this.sgr = {}
     this.wrapped = []
     this.scroll = 0
+    this.dirty(0)
     this.render()
   }
 
@@ -1738,6 +1750,7 @@ export class UI {
 
   // Layout, top to bottom: header · conversation · spinner/menu · rule · input · rule · status bar.
   render() {
+    this.onLog?.() // the engine keeps a copy of the log (the session file): what changed since, first
     if (!this.full || this.out.hidden) return // a tab in the background draws when it's shown
     const { out, rl, menu } = this
     const rows = out.rows || 24
@@ -2956,7 +2969,7 @@ export class UI {
     ]
     const got = await this.pick(`${c.yellow('?')} ${question}`, opts)
     const a = got?.value ?? false
-    if (a === 'all') this.permission === 'plan' ? (this.beforePlan = 'all') : this.setPermission('all') // plan mode stays: it goes on to 'all' afterwards
+    if (a === 'all') this.permission === 'plan' ? ((this.beforePlan = 'all'), this.onPermission?.('plan')) : this.setPermission('all') // plan mode stays: it goes on to 'all' afterwards (onPermission: the engine's copy follows)
     if (a !== 'why') return Boolean(a)
     return got.text?.trim() || false
   }
@@ -2998,6 +3011,7 @@ export class UI {
     const text = [this.log[m.at].slice(m.base.length), ...this.log.slice(m.at + 1)].join('\n').replace(/[\u2063\u2064]/g, '').replace(/^(\s*\n)+|\s+$/g, '')
     this.log.length = m.at + 1
     this.log[m.at] = m.base
+    this.dirty(m.at)
     Object.assign(this, { tail: m.tail, sgr: m.sgr })
     const lines = text ? text.split('\n') : []
     if (lines.length === 1 || (lines.length && this.dialog)) this.notice(lines[0], 8000, '›') // a command's answer isn't the conversation's: above the input until a key
@@ -3104,6 +3118,7 @@ export class UI {
     const lines = this.#stepLines(st)
     const had = st.end - st.at + 1
     this.log.splice(st.at, had, ...lines)
+    this.dirty(st.at)
     st.end = st.at + lines.length - 1
     this.liveStep = st.items.some((i) => !i.done) ? this.log[st.at] : null
     this.render()
