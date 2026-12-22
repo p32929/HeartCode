@@ -505,6 +505,37 @@ export async function sizes({ home }) {
   return { repos, total: repos.reduce((n, r) => n + r.size, 0), outputs: sizeOf(path.join(home, 'outputs')) }
 }
 
+// Everything HeartCode keeps on disk, by kind, for the settings page's Disk use and the notice when it grew: snapshots,
+// the tool outputs and screenshots saved for sessions, finished background commands' logs, pasted text, the logs, and
+// in the projects: sessions and research pages. Each { key, size } (and what deleting it does, on the page)
+export function diskUse({ home, logs }) {
+  const out = path.join(home, 'outputs')
+  const kinds = { snapshots: sizeOf(path.join(home, 'snapshots')), outputs: 0, background: sizeOf(path.join(out, 'background')), pastes: sizeOf(path.join(out, 'pastes')), logs: sizeOf(logs), sessions: 0, research: 0 }
+  for (const id of list(out)) if (id !== 'background' && id !== 'pastes') kinds.outputs += sizeOf(path.join(out, id))
+  // the projects HeartCode has sessions in (sessions.json): their sessions and saved web pages
+  const index = readJson(path.join(home, 'sessions.json'), {}) ?? {}
+  for (const d of new Set(Object.values(index).filter((x) => typeof x === 'string'))) {
+    kinds.sessions += sizeOf(d)
+    kinds.research += sizeOf(path.join(path.dirname(d), 'research'))
+  }
+  kinds.sessions += sizeOf(path.join(home, 'sessions')) // older HeartCode kept them here
+  // the rest of HeartCode's folder: settings, model lists, rankings, profiles… (what's counted above and in it, taken off)
+  const inside = kinds.snapshots + kinds.outputs + kinds.background + kinds.pastes + sizeOf(path.join(home, 'sessions')) + (path.resolve(logs).startsWith(path.resolve(home) + path.sep) ? kinds.logs : 0)
+  kinds.other = Math.max(0, sizeOf(home) - inside)
+  return { kinds, total: Object.values(kinds).reduce((a, b) => a + b, 0) }
+}
+// One kind deleted from the settings page's Disk use (snapshots and logs have their own): saved outputs (all, or only
+// those of sessions that are gone: the cleanup), finished background commands' logs, pasted text
+export function dropKind({ home, kind }) {
+  const out = path.join(home, 'outputs')
+  const before = sizeOf(out)
+  if (kind === 'outputs') for (const id of list(out)) id !== 'background' && id !== 'pastes' && fs.rmSync(path.join(out, id), { recursive: true, force: true })
+  else if (kind === 'background') for (const f of list(path.join(out, 'background'))) !alive(Number(f.split('-')[0])) && fs.rmSync(path.join(out, 'background', f), { recursive: true, force: true }) // a command still running keeps its log
+  else if (kind === 'pastes') fs.rmSync(path.join(out, 'pastes'), { recursive: true, force: true })
+  else throw new Error(`nothing to delete called ${kind}`)
+  return { freed: before - sizeOf(out) }
+}
+
 // One project's snapshots deleted, with what was decided about it (the settings page's Delete)
 export async function remove({ home, id }) {
   if (!/^[0-9a-f]{16}$/.test(String(id))) throw new Error('no such snapshots')

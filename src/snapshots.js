@@ -12,8 +12,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { HOME } from './config.js'
-import { log } from './log.js'
+import { HOME, readJson, writeJson } from './config.js'
+import { log, LOGS } from './log.js'
 import { onPath } from './spawn.js'
 import { prompt } from './prompts.js'
 import { work } from './work.js'
@@ -286,6 +286,23 @@ export async function adopt(root, fromId, toId) {
   } catch {}
 }
 
+// HeartCode's data (snapshots, outputs, logs, sessions…: snapstore.js diskUse) past 2 GB and twice what it was when last
+// said (disk.json; it follows the total down, so a cleanup counts): said, with where to see and delete it
+export const DISK_SAY = 2e9
+export function grewText(total, said) {
+  return total >= DISK_SAY && total >= 2 * said ? `HeartCode's data takes ${(total / 1e9).toFixed(1)} GB · /settings → Disk use shows what and deletes it` : null
+}
+async function diskGrew(tell) {
+  try {
+    const file = path.join(HOME, 'disk.json')
+    const { total } = await work('diskuse', { home: HOME, logs: LOGS }, { unref: true })
+    const said = readJson(file, {})?.said ?? 0
+    const text = grewText(total, said)
+    if (text) tell(text)
+    if (text || total < said) writeJson(file, { said: total })
+  } catch {}
+}
+
 // ---- the cleanup, in a worker of its own (snapstore.js clean), one at a time ----
 let cleaning = null
 const queued = new Map() // only → force
@@ -307,11 +324,12 @@ export function cleanSoon(only = null, force = false) {
   })()
   return cleaning
 }
-// A pass a few seconds after the start and every few hours while HeartCode runs (a person's session: app.js)
+// A pass a few seconds after the start and every few hours while HeartCode runs (a person's session: app.js).
+// tell(text): after the first pass, said once when HeartCode's data has grown a lot (diskGrew)
 let started = false
-export function startCleaning() {
+export function startCleaning(tell) {
   if (started) return
   started = true
-  setTimeout(() => cleanSoon(), Number(process.env.HEART_CLEAN_AFTER) || 5000).unref() // HEART_CLEAN_AFTER (ms): the tests only
+  setTimeout(() => cleanSoon().then(() => tell && diskGrew(tell)), Number(process.env.HEART_CLEAN_AFTER) || 5000).unref() // HEART_CLEAN_AFTER (ms): the tests only
   setInterval(() => cleanSoon(), 4 * HOUR).unref()
 }

@@ -1289,11 +1289,18 @@
       </div>
     </section>
     <section class="page" id="page-storage">
-      <div class="head"><div><h1>Snapshots</h1><p class="lead">Before each message HeartCode keeps a copy of the project's files, so /rewind can put everything back. A copy lives as long as its session does. HeartCode keeps the store small by itself (a pass at every start and every few hours): what a model found not worth keeping is left out, deleted sessions' copies go, the rest is packed.</p></div><div class="disk" id="sn-disk"></div></div>
-      <div class="card">
-        <h2>Snapshots on disk</h2>
-        <p class="sub" style="margin:4px 0 0">One store per project folder. Runs by other programs (-p, editors) and temp folders are never saved.</p>
-        <div id="sn-list"></div>
+      <div class="head"><div><h1>Disk use</h1><p class="lead">Everything HeartCode keeps on this computer, how much room each takes, and a way to delete what you don't need.</p></div><div class="disk" id="du-total"></div></div>
+      <div class="stack">
+        <div class="card">
+          <h2>HeartCode's data</h2>
+          <div id="du-list"></div>
+        </div>
+        <div class="card">
+          <h2>Snapshots on disk</h2>
+          <p class="sub" style="margin:4px 0 0">Before each message HeartCode keeps a copy of the project's files, so /rewind can put everything back. A copy lives as long as its session does. HeartCode keeps them small by itself (a pass at every start and every few hours): what a model found not worth keeping is left out, deleted sessions' copies go, the rest is packed. One store per project folder; runs by other programs (-p, editors) and temp folders are never saved.</p>
+          <div class="disk" id="sn-disk" style="margin-top:10px"></div>
+          <div id="sn-list"></div>
+        </div>
       </div>
     </section>
     <section class="page" id="page-files">
@@ -1557,7 +1564,7 @@ const TITLE_ICONS = [
   // every card's title has one (a page with some titles bare and some not looked unfinished)
   [/^browser/i, 'monitor', 'teal'], [/^search engines/i, 'search', 'teal'], [/^design theme/i, 'palette', 'pink'], [/^the screen/i, 'layout', 'slate'],
   [/^ready\?/i, 'check', 'green'], [/^export/i, 'upload', 'gray'], [/^import$/i, 'download', 'gray'], [/^for every model/i, 'cpu', 'violet'],
-  [/^heartcode's own setup/i, 'wrench', 'slate'], [/^snapshots on disk/i, 'box', 'teal'], [/^when a model fails/i, 'swap', 'amber'], [/^while it works/i, 'sliders', 'blue'],
+  [/^heartcode's own setup/i, 'wrench', 'slate'], [/^snapshots on disk/i, 'box', 'teal'], [/^heartcode's data/i, 'folder', 'gray'], [/^when a model fails/i, 'swap', 'amber'], [/^while it works/i, 'sliders', 'blue'],
 ]
 // Icons put where they belong, as things are drawn (one pass: a button or title that has one is left alone)
 function decorate(root = document.body) {
@@ -1695,6 +1702,7 @@ const DOING = {
   '/api/search/test': 'Trying a search on SearXNG',
   '/api/snapshots/clean': 'Cleaning the snapshots',
   '/api/snapshots/delete': 'Deleting the snapshots',
+  '/api/disk-drop': 'Deleting',
   '/api/rankings': null, // with models.dev, in its strip
   '/api/models-dev': null, // its own strip
 }
@@ -1820,7 +1828,7 @@ function showPage() {
   if (S) drawUsing(S)
   stepBar()
   if (page() === 'logs') drawDisk()
-  if (page() === 'data') drawSnapshots()
+  if (page() === 'data') drawSnapshots(), drawDiskUse()
   if (page() === 'mode' && S) ((MODE_STAMP = null), drawMine(S))
   scrollTo(0, 0)
   if (partAsked()) setTimeout(() => $('page-' + partAsked()).scrollIntoView({ block: 'start' }), 0) // #mcp: the Tools page, at MCP servers
@@ -4161,7 +4169,7 @@ async function drawSnapshots(d) {
     h('div', { className: 'row', style: 'gap:10px;align-items:center' },
       h('span', {}, h('span', { className: 'k', textContent: 'Snapshots on disk ' }), h('b', { textContent: bytes(d.total) })),
       h('button', { className: 'small', id: 'sn-clean', textContent: 'Clean now', title: "what the pass every few hours does, now, and everything packed: git's leftover temp files, deleted sessions' snapshots and saved outputs, what's left out taken out of stored snapshots", onclick: cleanSnapshots })),
-    h('div', { className: 'k', textContent: `${d.repos.length} project${d.repos.length === 1 ? '' : 's'} · saved tool outputs and screenshots ${bytes(d.outputs)}` }))
+    h('div', { className: 'k', textContent: `${d.repos.length} project${d.repos.length === 1 ? '' : 's'}` }))
   put($('sn-list'), ...d.repos.map((r) => {
     const out = r.exclude.map((e) => `${e.path} (${e.reason})`).join(', ')
     const what = r.worth === false && !r.always ? `Not saved: ${r.reason || 'nothing to work on in it'}` : `${r.snapshots} snapshot${r.snapshots === 1 ? '' : 's'} of ${r.sessions} session${r.sessions === 1 ? '' : 's'}${r.missing ? ' · the folder is gone' : ''}`
@@ -4175,19 +4183,51 @@ async function drawSnapshots(d) {
   }), d.repos.length ? null : h('div', { className: 'empty', textContent: 'No snapshots yet.' }))
   decorate($('page-storage'))
 }
+// --- Disk use: each kind of HeartCode's data, its size, and how to delete it ---
+const DISK_KINDS = {
+  snapshots: ['Snapshots', 'copies of project files for /rewind (below, per project)', 'Clean now', () => cleanSnapshots()],
+  outputs: ['Saved tool outputs', 'long command outputs and screenshots, kept so the model can read them again in their session', 'Delete all', () => dropDisk('outputs', 'Delete every saved tool output and screenshot? Sessions that are still open can no longer read theirs again.')],
+  background: ['Background commands', "what commands left running wrote (servers, watchers)", 'Delete finished', () => dropDisk('background', null)],
+  pastes: ['Pasted text', 'long pastes, kept so a message can point at them', 'Delete', () => dropDisk('pastes', 'Delete all pasted text? Earlier messages that pointed at it can no longer show it.')],
+  logs: ['Logs', 'what each run and request did (Logs page)', 'Delete all', () => clearAll().then(drawDiskUse)],
+  sessions: ['Sessions', "conversations, in each project's .heartcode/sessions folder: deleting a project's .heartcode folder deletes them", null, null],
+  research: ['Saved web pages', "pages the model read, in each project's .heartcode/research folder", null, null],
+  other: ['Settings and the rest', 'settings, model lists, rankings, profiles', null, null],
+}
+async function drawDiskUse(d) {
+  try {
+    d ??= await api('/api/disk-use')
+  } catch {
+    return
+  }
+  put($('du-total'), h('span', {}, h('span', { className: 'k', textContent: 'In all ' }), h('b', { textContent: bytes(d.total) })))
+  put($('du-list'), ...Object.entries(DISK_KINDS).map(([k, [label, about, act, run]]) =>
+    h('div', { className: 'setting' },
+      h('div', { className: 't' }, h('b', { textContent: label }), h('span', { textContent: about })),
+      h('b', { style: 'flex:none;font-variant-numeric:tabular-nums', textContent: bytes(d.kinds[k] ?? 0) }),
+      act ? h('button', { className: `small${k === 'snapshots' || k === 'background' ? '' : ' danger'}`, type: 'button', textContent: act, disabled: !d.kinds[k], onclick: run }) : null)))
+  decorate($('page-storage'))
+}
+async function dropDisk(kind, ask) {
+  if (ask && !confirm(`${ask} This can't be undone.`)) return
+  const r = await act('/api/disk-drop', { kind })
+  if (!r) return
+  drawDiskUse(r)
+  toast(r.freed ? `deleted: ${bytes(r.freed)} freed` : 'nothing to delete')
+}
 async function cleanSnapshots() {
   $('sn-clean').disabled = true
   $('sn-clean').textContent = 'Cleaning…'
   const r = await act('/api/snapshots/clean', {})
   if (!r) return drawSnapshots()
-  drawSnapshots(r)
+  drawSnapshots(r), drawDiskUse()
   toast(r.skipped ? `not now: ${r.skipped}` : r.freed ? `cleaned: ${bytes(r.freed)} freed` : 'nothing to clean')
 }
 async function deleteSnapshots(r) {
   if (!confirm(`Delete the snapshots of ${r.root ?? r.id}? /rewind can then no longer put back what commands changed in its earlier messages (files HeartCode edited itself still can). This can't be undone.`)) return
   const d = await act('/api/snapshots/delete', { id: r.id })
   if (!d) return
-  drawSnapshots(d)
+  drawSnapshots(d), drawDiskUse()
   toast(`deleted: ${bytes(d.freed)} freed`)
 }
 // The kinds of log: requests (their own viewer), then the text logs (choices.logKinds)

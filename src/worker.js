@@ -3,7 +3,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { listFiles, foldersOf, searchScan, copyTree, folderEntries, fileState } from './files.js'
 import { repoMap, knownNames } from './repomap.js'
-import { scan, clean, sizes, remove } from './snapstore.js'
+import { scan, clean, sizes, remove, diskUse, dropKind } from './snapstore.js'
 
 const JOBS = {
   files: ({ root, limit }) => listFiles(root, limit),
@@ -17,6 +17,8 @@ const JOBS = {
   snapclean: clean,
   snapsizes: sizes,
   snapdelete: remove,
+  diskuse: diskUse,
+  dropkind: dropKind,
 }
 try {
   parentPort.postMessage({ value: await JOBS[workerData.job](workerData.args) })

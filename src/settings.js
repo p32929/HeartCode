@@ -661,6 +661,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     // The snapshots kept for /rewind (snapshots.js), a store per project folder: how much room each takes and what's left
     // out of it; cleaned now (as the pass every few hours does, and everything packed); one project's deleted. In a worker.
     'GET /api/snapshots': () => work('snapsizes', { home: HOME }),
+    'GET /api/disk-use': () => work('diskuse', { home: HOME, logs: LOGS }),
+    'POST /api/disk-drop': async ({ kind }) => ({ ...(await work('dropkind', { home: HOME, kind: String(kind) })), ...(await work('diskuse', { home: HOME, logs: LOGS })) }),
     'POST /api/snapshots/clean': async () => {
       const did = await work('snapclean', { home: HOME, force: true })
       return { freed: did.freed, skipped: did.skipped, ...(await work('snapsizes', { home: HOME })) }

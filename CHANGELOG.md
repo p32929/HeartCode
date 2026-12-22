@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.278 (2026-12-23)
+
+See and delete what HeartCode keeps on disk. Before, you could only find out by looking in `~/.heart`.
+- **Disk use** (settings page → Import, export & files): the total, then each kind of data with its size:
+  snapshots (**Clean now**), saved tool outputs (**Delete all**), background commands' logs (**Delete
+  finished**: a command still running keeps its log), pasted text (**Delete**), logs (**Delete all**). Sessions,
+  saved web pages and settings show their size and where they are. Sizing and deleting run in a worker.
+- **A notice in the terminal** when HeartCode's data passes 2 GB, and again only when it has doubled since the
+  last notice (a cleanup counts). It tells you the size and where to look. It never deletes anything itself.
+  Only in a session with a person: -p and editors never show it.
+
 ## 0.1.277 (2026-12-23)
 
 Leaner snapshots, and HeartCode cleans up after itself. The snapshots kept for /rewind (`~/.heart/snapshots`)

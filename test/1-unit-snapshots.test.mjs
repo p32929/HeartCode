@@ -473,6 +473,40 @@ test("the settings page: each project's snapshots and their size, Clean now, Del
   }
 })
 
+test("Disk use: every kind of HeartCode's data with its size; saved outputs, finished background commands' logs and pastes deleted; a running command's log stays", async () => {
+  const { startSettings } = await import('../src/settings.js')
+  const { grewText, DISK_SAY } = await import('../src/snapshots.js')
+  const s = await startSettings({ cfg: { providers: { fake: { baseUrl: fake.url, apiKey: 'x' } } } })
+  try {
+    const u = new URL(s.url)
+    const api = (at, body) => fetch(`${u.origin}${at}`, { method: body ? 'POST' : 'GET', headers: { 'x-heart-token': u.searchParams.get('t'), 'content-type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) }).then(async (r) => ({ status: r.status, ...(await r.json()) }))
+    put(HOME, 'outputs/c9/call-1.txt', junk(50_000))
+    put(HOME, 'outputs/background/999999999-dead.log', junk(20_000)) // a pid no process has
+    put(HOME, `outputs/background/${process.pid}-running.log`, 'still going')
+    put(HOME, 'outputs/pastes/p1.txt', junk(30_000))
+    const d = await api('/api/disk-use')
+    assert.equal(d.status, 200)
+    assert.deepEqual(Object.keys(d.kinds).sort(), ['background', 'logs', 'other', 'outputs', 'pastes', 'research', 'sessions', 'snapshots'])
+    assert.ok(d.kinds.outputs >= 50_000 && d.kinds.background >= 20_000 && d.kinds.pastes >= 30_000)
+    assert.equal(d.total, Object.values(d.kinds).reduce((a, b) => a + b, 0))
+    const bg = await api('/api/disk-drop', { kind: 'background' })
+    assert.ok(bg.freed >= 20_000 && bg.kinds.background < 1000)
+    assert.ok(fs.existsSync(path.join(HOME, `outputs/background/${process.pid}-running.log`)), "a running command's log stays")
+    const o = await api('/api/disk-drop', { kind: 'outputs' })
+    assert.ok(o.freed >= 50_000 && o.kinds.outputs === 0 && o.kinds.pastes >= 30_000, 'only saved outputs went')
+    const p = await api('/api/disk-drop', { kind: 'pastes' })
+    assert.ok(p.freed >= 30_000 && p.kinds.pastes === 0)
+    assert.equal((await api('/api/disk-drop', { kind: '../snapshots' })).status, 400)
+  } finally {
+    s.close()
+  }
+  // the terminal's notice: past 2 GB, then only once it has doubled since it was last said
+  assert.equal(grewText(DISK_SAY - 1, 0), null)
+  assert.match(grewText(2.5e9, 0), /2\.5 GB .*Disk use/)
+  assert.equal(grewText(3e9, 2.5e9), null)
+  assert.match(grewText(5e9, 2.5e9), /5\.0 GB/)
+})
+
 test('in a session: the model is asked about the folder beside the first message, the note says what is left out, /rewind puts back the rest; the pass at the start cleans', { skip: skip || pty }, async () => {
   const cwd = manual(project({ 'app.js': 'console.log(1)\n', 'old.txt': 'keep me\n', 'installer.pkg': junk(150_000) }), 'fake-main', 'fake-b')
   // an older store with a git's leftovers: the pass a moment after the start removes them

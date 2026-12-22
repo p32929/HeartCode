@@ -297,8 +297,11 @@ installs it first.
    the status bar (drag and drop its items; the preview is drawn the way the terminal draws it, at 80 to 160
    columns); notifications (a sound, a desktop notification, Telegram); voice input.
 4. **Logs**: what's written down, and a viewer for each request. **Import, export & files**: take your setup to
-   another computer; **Snapshots**: how much room each project's snapshots take, what's left out of them and
-   why, **Clean now**, and **Delete snapshots** for one project; and the rest of the settings as files.
+   another computer; **Disk use**: everything HeartCode keeps (snapshots, saved tool outputs, background
+   commands' logs, pasted text, logs, sessions, saved web pages, settings), how much room each takes, and a
+   button to delete or clean each; each project's snapshots, what's left out of them and why, **Delete
+   snapshots** for one project; and the rest of the settings as files. When HeartCode's data passes 2 GB (and
+   again each time it doubles), the terminal says so once.
 
 On **Models**, also: **Filter** by name, provider, test result, context or abilities; a model *not found* in
 models.dev: **Retry** looks it up again, or **Set up** tells HeartCode what it can do.

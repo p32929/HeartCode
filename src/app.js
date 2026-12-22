@@ -2300,7 +2300,7 @@ async function repl(app, f = {}) {
       })
       .catch(() => {})
   if (cfg.updateCheck !== false) askNpm(), setInterval(askNpm, 3600_000).unref()
-  if (!ui.noUser) startCleaning() // HeartCode's own snapshots and saved outputs kept small: a pass now and every few hours, in a worker
+  if (!ui.noUser) startCleaning((text) => ui.notice(text, 15000)) // HeartCode's own snapshots and saved outputs kept small: a pass now and every few hours, in a worker
   // updated while this one runs (npm install -g in another window): it still runs the old code, so say so
   setInterval(() => {
     const v = installedVersion()
