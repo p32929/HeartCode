@@ -64,17 +64,29 @@ export function saveSearch(root, query, text) {
   return write(root, searchFile(query), { kind: 'search', title: `Search: ${query}`, query, fetched: today() }, text)
 }
 
+const HEAD = 4096
 function parse(root, name) {
   const abs = path.join(researchDir(root), name)
+  // only its header is read (the first few KB; a longer header: the whole file): the list is made for every message
+  // and after every page saved, and reading each page whole made that the size of everything ever read
   let text
+  let size = 0
   try {
-    text = fs.readFileSync(abs, 'utf8')
+    const fd = fs.openSync(abs, 'r')
+    try {
+      size = fs.fstatSync(fd).size
+      const buf = Buffer.alloc(Math.min(size, HEAD))
+      text = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0)).toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+    if (size > HEAD && !/^---\r?\n[\s\S]*?\r?\n---\r?\n/.test(text)) text = fs.readFileSync(abs, 'utf8')
   } catch {
     return null
   }
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text)
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
   const meta = Object.fromEntries((m?.[1] ?? '').split('\n').map((l) => /^(\w+):\s*(.*)$/.exec(l.trim())).filter(Boolean).map(([, k, v]) => [k, v.trim()]))
-  return { ...meta, name, file: path.relative(root, abs), kind: meta.kind || 'page', size: text.length }
+  return { ...meta, name, file: path.relative(root, abs), kind: meta.kind || 'page', size }
 }
 const read = (root, name) => parse(root, name)
 

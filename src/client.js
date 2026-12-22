@@ -227,6 +227,7 @@ export function fitFor(messages, can, model) {
   const tools = can.actions !== 'guided'
   return messages.map(({ writer, ...m }) => {
     let x = m
+    if (Array.isArray(x.content) && x.content.some((p) => p.file)) x.content = x.content.map(({ file, ...p }) => p) // where an image is saved: HeartCode's own note (agent.js trimOldImages), never sent
     if (x.reasoning_content && writer && writer !== model) delete x.reasoning_content
     if (Array.isArray(x.content) && !can.vision) {
       const parts = x.content.map((p) => (p.type === 'image_url' ? { type: 'text', text: IMAGE_NOTE } : p))
@@ -665,7 +666,7 @@ export class Client {
     // a model that goes silent is then given up on after idleMs, not after the whole timeout
     if (body.stream === undefined && !body.tools?.length && !this.quirks.noStream) req.stream = true
     const can = this.can && { ...this.can, vision: this.can.vision && !this.quirks.noImages }
-    if (req.messages) req.messages = can ? fitFor(req.messages, can, this.model) : req.messages.map(({ writer, ...m }) => m)
+    if (req.messages) req.messages = can ? fitFor(req.messages, can, this.model) : req.messages.map(({ writer, ...m }) => (Array.isArray(m.content) && m.content.some((p) => p.file) ? { ...m, content: m.content.map(({ file, ...p }) => p) } : m))
     if (can?.actions === 'guided') delete req.tools
     const thinks = Boolean(this.can?.thinking)
     // The model's thinking on its earlier steps (agent.js keeps it as reasoning_content): sent by the

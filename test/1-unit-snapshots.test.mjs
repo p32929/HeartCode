@@ -422,7 +422,7 @@ test('saved tool outputs and screenshots go with their session', async () => {
   out('nobody-knows-new') // a helper's, of a run going on now
   out('nobody-knows-old', 9 * 86_400_000)
   put(HOME, 'outputs/pastes/p1.txt', 'pasted')
-  put(HOME, `outputs/background/${process.pid}-1.log`, 'a running HeartCode\'s')
+  put(HOME, `outputs/background/${process.pid}-1.log`, 'of a process number still in use (another program\'s by now): no reason to keep it')
   put(HOME, 'outputs/background/999999999-1.log', 'new')
   put(HOME, 'outputs/background/999999999-2.log', 'old, its HeartCode gone')
   for (const f of [`${process.pid}-1.log`, '999999999-2.log']) fs.utimesSync(path.join(HOME, 'outputs/background', f), new Date(Date.now() - 5 * 86_400_000), new Date(Date.now() - 5 * 86_400_000))
@@ -431,7 +431,7 @@ test('saved tool outputs and screenshots go with their session', async () => {
   assert.ok(did.outputs > 1000)
   assert.deepEqual(['background', kept.id, 'nobody-knows-new', 'pastes'].filter((d) => !fs.existsSync(path.join(HOME, 'outputs', d))), [])
   assert.deepEqual([b.id, 'nobody-knows-old'].filter((d) => fs.existsSync(path.join(HOME, 'outputs', d))), [])
-  assert.deepEqual(['999999999-1.log', `${process.pid}-1.log`, '999999999-2.log'].map((f) => fs.existsSync(path.join(HOME, 'outputs/background', f))), [true, true, false], 'background logs: only the old ones of a HeartCode that is gone')
+  assert.deepEqual(['999999999-1.log', `${process.pid}-1.log`, '999999999-2.log'].map((f) => fs.existsSync(path.join(HOME, 'outputs/background', f))), [true, false, false], 'background logs: the ones nothing wrote to for days go, whoever has that process number now (a command still running has its log kept fresh)')
 })
 
 test("the settings page: each project's snapshots and their size, Clean now, Delete this project's snapshots", { skip }, async () => {

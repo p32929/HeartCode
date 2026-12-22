@@ -201,6 +201,21 @@ function serverFor(root, server, language) {
   return sv
 }
 
+// A project's servers stopped (its last tab closed): they'd run on, each holding the project in memory, until HeartCode
+// quits. Started again when a tab there next needs one. Returns how many were stopped.
+export function stopServers(root) {
+  let n = 0
+  for (const [key, sv] of running) {
+    if (!key.startsWith(`${root}\0`)) continue
+    if (!sv.dead) (sv.stop(), n++)
+    running.delete(key)
+  }
+  warmed.delete(root)
+  if (n) log('lsp', `stopped ${n} server${n === 1 ? '' : 's'} of ${root}: its last tab closed`)
+  return n
+}
+export const serversRunning = (root) => [...running].filter(([key, sv]) => key.startsWith(`${root}\0`) && !sv.dead).length
+
 // The servers this project's kinds of file use: { ".ts": { server, language } }
 export const knownServers = (root) => readJson(SERVERS_FILE, {})[root] ?? {}
 // The servers used here before, started with the session (they take seconds to start): ready by the first edit

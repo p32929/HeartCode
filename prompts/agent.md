@@ -201,6 +201,11 @@ How to use {{server}}, in its own words (said once):
 <!-- A tool result that was shortened. {{shown}}, {{total}}: characters shown and in all. {{file}}: where all of it is (may be empty). {{call}}: set for an older result shortened to save room ("run_command npm test"); its first lines follow. -->
 [{{#if call}}Older output of {{call}}, shortened to save room{{else}}Shortened to fit{{/if}}. Not an error: it ran normally. {{shown}} of {{total}} characters shown.{{#if file}} All of it is in {{file}}: read_file it (start_line, end_line) or search it.{{/if}}]
 
+## image-cut
+
+<!-- An older image (a screenshot a tool returned, a picture the user attached) taken out of the conversation to save room. {{file}}: where it's saved. -->
+[An earlier image was here, taken out to save room. It is saved at {{file}}: read_file it to look at it again.]
+
 ## cut-off
 
 <!-- Sent when the model's reply was cut off (its provider's output limit, or the connection ended early), to have it go on. -->
@@ -444,7 +449,7 @@ Not done: this is more than a small change now. Give the rest to a worker (the a
 
 ## watch-check
 
-<!-- Every minute, a cheap model is asked whether a worker is on track. {{task}}: its job; {{done}}: what it did so far. -->
+<!-- Every minute a worker has nothing new to show (no file changed, no command that worked), a cheap model is asked whether it is on track. {{task}}: its job; {{done}}: what it did so far. -->
 A worker model has this job:
 {{task}}
 

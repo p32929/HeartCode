@@ -2,6 +2,64 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.279 (2026-12-23)
+
+Less waste. An audit of what HeartCode does that nobody needs found 18 things; all are fixed here. Measured on
+real data where it could be.
+
+Requests and sessions:
+- **Old screenshots are no longer sent again with every request.** An image (a screenshot from an MCP tool or the
+  browser, a picture given with a message) stayed in the conversation whole, as base64, for good. Once there are
+  more than 8, all but the newest 4 become a line saying where each is saved, and the model reads one again
+  with read_file when it needs it. Nothing is lost: an image with no file yet is saved first. A real session with
+  27 screenshots: 43.3 MB a request before, 9.1 MB after.
+- **A session is no longer written whole every few seconds.** The conversation goes in parts of 40 messages,
+  each written once; a save writes the newest messages only. The same session: 43.4 MB a save before, 1.9 MB
+  after. Old session files open as before and are in parts from their next save. meta.json is written when a
+  session's title or message count changes, not at every save; sessions.json is read once per session, not at
+  every save.
+- **The conversation before a compaction** (kept for /rewind) goes to its file at once, not held in memory for
+  the rest of the session. /fork of a compacted session keeps its old conversations.
+- **`-p` in a temp folder writes no session file.** A one-off question asked from the system's temp folder has
+  nothing to come back to; a tool doing that left 4,300 session files (73 MB) in a day. A run that names its
+  session (`--session-id`) or goes on with one (`--resume`, `--continue`) is kept, as is every run anywhere else.
+
+Before every request:
+- **The settings check no longer looks at every model's profile.** It ran before each request and after each
+  tool call and did a stat of every file in `~/.heart/models`: 30.7 ms with 7,171 profiles, 0.07 ms now. The
+  model in use still checks its own profile, and the file watcher tells of the others. config.json is read
+  again only when its time or size changed (2.5 ms each time before).
+- **A model's profile is a file only when it holds something**: a measured window, a token ratio, a provider's
+  refusals, an image test, or what you set by hand. One that only repeats models.dev is made when asked for.
+  Of 7,171 profile files here, 160 held anything.
+- **Helper marks are kept only for models in your list.** A model taken off the list left its mark in
+  config.json for good: 3,328 marks for a list of 148 made the file 261 kB (29 kB without them). Your marks for
+  the models in the list stay as they are.
+
+While it works:
+- **A command that only reads** (ls, cat, git status, grep) no longer has the whole project listed and every
+  file's time checked before and after it.
+- **Saved web pages**: only each page's header is read to list them (for every message, and after every page
+  saved). Each page was read whole each time.
+- **The orchestrator's watch** asks a model whether a worker is on track only when the worker has nothing new
+  to show since the last check: no file changed, no command that worked. It asked every minute for every job.
+- **The wrap-up** makes no request after a task that only ran commands that worked the first time: there is no
+  page or file to judge and nothing that cost time to note.
+- **The summary for compacting** is made ahead from 80% full, not 70%: fewer summaries made for a conversation
+  that ends before it's compacted.
+
+In the background:
+- **A tab with nothing going on** has its status looked at every 5 seconds, not every 0.3.
+- **The settings page's server** doesn't build the page's whole state when a file changes and no page is open.
+- **A project's language servers stop** when its last tab closes. They ran until HeartCode quit.
+- **The update check runs once**, not once per tab (npm every hour, the installed version every minute).
+- **A background command's log** goes three days after anything last wrote to it. The cleanup went by whether
+  the process number of the HeartCode that ran it was still in use, and another program reusing that number
+  kept the log for good. A command still running has its log kept fresh.
+
+Not changed: a command that may change files still has the project gone through, with the text of its files
+kept in memory for the diff and /rewind; the screen's log of a running session is still held whole.
+
 ## 0.1.278 (2026-12-23)
 
 See and delete what HeartCode keeps on disk. Before, you could only find out by looking in `~/.heart`.

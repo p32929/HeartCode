@@ -581,7 +581,9 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
     return declined(s, ok, 'The user declined to run this command.')
   }
   const secs = Number(wait) > 0 ? Number(wait) : background ? 3 : 30
-  const before = await snapshot(s)
+  // a command that only reads (ls, git status, grep: readOnlyCommand) changes no file: the project isn't gone through
+  // before and after it (a list and a stat of every file, twice a command)
+  const before = readOnlyCommand(cmd) ? null : await snapshot(s)
   const job = startJob(s.root, cmd)
   running.add(job) // a signal to HeartCode while it's waited on came from it, most likely (guard.js)
   job.over.then(() => running.delete(job))
@@ -624,7 +626,7 @@ export async function runConfirmed(s, cmd, signal, background = false, wait) {
   const tail = tailLines(job, 40).filter((x) => x.trim())
   const at = job.code !== 0 ? tail.findLastIndex((l) => /\b(error|exception|failed|fail|assert\w*|cannot|not found|denied)\b/i.test(l)) : -1
   for (const l of at === -1 ? tail.slice(-3) : tail.slice(at, at + 3)) s.ui.print(`${s.isSub ? '      ' : '    '}${(job.code === 0 ? c.faint : c.err)(clip(l.trimEnd(), 120))}`)
-  const changed = await changesSince(s, before)
+  const changed = before ? await changesSince(s, before) : ''
   const where = job.code && !left ? sourceAt(s.root, output) : ''
   return `exit code ${left ? 0 : job.code}\n${output.trim() || '(no output)'}${changed ? `\nFiles this command changed: ${changed}` : ''}${where}${left ? `\n${prompt('agent/left-running', { id: job.id })}` : ''}`
 }
@@ -686,7 +688,10 @@ const SNAP_MAX = 256_000
 // complete: every file of the project is in it (a list cut at its limit isn't, and a file missing
 // from it may well have been there: never taken for a new one, which /rewind would delete).
 const SNAP_FILES = 20_000
+let scans = 0
+export const projectScans = () => scans // how many times a project was gone through for a command (the tests)
 async function snapshot(s) {
+  scans++
   const cache = (s.fileCache ??= new Map())
   const now = new Map()
   const files = await listFilesAsync(s.root, SNAP_FILES + 1)

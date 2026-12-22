@@ -114,7 +114,7 @@ test('the 85% auto-compact still works: a conversation past it is summarized bef
   assert.match(answerOf(r.out), /AUTO DONE/, dump)
 })
 
-test('the summary is made ahead (from 70% full) in the background; the compaction then uses it, and what came after stays word for word', async () => {
+test('the summary is made ahead (from 80% full) in the background; the compaction then uses it, and what came after stays word for word', async () => {
   await fresh()
   const s = session('fake-main', 8, 20000)
   await fake.script([{ match: '<conversation>', text: 'AHEAD: the user asked for changes in src/file0.js to src/file7.js.' }])

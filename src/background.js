@@ -36,8 +36,23 @@ export function startJob(root, command) {
     child.on('exit', (code, sig) => end(code ?? sig))
   })
   child.unref()
+  keepLogs()
   log('background', `#${id} started: ${command} (pid ${child.pid})`)
   return job
+}
+
+// A command still running keeps its log however quiet it is: its log's time is set to now every hour, so the cleanup
+// (snapstore.js: a log nothing wrote to for three days goes) leaves it. The cleanup once went by whether this
+// HeartCode's process number was still in use, and another program's reuse of it kept a log for good.
+let keeper = null
+function keepLogs() {
+  keeper ??= setInterval(() => {
+    const live = [...jobs.values()].filter((j) => !j.exited)
+    if (!live.length) return void (clearInterval(keeper), (keeper = null))
+    const now = new Date()
+    for (const j of live) try { fs.utimesSync(j.file, now, now) } catch {}
+  }, 3_600_000)
+  keeper.unref()
 }
 
 // Until it exits, `ms` pass or `signal` aborts, whichever comes first.

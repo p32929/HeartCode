@@ -150,6 +150,28 @@ function oneEach(c) {
   return c
 }
 
+// A helper's mark (config.json "helpers": 'provider/model' → what it's picked for) is kept only for a model in your
+// list: a model taken off the list left its mark behind for good (3,300 marks for a list of 148 made the file
+// 261 KB, read at every start and save). The marks of the models in the list stay as they are.
+export function leanHelpers(c) {
+  if (!c?.helpers || typeof c.helpers !== 'object' || Array.isArray(c.helpers)) return c
+  const mine = new Set([`${c.provider}/${c.model}`, ...(Array.isArray(c.rotation?.then) ? c.rotation.then : []).map((t) => `${t?.provider}/${t?.model}`)])
+  const kept = Object.entries(c.helpers).filter(([k]) => mine.has(k))
+  if (kept.length !== Object.keys(c.helpers).length) kept.length ? (c.helpers = Object.fromEntries(kept)) : delete c.helpers
+  return c
+}
+// The marks of models no longer in the list taken out of config.json as it is now (the cleanup after an update).
+// Returns the bytes it got smaller by.
+export function pruneHelpers() {
+  const disk = readJson(CONFIG_FILE, null)
+  if (!disk?.helpers) return 0
+  const before = Object.keys(disk.helpers).length
+  leanHelpers(disk)
+  if (Object.keys(disk.helpers ?? {}).length === before) return 0
+  const was = fs.statSync(CONFIG_FILE).size
+  writeJson(CONFIG_FILE, disk)
+  return Math.max(0, was - fs.statSync(CONFIG_FILE).size)
+}
 function fromFile() {
   const file = readJson(CONFIG_FILE, {})
   const cfg = { ...file, providers: { ...file.providers }, adhoc: null }
@@ -240,7 +262,10 @@ const mine = new WeakMap()
 export const track = (copy, from) => (mine.set(copy, mine.get(from) ?? saved(copy)), copy)
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const keysOf = (...objs) => [...new Set(objs.flatMap((o) => Object.keys(o ?? {})))]
-const synced = (cfg, disk) => ((file = disk), mine.set(cfg, saved(cfg)))
+// config.json's time and size when it was last read or written here: unchanged, it isn't read again (takeIn runs before every request)
+let fileAt = ''
+const statOf = () => ((st) => (st ? `${st.mtimeMs}:${st.size}` : ''))(fs.statSync(CONFIG_FILE, { throwIfNoEntry: false }))
+const synced = (cfg, disk) => ((file = disk), (fileAt = statOf()), mine.set(cfg, saved(cfg)))
 
 export function saveConfig(cfg) {
   const out = saved(cfg)
@@ -255,6 +280,7 @@ export function saveConfig(cfg) {
     } else if (!same(out[k], was[k])) out[k] === undefined ? delete disk[k] : (disk[k] = out[k])
   }
   oneEach(disk)
+  leanHelpers(disk)
   writeJson(CONFIG_FILE, disk)
   synced(cfg, disk)
 }
@@ -264,7 +290,10 @@ export function saveConfig(cfg) {
 // what a changed key of config.json means to a running HeartCode (applySettings)
 export const whatOf = (k) => (['provider', 'model', 'providers'].includes(k) ? 'model' : k === 'rotation' ? 'setting:rotation' : `setting:${k}`)
 export function takeIn(cfg) {
+  const at = statOf()
+  if (at && at === fileAt) return []
   const disk = readJson(CONFIG_FILE, null)
+  if (disk && same(disk, file)) fileAt = at
   if (!disk || same(disk, file)) return []
   // doesn't move it (its provider/model stay); everything else is still taken in
   const takes = (k) => k === 'providers' || k === 'provider' || k === 'model' || SETTINGS.includes(k)
@@ -275,6 +304,24 @@ export function takeIn(cfg) {
   }
   oneEach(cfg)
   file = disk
+  fileAt = at
   mine.set(cfg, saved(cfg))
   return keys
 }
+
+// A file's time and size, or a folder's (every file in it), to see that a settings file changed
+export const stampOf = (p) => {
+  try {
+    const st = fs.statSync(p)
+    if (!st.isDirectory()) return `${st.mtimeMs}:${st.size}`
+    return fs.readdirSync(p, { recursive: true }).sort().map((f) => `${f}=${stampOf(path.join(p, f))}`).join('|')
+  } catch {
+    return ''
+  }
+}
+// The models' profiles (~/.heart/models: a file per model, thousands of them) aren't looked through for a stamp: that
+// was a stat of every one before each request and after each tool call (30 ms with 7,000 files). The model in use
+// checks its own file before each request (app.js engine: client.refresh); a change to any of them comes from the
+// watcher (app.js watchSettings).
+export const UNWALKED = new Set(['models'])
+export const settingsStamp = (name) => (UNWALKED.has(name) ? '' : stampOf(path.join(HOME, name)))

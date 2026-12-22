@@ -31,6 +31,8 @@ export const loadProfile = (client) => {
   return p?.version === PROBE_VERSION && (!p.model || p.model === client.model) ? p : null
 }
 
+export { holdsNothing } from './tidy.js' // a profile with nothing learned or set: not written, and made again from models.dev when asked
+
 // A model's profile: what models.dev says (info: limitsOf), or, for a model it doesn't know, plain
 // assumptions (source 'assumed': tool calls, streaming, a 128k window) until you say on the settings
 // page what it can do (set: { context, tools, thinking, images, stream }, source 'you').

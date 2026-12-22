@@ -343,7 +343,9 @@ anything a browser can't reach.
 3. It can click anything on your screen. Switch it off in the list when you don't need it.
 
 For screenshots to be useful, one of your models must be able to see images. If #1 can't, it
-hands the looking to the first of your models that can.
+hands the looking to the first of your models that can. A long task keeps only its newest few screenshots in
+the conversation: an older one becomes a line saying where it's saved, and the model opens it again when it
+needs to.
 
 **Also useful:**
 1. **Notifications**: a sound and/or a desktop notification on this computer, or a Telegram message,

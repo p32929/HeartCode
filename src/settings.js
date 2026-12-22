@@ -17,7 +17,7 @@ import { Client } from './client.js'
 import { clisInfo, installCli, cliOf, cliUrl, CLIS } from './clis.js'
 import { onPath } from './spawn.js'
 import { clip, TOOL_DEFS } from './tools.js'
-import { loadProfile, strategy, profilePath, profileFrom } from './probe.js'
+import { loadProfile, strategy, profilePath, profileFrom, holdsNothing } from './probe.js'
 import zlib from 'node:zlib'
 import { loadPrices, priceOf, limitsOf } from './usage.js'
 import { THEMES, PERMISSIONS } from './ui.js'
@@ -224,9 +224,12 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // null (not looked up yet). source: models.dev, you (set on this page), assumed (models.dev doesn't
   // know it: set it up), or tested (an older profile from a test).
   const clientFor = (t) => cfg.providers[t.provider] && new Client({ baseUrl: cfg.providers[t.provider].baseUrl, apiKey: cfg.providers[t.provider].apiKey, model: t.model, provider: t.provider })
+  // a model's profile: its file (something was learned about it here, or set by hand), else what models.dev says, made
+  // now (no file is written for that: probe.js holdsNothing)
+  const profileOf = (c, t) => loadProfile(c) ?? profileFrom(c, limitsOf(t.provider ?? c.provider, c.baseUrl, t.model ?? c.model))
   const testedOf = (t) => {
     const c = clientFor(t)
-    const p = c && loadProfile(c)
+    const p = c && profileOf(c, t)
     if (!p) return null
     const known = limitsOf(t.provider, c.baseUrl, t.model) ?? p.known
     const st = strategy({ ...p, known, source: p.source === 'assumed' && known ? 'models.dev' : p.source })
@@ -244,13 +247,15 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   const testNews = (key, t) => emit('test', { key, tested: t ? testedOf(t) : null, known: t ? knownOf(t) : null })
   // A model in your list gets its profile from models.dev at once (nothing is sent to the model); one
   // models.dev doesn't know is marked so, for you to set up.
+  const told = new Set() // the models the page was told of already
   async function test(list) {
     await loadPrices()
     for (const t of list) {
       const c = clientFor(t)
-      if (!c || loadProfile(c)) continue
-      writeJson(profilePath(c), profileFrom(c, limitsOf(t.provider, c.baseUrl, t.model)))
-      testNews(`${t.provider}/${t.model}`, t)
+      const key = `${t.provider}/${t.model}`
+      if (!c || loadProfile(c) || told.has(key)) continue
+      told.add(key)
+      testNews(key, t) // what models.dev says of it (testedOf): no file is written for that
     }
   }
 
@@ -399,7 +404,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // A model marked as seeing images (you or models.dev): does it? Solid colours, picked at random, to name.
   const COLOURS = { red: [220, 30, 30], green: [30, 170, 60], blue: [30, 60, 220], yellow: [240, 220, 30] }
   const imageClaimed = (c) => {
-    const p = loadProfile(c)
+    const p = profileOf(c, c)
     return Boolean(p) && strategy({ ...p, imageTest: undefined, quirks: { ...p.quirks, noImages: undefined } }).vision
   }
   async function imageTest(c, stop) {
@@ -431,7 +436,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     if (result.imagesOk !== undefined) {
       // kept in the model's profile too: strategy() reads it (no images sent to a model that failed)
       const c = clientFor(t)
-      const p = c && loadProfile(c)
+      const p = c && profileOf(c, t)
       if (p) writeJson(profilePath(c), { ...p, imageTest: { ok: result.imagesOk, at: Date.now() } }), testNews(key, t)
     }
     saveTests()
@@ -977,8 +982,8 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
         const known = limitsOf(t.provider, c.baseUrl, t.model)
         if (known) found++
         const p = loadProfile(c)
-        if (!p) writeJson(profilePath(c), profileFrom(c, known))
-        else if (p.source && known) writeJson(profilePath(c), { ...p, known, source: p.source === 'assumed' ? 'models.dev' : p.source })
+        const next = p?.source && known ? { ...p, known, source: p.source === 'assumed' ? 'models.dev' : p.source } : null
+        if (next && !holdsNothing(next)) writeJson(profilePath(c), next) // one with nothing of its own has no file: models.dev's word is read when it's asked for
         testNews(`${t.provider}/${t.model}`, t)
       }
       changed('profile')
@@ -1370,6 +1375,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   let shown = ''
   const pushState = () => {
     for (const what of new Set(takeIn(cfg).map(whatOf))) changed(what)
+    if (!listeners.size) return void (shown = '') // no page open: the whole state isn't built for nobody (the next page asks for it itself)
     const now = state()
     const text = JSON.stringify(now)
     if (text !== shown && listeners.size) emit('state', now)

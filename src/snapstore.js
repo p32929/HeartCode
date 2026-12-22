@@ -432,7 +432,7 @@ async function rewrite(dir, root, refs, g) {
 
 // Saved tool outputs and screenshots (HOME/outputs/<chat>) whose session is gone. One no session is known for at all
 // (an older HeartCode's helpers kept theirs apart; a folder since deleted): gone once nothing wrote to it for a week.
-// Background commands' logs (outputs/background/<pid>-<n>.log): gone three days after the HeartCode that ran them.
+// Background commands' logs (outputs/background/<pid>-<n>.log): gone three days after anything last wrote to them.
 function cleanOutputs(home, sessions) {
   const dir = path.join(home, 'outputs')
   let freed = 0
@@ -444,7 +444,7 @@ function cleanOutputs(home, sessions) {
     if (id === 'background') {
       for (const f of list(at)) {
         const s = fs.statSync(path.join(at, f), { throwIfNoEntry: false })
-        if (s?.isFile() && Date.now() - s.mtimeMs > 72 * HOUR && !alive(Number(f.split('-')[0]))) drop(path.join(at, f), s.size)
+        if (s?.isFile() && Date.now() - s.mtimeMs > 72 * HOUR) drop(path.join(at, f), s.size) // (a command still running: its HeartCode keeps its log's time fresh, background.js)
       }
       continue
     }
