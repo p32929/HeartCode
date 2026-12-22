@@ -2,6 +2,21 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.273 (2026-12-22)
+
+- **Fix: two helpers or jobs at once could fail** with "Cannot read properties of undefined (reading 'thinkMark')":
+  a helper's held-back thinking was printed through the screen's thinkBlock called without its object (since the
+  engine moved to a worker, 0.1.271). The jobs then "failed on every model".
+- Tested under heavy load (64 processes burning all 8 cores, plus disk writes): Esc twice still stops a reply, a job,
+  a helper, three workers and a command in 0.3-1.1 s, and keys still show in about 50 ms.
+
+## 0.1.272 (2026-12-22)
+
+- **Esc twice stops everything at once, tested**: an orchestrator job whose worker is still answering, a helper,
+  three workers of one job (`items`), and a command a worker runs all stop in about 0.3 s, and the screen no longer
+  shows them at work. The once-a-minute check on a worker now stops with its job (it could finish, and print its
+  note, up to a minute later).
+
 ## 0.1.271 (2026-12-22)
 
 **The screen never waits: HeartCode's engine runs in a worker thread.** The main thread now owns only the terminal

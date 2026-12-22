@@ -2808,7 +2808,7 @@ const streaming = new WeakMap() // ui → helper replies coming in now (only one
 // model: the helper's, named on each of its steps
 // job: an orchestrator's job (orchestrator.js): its steps are counted on it, and its thinking kept for the jobs
 // dialog (Alt+O) as well as shown
-function helperUI(ui, label, model, job) {
+export function helperUI(ui, label, model, job) {
   // What the helper says is shown in full under its name. Its thinking is shown as it comes, like the
   // conversation's; with other helpers replying at the
   // same time, held until its reply ends, then printed at once (two streams would interleave).
@@ -2824,7 +2824,7 @@ function helperUI(ui, label, model, job) {
       end() {
         streaming.set(ui, streaming.get(ui) - 1)
         if (live) live.end()
-        else if (thought.trim()) (ui.thinkBlock ?? ((f) => f()))(() => ui.print(c.faint(c.italic(`  ✻ ${label} thinking`)) + `\n${c.think(c.italic(thought.trim().replace(/^/gm, '    ')))}`))
+        else if (thought.trim()) (ui.thinkBlock ? (f) => ui.thinkBlock(f) : (f) => f())(() => ui.print(c.faint(c.italic(`  ✻ ${label} thinking`)) + `\n${c.think(c.italic(thought.trim().replace(/^/gm, '    ')))}`))
         if (!said.trim()) return
         if (job) job.answer = said.trim()
         ui.print(`  ${c.bright(c.bold('●'))} ${c.bold(label)}`)
