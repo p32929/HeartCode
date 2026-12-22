@@ -236,3 +236,80 @@ test('the engine crashes: the screen says so, starts it again, and the next mess
   assert.ok(!t.all().includes(OWN_ERROR))
   await t.close()
 })
+
+// Esc twice stops everything at work: the orchestrator's jobs, helpers, and the commands they run
+const { job, orchestra } = await import('./lib.mjs')
+const escEsc = async (t) => {
+  const t0 = Date.now()
+  t.send(KEY.esc)
+  await sleep(150)
+  t.send(KEY.esc)
+  await t.waitFor('stopped', 8000).catch(() => {})
+  return Date.now() - t0
+}
+const ended = async (model, ms = 3000) => {
+  for (let i = 0; i < ms / 50; i++) {
+    const open = (await fake.requests(model)).filter((q) => !q.end)
+    if (!open.length) return true
+    await sleep(50)
+  }
+  return false
+}
+
+test('Esc twice stops an orchestrator job whose worker is still answering: the worker\'s request ends at once', { skip: pty }, async () => {
+  await fresh(job('wait', 'shell', 'Wait for the thing.'), { text: 'never reached' })
+  await fake.script('fake-b', [{ hang: true }])
+  const t = await started([], { cwd: orchestra(project(), ['fake-b']) })
+  t.mark()
+  t.send('Do the job.' + KEY.enter)
+  for (let i = 0; i < 200 && !(await fake.requests('fake-b')).length; i++) await sleep(50)
+  assert.ok((await fake.requests('fake-b')).length, 'the worker was asked')
+  const took = await escEsc(t)
+  console.log(`  SPEED Esc Esc with a worker at work: ${took} ms`)
+  assert.ok(await ended('fake-b'), "the worker's request was still open after Esc Esc")
+  assert.ok(took < 3000, `${took} ms`)
+  await t.close()
+})
+
+test('Esc twice stops a helper (manual mode) still answering, and a command a worker runs', { skip: pty }, async () => {
+  await fresh({ tool: 'agent', args: { description: 'look around', prompt: 'Look around.' } }, { hang: true })
+  const t = await started([], { cwd: manual(project()) })
+  t.send('Use a helper.' + KEY.enter)
+  for (let i = 0; i < 200 && (await fake.requests()).length < 2; i++) await sleep(50)
+  const took = await escEsc(t)
+  console.log(`  SPEED Esc Esc with a helper at work: ${took} ms`)
+  assert.ok(await ended('fake-main'), "the helper's request was still open after Esc Esc")
+  assert.ok(took < 3000, `${took} ms`)
+  await t.close()
+  // a worker running a long command: the command is stopped too
+  const cwd = orchestra(project(), ['fake-b'])
+  const mark = path.join(cwd, 'still-running.txt')
+  await fresh(job('wait', 'shell', 'Run the slow command.'), { text: 'never reached' })
+  await fake.script('fake-b', [sh(`sleep 3 && echo late > "${mark}"`), { text: 'done' }])
+  const t2 = await started([], { cwd })
+  t2.send('Do the job.' + KEY.enter)
+  for (let i = 0; i < 200 && (await fake.requests('fake-b')).length < 1; i++) await sleep(50)
+  await sleep(600) // the command has started
+  const took2 = await escEsc(t2)
+  console.log(`  SPEED Esc Esc with a worker's command running: ${took2} ms`)
+  await sleep(3500)
+  assert.ok(!fs.existsSync(mark), "the worker's command kept running after Esc Esc")
+  await t2.close()
+})
+
+test('Esc twice stops a job with items (a worker each, all at once), and the screen no longer shows them at work', { skip: pty }, async () => {
+  await fresh({ tool: 'agent', args: { description: 'look', prompt: 'Look at it.', kind: 'research', size: 'Quick', items: ['a', 'b', 'c'] } }, { text: 'never reached' })
+  await fake.script('fake-b', [{ hang: true }, { hang: true }, { hang: true }])
+  const t = await started([], { cwd: orchestra(project(), ['fake-b']) })
+  t.send('Look at a, b and c.' + KEY.enter)
+  for (let i = 0; i < 200 && (await fake.requests('fake-b')).length < 3; i++) await sleep(50)
+  assert.equal((await fake.requests('fake-b')).length, 3, 'three workers at once')
+  const took = await escEsc(t)
+  console.log(`  SPEED Esc Esc with three workers at work: ${took} ms`)
+  assert.ok(await ended('fake-b'), 'a worker was still answering after Esc Esc')
+  await sleep(1200) // the screen's state, pushed from the engine
+  t.mark()
+  const bar = await t.type(' ', { quiet: 700 })
+  assert.doesNotMatch(bar, /\d+ jobs?\b|Jobs at work|look: [abc]/, 'the screen still shows workers at work')
+  await t.close()
+})

@@ -179,6 +179,7 @@ async function attempt(s, job, m, signal, id, root) {
     return { m, why: clip(e.message, 200), unavailable: unavailable(e) }
   } finally {
     clearInterval(tick)
+    own.abort() // a watch check still asking (look) stops with the try: nothing of this job goes on after it
   }
 }
 
@@ -232,7 +233,8 @@ async function look(s, job, m, w, own) {
   ;[w.busy, w.at, w.checked] = [true, Date.now(), w.seen]
   try {
     const { client } = await s.engineFor(checker)
-    const said = (await asPurpose(client, 'watch', () => client.chat({ messages: [{ role: 'user', content: prompt('agent/watch-check', { task: clip(job.prompt, 3000), done: clip(w.seen, 6000) }) }] }, { signal: AbortSignal.timeout(60_000), once: true }))).content.trim()
+    const said = (await asPurpose(client, 'watch', () => client.chat({ messages: [{ role: 'user', content: prompt('agent/watch-check', { task: clip(job.prompt, 3000), done: clip(w.seen, 6000) }) }] }, { signal: AbortSignal.any([own.signal, AbortSignal.timeout(60_000)]), once: true }))).content.trim() // stopped with the job (Esc), or after a minute
+    if (own.signal.aborted && !w.stopped) return // the job ended (or Esc) meanwhile: no verdict to give
     const no = /^\W*no\b[\s:.,-]*(.*)/is.exec(said)
     log('orchestrator', `job #${job.n}: ${checker.model} says ${m.model} is ${no ? 'off track' : 'on track'}`, said)
     note(s, job, no ? `off track (${checker.model}: ${clip(no[1].split('\n')[0] || 'not doing the job', 100)}): stopped` : `on track (checked by ${checker.model})`)
