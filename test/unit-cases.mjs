@@ -642,6 +642,25 @@ test('the browser tool: a real headless Chrome (no packages) opens a project pag
   assert.match(await b({ action: 'read' }), /no page is open/)
   assert.match(await b({ action: 'open', url: 'index.html' }), /Opened index\.html\nNow at http:\/\/127\.0\.0\.1:\d+\/index\.html \("Greeter"\)/)
   assert.ok(profiles() === before + 1) // its own temp profile
+  // muted: what it opens never plays on the user's speakers (its own Chrome, found by its temp profile)
+  const { execFileSync } = await import('node:child_process')
+  const argsOf = (pid) => execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }) // its own browser, by its PID (other tests' run beside it)
+  assert.match(argsOf(s.browser.pid), /--mute-audio/)
+  // the setting off (Behavior: Mute HeartCode's browser): the next browser plays sound
+  const { CONFIG_FILE } = await import('../src/config.js')
+  const cfgWas = fs.existsSync(CONFIG_FILE) ? fs.readFileSync(CONFIG_FILE, 'utf8') : null
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...(cfgWas ? JSON.parse(cfgWas) : {}), browserMute: false }))
+  try {
+    const { openPage } = await import('../src/check.js')
+    const loud = await openPage('about:blank')
+    try {
+      assert.doesNotMatch(argsOf(loud.pid), /--mute-audio/)
+    } finally {
+      await loud.close()
+    }
+  } finally {
+    cfgWas === null ? fs.rmSync(CONFIG_FILE, { force: true }) : fs.writeFileSync(CONFIG_FILE, cfgWas)
+  }
   assert.match(await b({ action: 'read' }), /Hello there/)
   assert.match(await b({ action: 'type', selector: '#name', text: 'Ada' }), /Typed into #name/)
   assert.match(await b({ action: 'click', text: 'greet' }), /Clicked button "greet"/)

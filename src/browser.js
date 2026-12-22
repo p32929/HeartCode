@@ -50,8 +50,8 @@ export async function browserTool(s, args, signal) {
         b.page.errors.length = 0
         if (srv) (b.srv?.close(), (b.srv = srv))
       } else {
-        const { page, close } = await openPage(url, { signal })
-        s.browser = { page, close, srv }
+        const { page, close, pid } = await openPage(url, { signal })
+        s.browser = { page, close, srv, pid }
       }
     } catch (e) {
       srv?.close()

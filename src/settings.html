@@ -106,7 +106,7 @@
   .cat-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
   .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
   .catalog section > .rows { display: none; } /* a provider's models: in its dialog */
-  section.page.on + section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
+  section.page.on ~ section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); } /* every section a page shows after its first, whatever hidden ones sit between them */
   .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
   .pick-table .pt-h, .pick-table .pt-r { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, 110px); align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
   .pick-table .pt-h { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-size: 12px; z-index: 1; }
@@ -647,6 +647,7 @@
   @media (max-width: 1280px) { .settings-col { grid-template-columns: minmax(0, 1fr); } }
   .settings-col .card h2 { margin-bottom: 4px; }
   .settings-col #g-toggles { margin-top: 8px; }
+  #g-toggles-web:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); } /* the browser's switch, a row of its own under the browser's state, as on the other pages */
   .setting { display: flex; align-items: center; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--line); }
   .setting:last-child { border-bottom: 0; padding-bottom: 2px; }
   .setting .t { flex: 1; min-width: 0; cursor: default; }
@@ -1159,9 +1160,10 @@
     <section class="page" id="page-web">
       <div class="head"><div><h1>Web search &amp; browser</h1><p class="lead">How the model reads the web: a real browser, and the search engines it asks, in order. None needs a key.</p></div></div>
       <div class="settings-col">
-        <div class="card">
+        <div class="card wide">
           <h2>Browser</h2>
           <div id="g-caps-web"></div>
+          <div id="g-toggles-web"></div>
         </div>
         <div class="card wide">
           <h2>Search engines</h2>
@@ -1543,6 +1545,10 @@ const TITLE_ICONS = [
   [/^external tools/i, 'tool', 'slate'], [/^web search/i, 'globe', 'teal'], [/^telegram/i, 'send', 'blue'], [/^when to send/i, 'bell', 'amber'], [/^on this computer/i, 'monitor', 'green'], [/^servers/i, 'server', 'teal'],
   [/^install from/i, 'download', 'violet'], [/^the run's log/i, 'file', 'gray'], [/^requests logged/i, 'activity', 'blue'], [/^requests$/i, 'activity', 'blue'], [/^lines/i, 'layout', 'slate'],
   [/^items/i, 'list', 'slate'], [/^show the status bar/i, 'layout', 'slate'],
+  // every card's title has one (a page with some titles bare and some not looked unfinished)
+  [/^browser/i, 'monitor', 'teal'], [/^search engines/i, 'search', 'teal'], [/^design theme/i, 'palette', 'pink'], [/^the screen/i, 'layout', 'slate'],
+  [/^ready\?/i, 'check', 'green'], [/^export/i, 'upload', 'gray'], [/^import$/i, 'download', 'gray'], [/^for every model/i, 'cpu', 'violet'],
+  [/^heartcode's own setup/i, 'wrench', 'slate'], [/^when a model fails/i, 'swap', 'amber'], [/^while it works/i, 'sliders', 'blue'],
 ]
 // Icons put where they belong, as things are drawn (one pass: a button or title that has one is left alone)
 function decorate(root = document.body) {
@@ -1746,7 +1752,7 @@ const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.ha
 const stepBar = () => {}
 let MODE_STAMP = null // what the Mode page last showed
 // Each page with settings: Reset to defaults, for its own settings only (what's yours, like the model list, stays)
-const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'the mode and picks (orchestrator, all models), helpers and the level ranges', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays)', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
+const RESETS = { tests: 'the tests wait', failing: 'what happens when a model fails, thinking effort and context window', mode: 'the mode and picks (orchestrator, all models), helpers and the level ranges', permissions: 'the permissions and their switches', web: 'the search engines\' order and switches (your SearXNG address stays), and the browser muted again', behavior: 'these switches', appearance: 'the theme, your colors, the thinking and mouse switches', statusbar: 'the status bar', notify: 'the sound, desktop and Telegram events (your bot stays connected)', voice: 'voice input', logging: 'what is logged and for how long' }
 addEventListener('DOMContentLoaded', () => {
   for (const [part, what] of Object.entries(RESETS)) {
     const head = $('page-' + part)?.querySelector('.head')
@@ -3891,7 +3897,7 @@ function drawUsing(s) {
 // --- General ---
 const PERM_INFO = { all: ['Everything', 'Edits files and runs commands without asking'], commands: ['Edits only', 'Edits files; asks before running commands'], ask: ['Ask first', 'Asks before every edit and command'] }
 const THEME_INFO = { dark: ["The terminal's background", ['#1f2328', '#d4d4d8', '#ff6b9d', '#7aa2f7']], light: ['White background', ['#fafbfc', '#24292f', '#d6336c', '#0969da']], midnight: ['Deep blue background', ['#1a1b26', '#c0caf5', '#ff7ab2', '#7aa2f7']], mono: ['No colors: bold and dim', ['#000000', '#bbbbbb', '#ffffff', '#777777']] }
-const TOGGLE_INFO = { autoCompact: 'Compact long conversations', director: 'Let the model set things up', format: 'Format files after edits', lsp: 'Language server checks', updateCheck: 'Check for updates', trackRecord: "Learn from each model's track record", showThinking: 'Show the model\'s thinking', mouse: 'HeartCode takes the mouse' }
+const TOGGLE_INFO = { autoCompact: 'Compact long conversations', director: 'Let the model set things up', format: 'Format files after edits', lsp: 'Language server checks', updateCheck: 'Check for updates', trackRecord: "Learn from each model's track record", showThinking: 'Show the model\'s thinking', browserMute: 'Mute HeartCode\'s browser', mouse: 'HeartCode takes the mouse' }
 function choices(id, list, cur, name) {
   put($(id), list.map(([v, title, desc, colors]) => h('label', { className: 'choice' + (v === cur ? ' on' : '') },
     h('input', { type: 'radio', name: id, checked: v === cur, onchange: () => act('/api/setting', { name, value: v }, `${title}: saved`) }),
@@ -3922,8 +3928,8 @@ function drawGeneral(s) {
   $('g-effort').value = s.settings.effort
   if (document.activeElement !== $('g-context')) $('g-context').value = s.settings.context ?? ''
   // each switch on the page it belongs to
-  const TOGGLE_AT = { director: 'g-toggles-perm', trackRecord: 'g-toggles-models', showThinking: 'g-toggles-screen', mouse: 'g-toggles-screen' }
-  for (const box of ['g-toggles', 'g-toggles-perm', 'g-toggles-models', 'g-toggles-screen']) put($(box), Object.entries(s.choices.toggles).filter(([k]) => (TOGGLE_AT[k] ?? 'g-toggles') === box).map(([k, d]) => h('label', { className: 'opt' },
+  const TOGGLE_AT = { director: 'g-toggles-perm', trackRecord: 'g-toggles-models', showThinking: 'g-toggles-screen', mouse: 'g-toggles-screen', browserMute: 'g-toggles-web' }
+  for (const box of ['g-toggles', 'g-toggles-perm', 'g-toggles-models', 'g-toggles-screen', 'g-toggles-web']) put($(box), Object.entries(s.choices.toggles).filter(([k]) => (TOGGLE_AT[k] ?? 'g-toggles') === box).map(([k, d]) => h('label', { className: 'opt' },
     h('div', { className: 't' }, h('b', { textContent: TOGGLE_INFO[k] ?? k }), h('span', { textContent: d[0].toUpperCase() + d.slice(1) })),
     sw({ checked: s.settings[k], onchange: (e) => act('/api/setting', { name: k, value: e.target.checked }, `${TOGGLE_INFO[k] ?? k}: ${e.target.checked ? 'on' : 'off'}`) }))))
   drawVoice(s)
