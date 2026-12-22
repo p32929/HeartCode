@@ -267,6 +267,16 @@ Ask it to read, change, run and fix things in your project, like any coding agen
   same call made again and again shows once, with a count (×4).
 6. While it works, commands that don't change the conversation (`/help`, `/cost`, `/diff`,
   `/settings`…) run at once; the ones that do (`/compact`, `/rewind`…) wait until it's done.
+7. `/rewind` goes back to before any message: the conversation, the files, or both. The files come from a
+  snapshot of the project taken before each message (in `~/.heart/snapshots`, a git store of HeartCode's own
+  that never touches your `.git`), so what shell commands changed comes back too. Not everything is worth a
+  copy, and no size limit decides it: the first time in a folder one of your cheap models looks at what's in
+  it (names, types, sizes and its .gitignore; never what's in the other files) and says whether the folder is worth snapshots at all (a
+  downloads or media folder isn't) and what to leave out (installers, disk images, build outputs, caches,
+  other tools' stores, datasets, videos), each with its reason; it looks again only when something new and big
+  appears. Tell HeartCode to keep something ("keep assets/ in the snapshots") and it's kept. Snapshots live as
+  long as their session; HeartCode cleans up after itself in the background (at the start and every few
+  hours): deleted sessions' snapshots and saved tool outputs go, the rest is packed.
 
 <img width="972" height="611" alt="Image" src="https://github.com/user-attachments/assets/dcf9488a-7cee-4a24-8e3e-c86876d379c9" />
 
@@ -287,7 +297,8 @@ installs it first.
    the status bar (drag and drop its items; the preview is drawn the way the terminal draws it, at 80 to 160
    columns); notifications (a sound, a desktop notification, Telegram); voice input.
 4. **Logs**: what's written down, and a viewer for each request. **Import, export & files**: take your setup to
-   another computer, and the rest of the settings as files.
+   another computer; **Snapshots**: how much room each project's snapshots take, what's left out of them and
+   why, **Clean now**, and **Delete snapshots** for one project; and the rest of the settings as files.
 
 On **Models**, also: **Filter** by name, provider, test result, context or abilities; a model *not found* in
 models.dev: **Retry** looks it up again, or **Set up** tells HeartCode what it can do.

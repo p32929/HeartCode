@@ -2,6 +2,54 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.277 (2026-12-23)
+
+Leaner snapshots, and HeartCode cleans up after itself. The snapshots kept for /rewind (`~/.heart/snapshots`)
+grew without end: nothing was ever packed or removed, and a huge file left a 1.3 GB temp file behind at every
+message.
+
+What isn't saved:
+- **A model decides, not a size limit.** The first time HeartCode works in a folder, one of your cheap models
+  looks at it once, in the background (the entries at its top, file types, the biggest folders and files, its
+  .gitignore; names and sizes, never contents): is the folder worth snapshots at all (code, documents or
+  configs being worked on: yes; downloads, media, datasets, a folder with no code: no), and what in it to leave
+  out (downloaded installers and archives, disk and game images, build outputs, binaries, caches, other tools'
+  stores, datasets, videos). Each path left out is kept with its one-line reason (the store's exclude list, and
+  the settings page). It looks again only at what's new, when something new and big appears. The message never
+  waits for it: the first snapshot does, in the background, until a tool wants to change something; then it's
+  taken at once and what the model leaves out is taken out again afterwards. No model reachable: the defaults
+  as before (.gitignore, node_modules, dist, build).
+- **What you ask to keep is kept**: "keep assets/ in the snapshots" (the setting `snapshot_keep`, this folder's:
+  paths, or `all` for a folder found not worth it).
+- **Runs by a program** (`-p`, `--acp`): no snapshots. The conversation is still saved (`--continue` works).
+- **Temp folders** (the system's and the user's, /private/var/folders on macOS): never.
+
+What is cleaned, in a worker in the background (git at the lowest priority), a few seconds after each start,
+every four hours, and right after a session is deleted or something is newly left out. Only HeartCode's own
+folders, never a project's files or its .git:
+- **git's leftover temp files** (`tmp_pack_*`, `tmp_obj_*`, lock files) older than an hour.
+- **Deleted sessions' snapshots**: their names go and what only they held is really removed (repack and prune),
+  also when the session's file was deleted by hand. A fork keeps its own copy of the names.
+- **Everything is packed** (with deltas) once loose objects pile up: 30 versions of a 273 kB text file take
+  315 kB instead of 4.6 MB.
+- **Newly left out files are dropped from the stored snapshots too**: each snapshot is made again without them,
+  under the same name, so /rewind still puts back everything that's kept (what's left out is left alone on disk,
+  as node_modules always was).
+- **Stores of folders that get no snapshots** (not worth it, temp, no session left): removed.
+- **Saved tool outputs and screenshots** (`~/.heart/outputs/<session>`) go with their session; a helper's now
+  go in its session's folder (they had one each, never deleted). Background commands' logs go three days after
+  the HeartCode that ran them.
+- **The cause of the temp packs**: git is no longer killed after 60 seconds in the middle of a huge add. The
+  message goes on without that one snapshot, git finishes, and the next snapshot is quick. A git that is
+  stopped has its temp files removed at once.
+
+No races: one thing at a time per store, over the engine, the workers and several HeartCodes at once (a lock
+file with the holder's process and the git it started; one left by a process that is gone is taken over). A
+snapshot or /rewind never runs under a cleanup: it asks a running cleanup to stop, and gets its turn.
+
+Settings page, Import, export & files: **Snapshots**, with each project's size, what's left out and why,
+**Clean now** and **Delete snapshots**.
+
 ## 0.1.276 (2026-12-22)
 
 Settings page, one look throughout:

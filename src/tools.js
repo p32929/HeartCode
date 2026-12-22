@@ -49,6 +49,8 @@ export const tail = (s, n) => (s.length > n ? '…' + s.slice(-n) : s)
 export const OUTPUTS = path.join(HOME, 'outputs') // kept with the chat: a resumed one's pointers still open
 const LEGACY_OUTPUTS = path.join(os.tmpdir(), 'heartcode-outputs') // where older HeartCode kept them
 export const isSavedOutput = (abs) => [OUTPUTS, LEGACY_OUTPUTS].some((d) => String(abs).startsWith(d + path.sep))
+// whose folder a session's outputs go in: its own chat's; a helper's, the chat it works for (they go when that session does)
+export const outputsOf = (s) => (s?.origin ?? s)?.chat?.id
 // data: text, or an image's bytes (ext: png…)
 let saved = 0
 export function saveOutput(chatId, name, data, ext = 'txt') {
@@ -1600,7 +1602,7 @@ async function callMcp(s, server, tool, a, signal) {
       return false
     }
   })
-  const returned = parts.filter((p) => p.type === 'image' && p.data).map((p, i) => ({ p, file: saveOutput(s.chat?.id, `${tool}-${i + 1}`, Buffer.from(p.data, 'base64'), (p.mimeType ?? 'image/png').split('/')[1].replace('jpeg', 'jpg')) }))
+  const returned = parts.filter((p) => p.type === 'image' && p.data).map((p, i) => ({ p, file: saveOutput(outputsOf(s), `${tool}-${i + 1}`, Buffer.from(p.data, 'base64'), (p.mimeType ?? 'image/png').split('/')[1].replace('jpeg', 'jpg')) }))
   const files = [...returned.map((x) => x.file).filter(Boolean), ...made]
   const note = await imageNote(s, files, returned)
   const mendNote = mended.fixed.length ? `\n(HeartCode corrected the arguments: ${mended.fixed.join('; ')}. Use them that way next time.)` : ''
@@ -1878,7 +1880,7 @@ export async function runTool(name, args, s, signal, id) {
   return id ? runningCall.run(id, () => toolRun(name, args, s, signal, id)) : toolRun(name, args, s, signal, id)
 }
 async function toolRun(name, args, s, signal, id) {
-  if (s.snapPending) await s.snapPending // the project's snapshot for /rewind is taken beside the first request; nothing changes before it's done
+  if (s.snapPending) (s.snapHurry?.(), await s.snapPending) // the project's snapshot for /rewind is taken beside the first request; nothing changes before it's done (it doesn't wait for the model's word on what to keep any longer)
   log('tool', name, args)
   // hooks see an MCP tool by its own name (mcp__server__tool), also when called through "mcp"
   const hookName = name === 'mcp' && args?.server && args?.tool ? mcpName(String(args.server), String(args.tool)) : name
@@ -2014,7 +2016,7 @@ async function tool(name, args, s, signal, id) {
         s.ui.spinner(`browser: ${args.action}`)
         const r = await browserTool(s, args, signal)
         if (!r.png) return r.text
-        const file = saveOutput(s.chat?.id, 'browser-screenshot', r.png, 'png')
+        const file = saveOutput(outputsOf(s), 'browser-screenshot', r.png, 'png')
         return `${r.text} Saved: ${file}${file ? await imageNote(s, [file]) : ''}`
       }
       case 'handoff':

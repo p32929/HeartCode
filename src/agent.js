@@ -14,7 +14,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, FIND, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, listFilesAsync, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, outputsOf, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, listFilesAsync, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote, warmUp, lspLate } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -346,7 +346,16 @@ export class Session {
     }
     // both taken beside the first request, not in front of it (git runs in the background); a tool waits for the snapshot (tools.js)
     const stateBefore = this.isSub ? null : fileState(this.root).catch(() => null) // for the files summary under the answer
-    this.snapPending = this.isSub ? null : snapshot(this.root, chat.id, turn.id).then((c) => (turn.snap = c)) // the project as it is now, for /rewind (snapshots.js)
+    // the project as it is now, for /rewind (snapshots.js). Not a program's run (-p, ACP): it keeps its own history, and a snapshot per run piles up
+    let answered
+    const afterAnswer = new Promise((r) => (answered = r))
+    this.snapPending = this.isSub || ui.noUser ? null : snapshot(this.root, chat.id, turn.id, {
+      // a cheap model says what's worth keeping, the first time in a folder: another of your models beside this request;
+      // with no other model, this one after its answer (never a second request to the model that is answering)
+      ask: async (messages, need) => (choreModels(this, need).length < 2 && (await afterAnswer), chore(this, 'snapshots', messages, undefined, need)),
+      say: (m) => ui.step('snapshots', m, '', { note: true }),
+      hurry: new Promise((r) => (this.snapHurry = r)), // a tool about to run, the answer given: not held up by that decision
+    }).then((c) => (turn.snap = c))
     this.onTurn?.() // saved now: a message sent and not answered yet (quit, crash) can still be continued
     // a summary of the branch the user left (/tree) goes in before this message
     if (chat.branchNote && this.strat.actions !== 'tools') {
@@ -364,7 +373,7 @@ export class Session {
     if (!this.isSub) log('rotate', `this message starts on ${this.client.provider ?? ''} · ${this.client.model}${this.client.rotation ? ` (#${this.client.rotation.at + 1} of ${this.client.rotation.list.length})` : ''}`)
     log('task', `${text} (${this.strat.actions} mode, ${images.length} image(s))`)
     const native = this.strat.actions === 'tools'
-    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => (stopServer(this), closeBrowser(this))) // the browser a task opened (and the dev server it started for the look) is closed with it
+    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => (stopServer(this), closeBrowser(this), this.snapHurry?.(), answered())) // the browser a task opened (and the dev server it started for the look) is closed with it
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
@@ -1878,7 +1887,7 @@ async function runNative(s, task, images, signal) {
       // every sizable result is saved as it comes (a web page already is, in research): later it can
       // become a pointer to its file in the conversation without anything being lost
       if (out.length > SAVE_AT && name !== 'read_file' && !s.chat.outputs?.[call.id]) {
-        const file = saveOutput(s.chat?.id, name, out)
+        const file = saveOutput(outputsOf(s), name, out)
         if (file) (s.chat.outputs ??= {})[call.id] = file
       }
       const msg = { role: 'tool', tool_call_id: call.id, content: fitResult(s, name, out, s.chat.outputs?.[call.id]) }
@@ -2885,7 +2894,7 @@ const shortened = new WeakSet() // kept outside the messages: providers reject u
 export function fitResult(s, name, out, file) {
   const max = Math.max(4000, Math.min(100_000, Math.floor((s.strat.context * 3.5 * 0.1) / (s.strat.ratio ?? 1))))
   if (out.length <= max) return out
-  file ??= saveOutput(s.chat?.id, name, out)
+  file ??= saveOutput(outputsOf(s), name, out)
   log('tool', `${name}: ${out.length} characters, ${max} shown${file ? `; all of it in ${file}` : ''}`)
   return `${out.slice(0, max)}\n…\n${prompt('agent/output-cut', { shown: max, total: out.length, file, call: '' })}`
 }
@@ -2926,7 +2935,7 @@ export function trimOldResults(s, keep = 4, most = 8) {
   for (const m of long.length > most ? [...new Set([...long.slice(0, -keep), ...old])] : old) {
     const call = callOf(s.messages, m.tool_call_id)
     const read = /^read_file /.test(call) ? call.slice('read_file '.length) : '' // a project file: read it again
-    const file = read || s.chat.outputs?.[m.tool_call_id] || saveOutput(s.chat?.id, 'older', m.content)
+    const file = read || s.chat.outputs?.[m.tool_call_id] || saveOutput(outputsOf(s), 'older', m.content)
     if (file && !read) (s.chat.outputs ??= {})[m.tool_call_id] = file
     m.content = `${prompt('agent/output-cut', { call, shown: Math.min(300, m.content.length), total: m.content.length, file })}\n${m.content.slice(0, 300)}\n…`
     shortened.add(m)

@@ -435,6 +435,10 @@ empty folders the task made (a test script, a debug log). It runs after the answ
 seconds more). Its requests go to a cheap model of the user's list; in stream-json they come as `side_request` events,
 after the `result`, so the result's `usage` and `modelUsage` don't have them.
 
+No snapshots: the copy of the project HeartCode keeps before each message in the terminal (for its `/rewind`) is
+not made in a run by a program (`-p`, `--acp`), nor in a temp folder. The conversation is still saved in the
+project's `.heartcode/sessions`, so `--continue` and `--resume` work. Use your own version control to undo a run.
+
 No command blocks: `run_command` waits up to `wait` seconds (the model's choice, 30 if left out)
 and a command still running then carries on in the background; one meant to keep running (a dev
 server, a watcher) takes `background: true`. The `background` tool reads a command's new output

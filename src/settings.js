@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
+import { work } from './work.js'
 import { HOME, saveConfig, readJson, writeJson, outOfGit, byName, takeIn, whatOf, VERSION, speedOf, SPEED_LIMITS, HELPER_JOBS, helpersOf, testWaitOf, fitTimes } from './config.js'
 import { newer } from './update.js'
 import { DEFAULT_SERVERS, mcpAuth, serverName } from './mcp.js'
@@ -657,6 +658,14 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return {}
     },
     'POST /api/clear-logs': () => ({ gone: clearLogs(), size: logSize() }),
+    // The snapshots kept for /rewind (snapshots.js), a store per project folder: how much room each takes and what's left
+    // out of it; cleaned now (as the pass every few hours does, and everything packed); one project's deleted. In a worker.
+    'GET /api/snapshots': () => work('snapsizes', { home: HOME }),
+    'POST /api/snapshots/clean': async () => {
+      const did = await work('snapclean', { home: HOME, force: true })
+      return { freed: did.freed, skipped: did.skipped, ...(await work('snapsizes', { home: HOME })) }
+    },
+    'POST /api/snapshots/delete': async ({ id }) => ({ ...(await work('snapdelete', { home: HOME, id })), ...(await work('snapsizes', { home: HOME })) }),
     'POST /api/provider': async ({ name, baseUrl, apiKey, keepKey, was }) => {
       name = safeName(name)
       if (!name) throw new Error('a name is needed')

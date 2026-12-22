@@ -814,6 +814,34 @@ Turn on more tools by name. You have the core tools; these others exist and are 
 <!-- Added to a check's result (a command, a browser call, a helper) at the {{n}}th check since the last file change, once per change. {{choices}}: what the user said about how to do it (may be empty). -->
 ({{n}} checks since your last change.{{#if choices}} The user asked for: {{choices}}.{{/if}} You know by now if it works. Works: stop checking and answer. Broken: fix the cause, then check once.)
 
+## snapshots
+
+<!-- Asks a cheap model, when HeartCode first works in a folder, whether the folder is worth keeping copies of for /rewind and what in it to leave out; and again ({{again}}) when something new and big appeared in a folder that is kept. {{root}}: the folder's path; {{listing}}: what a copy would take in (the whole folder, or with {{again}} only what's new or changed): the entries at its top, file types, biggest folders and files, with sizes; {{gitignore}}: its .gitignore (may be empty); {{keep}}: paths the user said to always keep (may be empty); {{excluded}}: what is left out already (may be empty). -->
+HeartCode copies a folder's files before each message, so the user can undo what a coding session changed. The copies are kept as long as the session is, so everything copied costs disk space.
+{{#if again}}New files appeared in this folder, which is copied. Decide which of them to leave out of the copies.{{else}}Decide for this folder: is it worth copying at all, and what in it should be left out.
+
+Worth copying: a folder with code, documents or configuration that someone works on (also a new or nearly empty one where work is starting). Not worth copying: a downloads, media, temp or data folder, or any folder with no code or text to work on.{{/if}}
+
+Leave out what can be downloaded or built again, or what another program made and looks after: downloaded installers and archives, disk and game images, build outputs, compiled binaries, caches, dependencies, other tools' data stores, datasets, videos and other large media. Keep source code, documents, configs, the small assets the code uses, and anything written by hand. When unsure about something small, keep it.
+
+The folder: {{root}}
+{{#if again}}What is new or changed in it:{{else}}What a copy would take in:{{/if}}
+{{listing}}
+{{#if gitignore}}
+Its .gitignore (what it names is left out already; don't repeat it):
+{{gitignore}}
+{{/if}}{{#if excluded}}
+Left out already: {{excluded}}
+{{/if}}{{#if keep}}
+The user said to always keep these. Never leave them out: {{keep}}
+{{/if}}
+Reply in exactly this form, nothing else:
+{{#if again}}LEAVE OUT: path - one short reason
+One line per path to leave out. Nothing new to leave out: reply only NONE.{{else}}SNAPSHOTS: yes or no - one short reason
+LEAVE OUT: path - one short reason
+One LEAVE OUT line per path, only when the answer is yes; none when everything is worth keeping.{{/if}}
+A path is relative to the folder. A folder's path ends with /. A pattern like *.iso means every such file.
+
 ## lesson
 
 <!-- Turns a mistake that was caught and fixed (or, with {{unsolved}}, what blocked a task that wasn't done) into one rule to save in memory. {{error}}: what went wrong. {{task}}: the task (may be empty). -->

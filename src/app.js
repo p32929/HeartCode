@@ -22,7 +22,7 @@ import { alert, playSound } from './alert.js'
 import { watchRunning } from './guard.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from './prompts.js'
-import { restore as restoreSnapshot } from './snapshots.js'
+import { restore as restoreSnapshot, snapshotOf, adopt, keepInSnapshots, startCleaning } from './snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from './permissions.js'
 import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat, lazyOfLog } from './sessions.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from './usage.js'
@@ -277,6 +277,7 @@ class App {
       ...Object.entries(SETTING_INFO).map(([k, [takes, what]]) => `${k}: ${now(k)} — ${what} (${takes})`),
       `model: ${this.inUse() ? `${this.inUse().provider} ${this.inUse().model}` : '(none)'} — the model this session uses (provider/model, or a model of the current provider)`,
       `providers: ${Object.keys(cfg.providers).join(', ') || '(none)'}`,
+      `snapshot_keep: ${keepInSnapshots(this.root)} — paths in this folder always kept in its /rewind snapshots, also ones HeartCode's model left out (comma-separated, relative to the folder; "all": the whole folder, also when it was found not worth saving; "none": nothing; this folder only)`,
       'Everything else (providers, keys, the model list and order, helpers, MCP servers, hooks, the status bar, logs, Telegram, notifications): /settings in the browser.',
     ].join('\n')
   }
@@ -409,6 +410,9 @@ class App {
         cfg[name === 'director' ? 'director' : 'autoCompact'] = bool
         if (name === 'auto_compact' && this.s) this.s.autoCompact = bool
         return save(`${name}: ${bool ? 'on' : 'off'}${name === 'director' ? ' (from the next message)' : ''}`)
+      case 'snapshot_keep':
+      case 'snapshotKeep':
+        return (log('director', `setting ${name} = ${v}`), keepInSnapshots(this.root, v || 'none'))
       case 'model': {
         const { provider: p, model: m } = parseModel(v, cfg.providers, cfg.provider)
         if (!cfg.providers[p] || !m) return `error: give provider/model or a model of the current provider; providers: ${Object.keys(cfg.providers).join(', ')}`
@@ -689,18 +693,19 @@ class App {
     const i = pickTurn.i
     const turn = chat.turns[i]
     const changed = Object.keys(chat.turns.slice(i).reduce((all, x) => Object.assign(all, x.files), {}))
-    const code = changed.length > 0 || Boolean(turn.snap) // the files HeartCode changed, or (a snapshot) every file, shell commands' changes too
+    const snapAt = await snapshotOf(this.root, chat.id, turn) // as it is in the store now ('' when it isn't there any more)
+    const code = changed.length > 0 || Boolean(snapAt) // the files HeartCode changed, or (a snapshot) every file, shell commands' changes too
     const options = [
       ...(code ? [{ label: 'Restore conversation and code', conversation: true, code: true }] : []),
       { label: 'Restore conversation', desc: code ? 'keep the files as they are now' : '', conversation: true },
-      ...(code ? [{ label: 'Restore code', desc: turn.snap ? 'every file as it was then (also what commands changed); keep the conversation' : `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
+      ...(code ? [{ label: 'Restore code', desc: snapAt ? 'every file as it was then (also what commands changed); keep the conversation' : `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
       { label: 'Cancel' },
     ]
     const how = await ui.pick('Restore what?', options)
     if (!how || (!how.conversation && !how.code)) return
     if (how.code && !how.conversation) {
       const files = restoreFiles(chat, i)
-      const snap = turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      const snap = snapAt ? await restoreSnapshot(this.root, snapAt) : null // the rest: shell commands' changes
       for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       for (const t of chat.turns.slice(i)) t.files = {}
@@ -712,7 +717,7 @@ class App {
       // so the move puts the files back (not restoreFiles before it)
       chat.log = ui.log // (not read in whole: the cut reads only the part it ends in)
       const { files } = move(chat, null, i, { code: Boolean(how.code) })
-      const snap = how.code && turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      const snap = how.code && snapAt ? await restoreSnapshot(this.root, snapAt) : null // the rest: shell commands' changes
       for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       ui.setLog(chat.log, lazyOfLog(chat.log))
@@ -1787,6 +1792,7 @@ async function slash(app, line, working = false) {
       const was = app.chat.id
       app.chat.log = await ui.fullLog()
       app.setChat(forkChat(app.chat))
+      adopt(app.root, was, app.chat.id) // its snapshots are the copy's too (they stay when the first session goes)
       app.save()
       return ui.print(c.dim(`forked: now in "${app.chat.name}"; the original (${was}) stays in /resume`))
     }
@@ -2294,6 +2300,7 @@ async function repl(app, f = {}) {
       })
       .catch(() => {})
   if (cfg.updateCheck !== false) askNpm(), setInterval(askNpm, 3600_000).unref()
+  if (!ui.noUser) startCleaning() // HeartCode's own snapshots and saved outputs kept small: a pass now and every few hours, in a worker
   // updated while this one runs (npm install -g in another window): it still runs the old code, so say so
   setInterval(() => {
     const v = installedVersion()
