@@ -313,3 +313,38 @@ test('Esc twice stops a job with items (a worker each, all at once), and the scr
   assert.doesNotMatch(bar, /\d+ jobs?\b|Jobs at work|look: [abc]/, 'the screen still shows workers at work')
   await t.close()
 })
+
+test('two helpers thinking at the same time: both finish, the held-back thinking is shown (no "thinkMark" error)', { skip: pty }, async () => {
+  await fresh(
+    { tools: [{ tool: 'agent', args: { description: 'first part', prompt: 'Do part ONE.' } }, { tool: 'agent', args: { description: 'second part', prompt: 'Do part TWO.' } }] },
+    { match: 'part ONE', think: 'pondering part one', delay: 400, text: 'one done' },
+    { match: 'part TWO', think: 'pondering part two', delay: 400, text: 'two done' },
+    { text: 'Both parts are done.' },
+  )
+  const t = await started([], { cwd: manual(project()) })
+  t.mark()
+  t.send('Do both parts with helpers.' + KEY.enter)
+  await t.waitFor('Both parts are done', 20_000).catch((e) => assert.fail(`${e.message}\n${t.since().slice(-1200)}`))
+  const screen = t.since()
+  assert.doesNotMatch(screen, /thinkMark|reading '/, 'a helper failed')
+  assert.match(screen, /pondering part (one|two)/, "the held-back helper's thinking is on the screen")
+  await t.close()
+})
+
+test('a helper\'s held-back thinking is printed through the screen\'s thinkBlock, called on it (unbound, it lost `this`: jobs failed with "reading \'thinkMark\'")', async () => {
+  const { helperUI } = await import('../src/agent.js')
+  const printed = []
+  const ui = {
+    thinkMark: null,
+    thinkBlock(fn) { const was = this.thinkMark; this.thinkMark = 'TH'; try { return fn() } finally { this.thinkMark = was } },
+    print(x) { printed.push([this.thinkMark, x]) },
+    write() {},
+    response: () => ({ think() {}, text() {}, end() {} }),
+  }
+  const one = helperUI(ui, 'one', 'm').response()
+  const two = helperUI(ui, 'two', 'm').response() // a second at the same time: its thinking held until it ends
+  two.think('pondering two')
+  assert.doesNotThrow(() => two.end())
+  assert.ok(printed.some(([mark, x]) => mark === 'TH' && /pondering two/.test(x)), 'printed as thinking')
+  one.end()
+})
