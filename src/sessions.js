@@ -221,7 +221,7 @@ function unpack(chat, dir, { snapshots = true, lazy = false } = {}) {
         while (lines.length < LOG_CHUNK) lines.push('')
         return (was[n].lines = lines)
       }
-      const loader = { size: LOG_CHUNK, ph: PH, load: part }
+      const loader = { size: LOG_CHUNK, ph: PH, load: part, dir, hashes: was.map((w) => w.hash) } // dir, hashes: the screen (on the main thread) reads a part itself (host.js)
       lazyArr.set(out, loader)
       Object.defineProperty(chat, 'lazyLog', { value: loader, enumerable: false })
     }

@@ -2,6 +2,32 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.271 (2026-12-22)
+
+**The screen never waits: HeartCode's engine runs in a worker thread.** The main thread now owns only the terminal
+(`src/host.js`: drawing the screen, keys, mouse and pastes, the alternate screen, tabs, signals, the process's exit).
+Everything else runs in one worker thread, the engine (`src/engine.js` → `src/app.js`): the App, the Session and its
+tools, model requests and streaming, compaction, reviews, chores, the orchestrator's jobs, memory and research,
+rankings, sessions on disk, log pruning, the settings page's server. Headless (`-p`), `--acp`, `heart models` and the
+other subcommands run in the worker too (the main thread passes stdin and stdout through): their output is unchanged.
+- The two threads share nothing: the engine's `ui` is a proxy (`src/remote-ui.js`) that sends what to draw in order
+  and asks its questions (permissions, pickers, ask_user, the prompt) as requests with ids; what the screen draws
+  from (the status bar's items, the header, the plan, helpers and jobs at work) is pushed as it changes; what the
+  engine reads of the screen (the permission level and switches, the screen's lines for the session file, where a
+  message starts) is pushed the other way. Esc and Ctrl+C are a message to the engine, which aborts its work at once.
+- Tabs keep working side by side (each tab's App in the same engine thread), the settings page's live apply too.
+- A crashed engine is started again and each tab's conversation goes on from its last save; the screen says so.
+- Quitting ends the engine first (its exit hooks stop MCP and language servers and background commands), then the
+  process: nothing is left running. The kill guard still protects HeartCode's own PID (threads share it).
+- Measured (test/9-worker.test.mjs, `npm test -- --only worker`): the main thread's longest event-loop stall while a
+  reply streamed and the settings page built its state for 1,500 models: 28 ms (was 219 ms); in a 30-message session
+  with big tool results, then `/compact`: 72 ms (was 144 ms; most of it the screen's own drawing of 5,000 lines).
+  A key typed meanwhile shows within the terminal's own polling (~50 ms). Esc Esc stops a reply in flight in ~300 ms.
+- Startup: the header is drawn before the engine has loaded (sooner than before); `heart --version` loads only the
+  version. The prompt is live once the engine is up (about as before).
+- New tests: the screen live while the engine is busy, Esc Esc, two tabs at once, a question answered while another
+  tab streams, Ctrl+C mid-command leaving nothing running, an engine crash recovered, headless in the worker.
+
 ## 0.1.270 (2026-12-22)
 
 **No more freezes: slow file work runs in workers.** Searching a big folder (45 GB of Documents) ran on the main

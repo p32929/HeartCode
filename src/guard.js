@@ -223,10 +223,24 @@ export function wouldStop(cmd, cwd) {
 // While commands are being waited on, a SIGTERM, SIGHUP or SIGINT came, most likely, from one of them (a
 // script that kills "node"), not from the user (Ctrl+C in the full screen is a key press, not a signal).
 // Ignored once; the same signal again within 5 seconds is meant, and ends HeartCode.
-export const running = new Set()
+// (the engine's worker: each change is told to the main thread, where the signals arrive: watchRunning)
+let onRunning = null
+export const running = new (class extends Set {
+  add(v) {
+    super.add(v)
+    onRunning?.(this.size)
+    return this
+  }
+  delete(v) {
+    const r = super.delete(v)
+    onRunning?.(this.size)
+    return r
+  }
+})()
+export const watchRunning = (fn) => (onRunning = fn)
 const lastSignal = new Map()
-export function ignoreSignal(sig) {
+export function ignoreSignal(sig, n = running.size) {
   const again = Date.now() - (lastSignal.get(sig) ?? 0) < 5000
   lastSignal.set(sig, Date.now())
-  return running.size > 0 && !again
+  return n > 0 && !again
 }

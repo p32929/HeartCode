@@ -415,6 +415,14 @@ when the permission allows other commands (else it says what is needed). That ru
 Without `--workflow` the model's first answer without tool calls is the answer, and your program does its own checking.
 `--workflow` also gives the model HeartCode's own system prompt (unless you pass `--system-prompt`).
 
+## Where it runs
+
+HeartCode's engine (the App, the Session, tools, model requests, the settings page) runs in a worker thread
+(`src/engine.js` → `src/app.js`); the main thread (`bin/heartcode.js` → `src/host.js`) keeps the terminal: the screen,
+keys and signals. Headless and `--acp` runs are in the worker too, with stdin and stdout passed through: the output is
+the same as before, and the process's exit code is the engine's. One process, two threads: a `kill` of the process
+ends both; the engine's exit hooks (MCP and language servers, background commands) run first when it ends on its own.
+
 ## What a run leaves, and the extra requests
 
 With `--workflow` (and no `--no-memory`), a run keeps what it learns in the project it works in:

@@ -119,6 +119,7 @@ export function tui(args = [], { cwd = project(), rows = 40, cols = 120 } = {}) 
   p.on('close', () => open.delete(p))
   const t = {
     cwd,
+    pid: p.pid, // the pseudo-terminal's (HeartCode is its child)
     get raw() {
       return raw
     },
