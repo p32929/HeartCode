@@ -12,7 +12,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { HOME, readJson, writeJson } from './config.js'
+import { HOME, readJson, writeJson, pruneHelpers } from './config.js'
+import { TIDY, tidyText } from './tidy.js'
+import { LOG_CHUNK } from './sessions.js' // (it imports this file too: only used once HeartCode runs)
 import { log, LOGS } from './log.js'
 import { onPath } from './spawn.js'
 import { prompt } from './prompts.js'
@@ -301,6 +303,40 @@ async function diskGrew(tell) {
     if (text) tell(text)
     if (text || total < said) writeJson(file, { said: total })
   } catch {}
+}
+
+// ---- the cleanup after an update, once (tidy.js), in a worker: never in the way of the start or of an answer ----
+// tell(text): a person's session says once what went, when it's worth a line (a program's run never does: its next
+// session with a person says it). HEART_NO_TIDY=1 (the tests only) and --temp runs: none.
+let tidying = false
+export function tidyOnce(tell = null, { after = 200 } = {}) {
+  const file = path.join(HOME, 'tidy.json')
+  const say = () => {
+    const m = readJson(file, null)
+    const text = tell && m?.v >= TIDY && !m.said ? tidyText(m.freed ?? 0) : null
+    if (!text) return
+    writeJson(file, { ...m, said: true })
+    tell(text)
+  }
+  if (process.env.HEART_NO_TIDY === '1' || process.env.HEART_TEMP === '1') return
+  if ((readJson(file, null)?.v ?? 0) >= TIDY) return say()
+  if (tidying) return
+  tidying = true
+  setTimeout(async () => {
+    try {
+      const did = await work('tidy', { home: HOME, chunk: LOG_CHUNK, pointer: prompt('agent/image-cut', { file: '\0' }) }, { unref: true })
+      if (did.ran) {
+        const lean = pruneHelpers() // config.json's marks of models no longer in the list (here: this thread writes the settings)
+        if (lean) writeJson(file, { ...readJson(file, {}), freed: did.freed + lean })
+        log('rewind', 'the cleanup after the update:', did)
+      }
+      say()
+    } catch (e) {
+      log('rewind', `the cleanup after the update failed: ${e.message}`)
+    } finally {
+      tidying = false
+    }
+  }, after).unref()
 }
 
 // ---- the cleanup, in a worker of its own (snapstore.js clean), one at a time ----

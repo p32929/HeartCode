@@ -2,6 +2,31 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.280 (2026-12-23)
+
+A cleanup, once, of what older versions left behind. 0.1.279 stopped making it; this removes what is already
+there. It runs at the first start after the update, in a worker beside whatever you do: the start and a `-p`
+answer never wait for it. In a session with a person and in a program's run alike (one that only ever runs
+`heartcode -p` gets no other cleanup). One HeartCode at a time (a lock); a run killed half way is done again at
+the next start, and every step is safe to repeat. On a copy of real data: 1.51 GB before, 0.38 GB after, in 6 s.
+- **Session files of `-p` runs in temp folders go**, with their parts and saved outputs: the one-off runs only
+  (an id HeartCode made, one message at most, no screen, never named, rewound or gone on with), and none from
+  the last hour. meta.json and numbers.json beside them follow, and sessions.json loses the entries whose file
+  is gone. Sessions in a project's own folder are never deleted here.
+- **A session file nothing can open** (bigger than a string can be, or not JSON) that wasn't touched for a week
+  goes: it was never listed. One such file here was 581 MB.
+- **Screenshots stored inside old sessions become pointers**, as in a running session since 0.1.279: but only
+  when the very same image is still a file on disk (compared byte for byte); the newest 4 stay; one whose file
+  is gone stays in the session. The old conversations kept for /rewind and the branches kept for /tree are gone
+  through too, and a branch saved before the screen's log went in parts gets it in parts, shared with the other
+  branches (one session with 12 branches: 728 MB to 328 MB). The session's file is written whole (a temp file,
+  renamed) and only if nothing wrote to it meanwhile; a HeartCode that still has the session open finds every
+  part by its old name. /resume, /rewind and /tree read the same as before.
+- **Profiles that hold nothing go** (7,011 of 7,171 here); one with anything learned or set by hand is never
+  touched. **Helper marks of models no longer in your list** go from config.json.
+- **Said once, to a person**: "HeartCode cleaned up 1.3 GB of old data it no longer needs · /settings → Disk
+  use", when at least 10 MB went. Never in a `-p` run; a cleanup done there is said in your next session.
+
 ## 0.1.279 (2026-12-23)
 
 Less waste. An audit of what HeartCode does that nobody needs found 18 things; all are fixed here. Measured on

@@ -276,7 +276,10 @@ Ask it to read, change, run and fix things in your project, like any coding agen
   other tools' stores, datasets, videos), each with its reason; it looks again only when something new and big
   appears. Tell HeartCode to keep something ("keep assets/ in the snapshots") and it's kept. Snapshots live as
   long as their session; HeartCode cleans up after itself in the background (at the start and every few
-  hours): deleted sessions' snapshots and saved tool outputs go, the rest is packed.
+  hours): deleted sessions' snapshots and saved tool outputs go, the rest is packed. Once after an update it also
+  removes what older versions left behind (session files of `-p` runs in temp folders, session files nothing can
+  open, screenshots stored a second time inside old sessions when the image file is still on disk), and tells you
+  how much that freed.
 
 <img width="972" height="611" alt="Image" src="https://github.com/user-attachments/assets/dcf9488a-7cee-4a24-8e3e-c86876d379c9" />
 

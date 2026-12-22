@@ -22,7 +22,7 @@ import { alert, playSound } from './alert.js'
 import { watchRunning } from './guard.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from './prompts.js'
-import { restore as restoreSnapshot, snapshotOf, adopt, keepInSnapshots, startCleaning } from './snapshots.js'
+import { restore as restoreSnapshot, snapshotOf, adopt, keepInSnapshots, startCleaning, tidyOnce } from './snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from './permissions.js'
 import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat, lazyOfLog, neverSaved } from './sessions.js'
 import { isTemp } from './snapstore.js'
@@ -2327,6 +2327,7 @@ async function repl(app, f = {}) {
   app.tabs?.onChange?.() // the conversation it opened with
   watchUpdates(app, cfg) // a newer HeartCode (npm, and what's installed here): looked for once, for every tab
   if (!ui.noUser) startCleaning((text) => ui.notice(text, 15000)) // HeartCode's own snapshots and saved outputs kept small: a pass now and every few hours, in a worker
+  if (!ui.noUser) tidyOnce((text) => (screenNow() ?? ui).notice(text, 15000)) // what older versions left behind: once after an update, in a worker; said once when it was worth a line
   // this folder's own setup (a cloned repo's hooks and MCP servers run commands): used once you say so
   if (!trusted(app.root) && ui.permission === 'all') trust(app.root), reloadPrompts() // runs everything: used without asking
   else if (!trusted(app.root)) {
@@ -2481,10 +2482,12 @@ export async function main() {
     }
     watchSettings(() => apps, cfg) // the settings page's changes, into every editor session
     trustAll.on = true // an editor: its own workspace trust decides
+    tidyOnce() // (as a program's run: nothing said)
     exit(await runAcp({ makeApp, workflow: Boolean(f.workflow), version: VERSION, permission: f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : (cfg.permissions ?? 'ask') }))
     return
   }
   const headless = f.print || f['output-format'] || f['input-format'] === 'stream-json'
+  if (headless) tidyOnce() // a program's runs too (one that only ever runs -p gets no other cleanup): in a worker, beside the answer, nothing said
   if (headless) trustAll.on = true // -p: the folder's own setup is used, as it is (whoever runs it chose the folder)
   if (f['max-retries'] !== undefined || headless) cfg.maxRetries = Number(f['max-retries'] ?? 10) // nobody is there to press Esc
   if (f['max-turns']) cfg.maxTurns = Number(f['max-turns'])
