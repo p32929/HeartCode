@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.275 (2026-12-22)
+
+- **Mute HeartCode's browser** is a switch on the settings page (Behavior), on by default: off, the pages and
+  games HeartCode opens to check play their sound. It counts from the next browser HeartCode starts.
+
 ## 0.1.274 (2026-12-22)
 
 - **HeartCode's headless browser is muted**: a page or game it opens to check (the browser tool, the page check,

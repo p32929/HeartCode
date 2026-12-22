@@ -10,7 +10,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { HOME } from './config.js'
+import { HOME, CONFIG_FILE, readJson } from './config.js'
 import { log } from './log.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 
@@ -141,15 +141,20 @@ export async function browse(url, fn, opts) {
     await close()
   }
 }
+
+// HeartCode's browser makes no sound unless you switched that off (settings, Behavior: Mute HeartCode's browser)
+const muted = () => readJson(CONFIG_FILE, {}).browserMute !== false
+
 export async function openPage(url, { width = 1280, height = 800, signal } = {}) {
   if (typeof WebSocket === 'undefined') throw new Error('page checks need Node 22 or newer (this is ' + process.version + ')')
   const exe = await ensureChrome()
   if (!exe) throw new Error('no Chrome, Chromium or Edge found, and none could be fetched (set CHROME_PATH)')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heart-chrome-'))
-  // muted: a page or game it checks never plays sound on the user's speakers.
+  // muted unless the settings say otherwise (Behavior: Mute HeartCode's browser, on by default): a page or game it
+  // checks plays no sound on the user's speakers. Read at each start: a change counts from the next browser.
   // its own sandbox off only where the system won't let it make one (root; Ubuntu's AppArmor refusing
   // a browser it doesn't know): it's then tried again without
-  const launch = (bare) => spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(bare || process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const launch = (bare) => spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', ...(muted() ? ['--mute-audio'] : []), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(bare || process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   let proc
   let said = ''
   let exited
@@ -261,7 +266,7 @@ export async function openPage(url, { width = 1280, height = 800, signal } = {})
       await wait(1500) // what starts after the load (a game's first frames)
     }
     if (url) await goto(url)
-    return { page: { send, run, errors, size, key, goto }, close }
+    return { page: { send, run, errors, size, key, goto }, close, pid: proc.pid } // pid: its own browser (a check finds it by that)
   } catch (e) {
     await close()
     throw e

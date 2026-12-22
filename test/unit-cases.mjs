@@ -644,8 +644,23 @@ test('the browser tool: a real headless Chrome (no packages) opens a project pag
   assert.ok(profiles() === before + 1) // its own temp profile
   // muted: what it opens never plays on the user's speakers (its own Chrome, found by its temp profile)
   const { execFileSync } = await import('node:child_process')
-  const chromes = execFileSync('ps', ['-axww', '-o', 'command='], { encoding: 'utf8' }).split('\n').filter((l) => /heart-chrome-/.test(l) && /--remote-debugging-port=0/.test(l) && !/--type=/.test(l)) // the browser itself, not its helper processes
-  assert.ok(chromes.length && chromes.every((l) => l.includes('--mute-audio')), chromes.join('\n').slice(0, 300))
+  const argsOf = (pid) => execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }) // its own browser, by its PID (other tests' run beside it)
+  assert.match(argsOf(s.browser.pid), /--mute-audio/)
+  // the setting off (Behavior: Mute HeartCode's browser): the next browser plays sound
+  const { CONFIG_FILE } = await import('../src/config.js')
+  const cfgWas = fs.existsSync(CONFIG_FILE) ? fs.readFileSync(CONFIG_FILE, 'utf8') : null
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...(cfgWas ? JSON.parse(cfgWas) : {}), browserMute: false }))
+  try {
+    const { openPage } = await import('../src/check.js')
+    const loud = await openPage('about:blank')
+    try {
+      assert.doesNotMatch(argsOf(loud.pid), /--mute-audio/)
+    } finally {
+      await loud.close()
+    }
+  } finally {
+    cfgWas === null ? fs.rmSync(CONFIG_FILE, { force: true }) : fs.writeFileSync(CONFIG_FILE, cfgWas)
+  }
   assert.match(await b({ action: 'read' }), /Hello there/)
   assert.match(await b({ action: 'type', selector: '#name', text: 'Ada' }), /Typed into #name/)
   assert.match(await b({ action: 'click', text: 'greet' }), /Clicked button "greet"/)
