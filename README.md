@@ -147,8 +147,9 @@ runs over SSH, its link uses the address you reached the server at, so it opens 
 computer. Only that link works: it has a secret key. A running HeartCode picks up your changes right away.
 
 The sidebar is one page per thing, in the order you set them up: **Providers**, **Models**, **Tests**,
-**When a model fails**, **Mode & workers**, **Permissions**, then **Tools**, **Behavior & prompt**,
-**Look & notifications**, **Logs** and **Import, export & files**. A search box on every page (or press `/`)
+**When a model fails**, **Mode & workers**; **Permissions**, **Behavior**, **System prompt**; **Web search &
+browser**, **MCP servers**, **Skills**; **Appearance**, **Status bar**, **Notifications**, **Voice input**; **Logs**,
+**Import & export**, **Disk use** and **Settings files**: one page each. A search box on every page (or press `/`)
 finds any setting, provider or model and jumps to it; a *Needs attention* line says what's broken (a failed
 test, a provider that can't list its models). Each page with settings has **Reset to defaults** (only that
 page's settings; your models, providers and the rest stay).
@@ -267,27 +268,47 @@ Ask it to read, change, run and fix things in your project, like any coding agen
   same call made again and again shows once, with a count (×4).
 6. While it works, commands that don't change the conversation (`/help`, `/cost`, `/diff`,
   `/settings`…) run at once; the ones that do (`/compact`, `/rewind`…) wait until it's done.
+7. `/rewind` goes back to before any message: the conversation, the files, or both. The files come from a
+  snapshot of the project taken before each message (in `~/.heart/snapshots`, a git store of HeartCode's own
+  that never touches your `.git`), so what shell commands changed comes back too. Not everything is worth a
+  copy, and no size limit decides it: the first time in a folder one of your cheap models looks at what's in
+  it (names, types, sizes and its .gitignore; never what's in the other files) and says whether the folder is worth snapshots at all (a
+  downloads or media folder isn't) and what to leave out (installers, disk images, build outputs, caches,
+  other tools' stores, datasets, videos), each with its reason; it looks again only when something new and big
+  appears. Tell HeartCode to keep something ("keep assets/ in the snapshots") and it's kept. Snapshots live as
+  long as their session; HeartCode cleans up after itself in the background (at the start and every few
+  hours): deleted sessions' snapshots and saved tool outputs go, the rest is packed. Once after an update it also
+  converts what older versions left: session files of `-p` runs in temp folders go, screenshots stored a second
+  time inside old sessions become pointers (only when the image file is still on disk), and every session's
+  parts are gzipped. It tells you how much that freed. Sessions live in the project's `.heartcode/sessions/`:
+  `<id>.json` (plain JSON), with the big, unchanging parts beside it in `<id>.parts.gz/` (gzipped; `<id>.parts/`
+  holds parts not compressed yet and the markers that keep an older HeartCode from harming them). Nothing is
+  deleted that can't be made again.
 
 <img width="972" height="611" alt="Image" src="https://github.com/user-attachments/assets/dcf9488a-7cee-4a24-8e3e-c86876d379c9" />
 
 ## Taking your setup to another computer
 
-`/settings` → **Import, export & files**: export your providers, model list, MCP servers, skills and
+`/settings` → **Import & export**: export your providers, model list, MCP servers, skills and
 prompt changes to a file (API keys only if you tick them), and import it on the other computer. It
 merges into what's there. CLIs that computer doesn't have come in switched off; switching one on
 installs it first.
 
 ## More on the settings page
 
-1. **Tools**: the web search engines (in order, each on or off, your own SearXNG) and the real browser the model
+1. **Web search & browser**, **MCP servers**, **Skills**: the web search engines (in order, each on or off, your own SearXNG) and the real browser the model
    opens pages in; MCP servers; skills.
-2. **Behavior & prompt**: compacting, formatting after edits, language server checks, updates; and every text
+2. **Behavior** and **System prompt**: compacting, formatting after edits, language server checks, updates; and every text
    HeartCode sends the model (change any of them, or reset it).
-3. **Look & notifications**: terminal colors, showing the thinking, the mouse, the design theme for UI work;
+3. **Appearance**, **Status bar**, **Notifications**, **Voice input**: terminal colors, showing the thinking, the mouse, the design theme for UI work;
    the status bar (drag and drop its items; the preview is drawn the way the terminal draws it, at 80 to 160
    columns); notifications (a sound, a desktop notification, Telegram); voice input.
-4. **Logs**: what's written down, and a viewer for each request. **Import, export & files**: take your setup to
-   another computer, and the rest of the settings as files.
+4. **Logs**: what's written down, and a viewer for each request. **Import & export**: take your setup to
+   another computer. **Disk use**: everything HeartCode keeps (snapshots, saved tool outputs, background
+   commands' logs, pasted text, logs, sessions, saved web pages, settings), how much room each takes, and a
+   button to delete or clean each; each project's snapshots, what's left out of them and why, **Delete
+   snapshots** for one project; and the rest of the settings as files. When HeartCode's data passes 2 GB (and
+   again each time it doubles), the terminal says so once.
 
 On **Models**, also: **Filter** by name, provider, test result, context or abilities; a model *not found* in
 models.dev: **Retry** looks it up again, or **Set up** tells HeartCode what it can do.
@@ -329,7 +350,9 @@ anything a browser can't reach.
 3. It can click anything on your screen. Switch it off in the list when you don't need it.
 
 For screenshots to be useful, one of your models must be able to see images. If #1 can't, it
-hands the looking to the first of your models that can.
+hands the looking to the first of your models that can. A long task keeps only its newest few screenshots in
+the conversation: an older one becomes a line saying where it's saved, and the model opens it again when it
+needs to.
 
 **Also useful:**
 1. **Notifications**: a sound and/or a desktop notification on this computer, or a Telegram message,

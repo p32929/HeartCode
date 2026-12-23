@@ -164,7 +164,7 @@ made, helpers' and side requests' too, except the wrap-up after the result (see 
 
 ## Continue the same conversation
 
-Every run is saved as a session in the project's `.heartcode/sessions/` (and logged, for the kinds of logs the user
+Every run is saved as a session in the project's `.heartcode/sessions/` (`<id>.json`, plain JSON; a long one's older parts gzipped beside it in `<id>.parts.gz/`, read back by HeartCode only) (and logged, for the kinds of logs the user
 switched on, or the ones `--logs` names), as when the user works in HeartCode; `--temp` keeps nothing. Pass the `session_id`
 from the last result:
 
@@ -206,7 +206,7 @@ Orchestrator events (`system` lines, in stream-json, besides the ones below):
 | `job_start` | `job` (number), `kind`, `size`, `role`, `model`, `why` (why that model), `task` | a job begins on its first model |
 | `job_step` | `job`, `role`, `model`, `tool`, `detail` | a step the worker took (read, edit, run…) |
 | `job_switch` | `job`, `role`, `from`, `to` (a model, or a list when two at once), `why`, `chose` | the job moved to another model |
-| `job_watch` | `job`, `note` | the watch on a worker (every 30 s): quiet too long (nudged, then stopped), a cheap model's "off track" (the same model when it's the only one), or the orchestrator's keep-going-or-stop when the worker looks stuck |
+| `job_watch` | `job`, `note` | the watch on a worker (every 30 s): quiet too long (nudged, then stopped), a cheap model's "off track" (asked each minute the worker has no new file change or working command to show; the same model when it's the only one), or the orchestrator's keep-going-or-stop when the worker looks stuck |
 | `job_end` | `job`, `ok`, `role`, `model`, `secs`, `steps`, `tokens`, `cost`, `files`; on failure `tries: [{ model, why }]` instead of `role` and `model` | the job is done, or every model failed it |
 
 `role` is `worker`, or `orchestrator` when the orchestrator did the job itself. The orchestrator's `agent` calls
@@ -434,6 +434,18 @@ empty folders the task made (a test script, a debug log). It runs after the answ
 `result` (or the printed answer) comes first, and `heart -p` exits once the wrap-up is done (a few
 seconds more). Its requests go to a cheap model of the user's list; in stream-json they come as `side_request` events,
 after the `result`, so the result's `usage` and `modelUsage` don't have them.
+
+No snapshots: the copy of the project HeartCode keeps before each message in the terminal (for its `/rewind`) is
+not made in a run by a program (`-p`, `--acp`), nor in a temp folder. The conversation is still saved in the
+project's `.heartcode/sessions`, so `--continue` and `--resume` work. Use your own version control to undo a run.
+
+One exception: a `-p` run in a temp folder (the system's, `/tmp`…) writes no session file: a one-off question asked
+from there has nothing to come back to. To keep such a run, name it (`--session-id <id>`), and go on with
+`--resume <id>` or `--continue`.
+
+Images in a long run: once a conversation holds more than 8 images (screenshots from MCP tools or the browser,
+pictures given with a message), all but the newest 4 are replaced by a line saying where each is saved; the model
+reads one again with `read_file`. Nothing is lost, and a request no longer carries every screenshot ever taken.
 
 No command blocks: `run_command` waits up to `wait` seconds (the model's choice, 30 if left out)
 and a command still running then carries on in the background; one meant to keep running (a dev

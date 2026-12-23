@@ -59,7 +59,7 @@ const run = (f, i) => new Promise((done) => {
   // no test ever sends a real signal from a model's command: HeartCode's kill, pkill and killall write what they'd stop here
   const rec = path.join(dir, 'kill-recorder')
   fs.writeFileSync(rec, `#!/bin/sh\necho "$@" >> '${path.join(dir, 'kills.txt')}'\n`, { mode: 0o755 })
-  const env = { ...process.env, HEART_KILL_BIN: rec, HEART_HOME: HOME, HOME: USER, USERPROFILE: USER, HEART_LOGS: path.join(dir, 'logs'), HEART_TEST_ROOT: dir, FORCE_COLOR: '0', HEART_NO_BROWSER: '1', HEART_NO_PRICES: '1', HEART_RETRY_SCALE: '0.02' }
+  const env = { ...process.env, HEART_KILL_BIN: rec, HEART_HOME: HOME, HOME: USER, USERPROFILE: USER, HEART_LOGS: path.join(dir, 'logs'), HEART_TEST_ROOT: dir, FORCE_COLOR: '0', HEART_NO_BROWSER: '1', HEART_NO_PRICES: '1', HEART_RETRY_SCALE: '0.02', HEART_SNAP_TEMP: '1', HEART_NO_TIDY: '1' } // HEART_SNAP_TEMP: the sandbox is in the temp folder, where nothing is snapshotted otherwise
   for (const k of ['HEART_LOG', 'HEART_LOG_DIR', 'HEART_BASE_URL', 'HEART_MODEL', 'HEART_API_KEY', 'OPENAI_API_KEY', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME']) delete env[k]
   const p = spawn(process.execPath, ['--test', '--test-timeout=120000', '--test-reporter=spec', ...(name ? [`--test-name-pattern=${name}`] : []), path.join(DIR, f)], { cwd: path.join(dir, 'projects'), env })
   let out = ''

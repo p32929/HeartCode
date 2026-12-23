@@ -12,7 +12,7 @@ import path from 'node:path'
 import { bestFirst, levelOf, categoryScore, freeOf, LEVELS, CATEGORY } from './rankings.js'
 import { c, modelName, diffLines, renderDiff } from './ui.js'
 import { record, failedTest, unreliable, byStrength } from './record.js'
-import { copyProject, listFilesAsync, failed, asPurpose, changesOf } from './tools.js'
+import { copyProject, listFilesAsync, failed, asPurpose, changesOf, readOnlyCommand } from './tools.js'
 import { resultBlock } from './result.js'
 import { progressOf } from './agent.js'
 import { prompt } from './prompts.js'
@@ -207,6 +207,15 @@ const note = (s, job, text) => {
   event(s, { subtype: 'job_watch', job: job.n, note: text })
 }
 
+// What a worker has to show for itself: the files it changed, and its commands that worked (not ones that only read:
+// ls, git status). More of them than at the last check is a sign of progress that needs no model's opinion.
+export function proofOf(h) {
+  const commands = new Map()
+  for (const m of h.messages ?? []) for (const t of m.tool_calls ?? []) if (t.function?.name === 'run_command') commands.set(t.id, /"command"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(t.function.arguments ?? '')?.[1] ?? '')
+  const worked = (h.messages ?? []).filter((m) => m.role === 'tool' && commands.has(m.tool_call_id) && /^exit code 0\b/.test(String(m.content)) && !readOnlyCommand(commands.get(m.tool_call_id))).length
+  return (h.changed?.size ?? 0) + worked
+}
+
 // One look of the watch (every 30 s): what's new since the last look; quiet too long: a nudge, then
 // stopped; every minute, with something new, a cheap model says whether it's on track
 async function look(s, job, m, w, own) {
@@ -227,6 +236,13 @@ async function look(s, job, m, w, own) {
     note(s, job, `${m.model} quiet for ${Math.round(WARN_MS / 60_000) || `${WARN_MS / 1000} s`}${WARN_MS >= 60_000 ? ' minutes' : ''}: nudged`)
   }
   if (w.busy || Date.now() - w.at < CHECK_MS || w.seen === w.checked) return
+  // it changed another file or ran another command that worked since the last check: that is getting somewhere, and
+  // no model is asked to say so (a request a minute for every job, however well it went). No such sign: asked, as before
+  const proof = proofOf(w.helper)
+  if (proof > (w.proof ?? 0)) {
+    ;[w.proof, w.at, w.checked] = [proof, Date.now(), w.seen]
+    return log('orchestrator', `job #${job.n}: ${m.model} is getting somewhere (files changed, commands that worked: ${proof}); not asked about`)
+  }
   // a cheap model (the best of the lowest level by score, Quick, that isn't this one; Unrated aside) reads what it did
   const lad = ladder(s.orchestrator.pool())
   const checker = SIZES.flatMap((l) => lad[l]).find((x) => key(x) !== key(m)) ?? m // no other model: the same one judges, in a fresh short request

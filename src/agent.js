@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { log } from './log.js'
 import { prompt, userInstructions } from './prompts.js'
-import { newChat } from './sessions.js'
+import { newChat, shelve } from './sessions.js'
+import { pointImages, imageBytes } from './images.js'
 import { skillFiles, readSkillFile } from './skills.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +15,7 @@ import { pageCheck } from './check.js'
 import { resultBlock, FIND, MAX_PUSHES } from './result.js'
 import { runGuided } from './guided.js'
 import { markUsed, removeResearch, findResearch } from './research.js'
-import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, listFilesAsync, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
+import { asPurpose, TOOL_DEFS, PLAN_HIDDEN, folderView, readOnlyCommand, extraTools, toolsFor, runTool, namedFiles, readFileTool, clip, allowed, loadMcpTools, saveOutput, outputsOf, runningCall, imageUrl, MAX_IMAGE, failed, refusal, runCommand, copyProject, listFilesAsync, sendTodos, stuckSaid, pagesOf, shrunkNote, checkCommands, resolveIn, ABILITIES, handoffAbilities } from './tools.js'
 import { serversNote, warmUp, lspLate } from './lsp.js'
 import { newlyEnded, jobLine } from './background.js'
 import { loadHooks, runHooks } from './hooks.js'
@@ -164,7 +165,7 @@ export class Session {
       }
       body = body.slice(0, body.length - tail.length)
     }
-    // a summary made ahead (prepareCompact, from 70% full) of the turns that are still the same: used, and what came
+    // a summary made ahead (prepareCompact, from 80% full) of the turns that are still the same: used, and what came
     // after it stays word for word; the compaction is then instant
     const pre = this.pre
     this.pre = null
@@ -200,7 +201,8 @@ export class Session {
     }
     if (!summary) summary = await this.summarizeParts(units, { signal, focus })
     const epoch = chat.epoch ?? 0
-    ;(chat.snapshots ??= [])[epoch] = { messages: chat.messages, history: [...chat.history] }
+    const was = { messages: chat.messages, history: [...chat.history] }
+    ;(chat.snapshots ??= [])[epoch] = this.isSub ? was : shelve(chat, was) // on disk at once, not held in memory for the rest of the session (a helper's chat isn't saved)
     chat.sentNotes = [] // the summary replaces the messages the notes came with
     chat.epoch = epoch + 1
     const recap = prompt('compact/summary', { summary, findings, requests: requestsOf(chat) })
@@ -219,7 +221,7 @@ export class Session {
     return summary
   }
 
-  // From 70% full: the summary of the conversation up to its last user message is made in the background, by a
+  // From 80% full: the summary of the conversation up to its last user message is made in the background, by a
   // cheap model, while the work goes on, so the compaction at 85% has it ready (compact uses it when those turns
   // are still the same). Once per compaction; one that fails or is too big for one request: compact does it then.
   prepareCompact() {
@@ -346,7 +348,16 @@ export class Session {
     }
     // both taken beside the first request, not in front of it (git runs in the background); a tool waits for the snapshot (tools.js)
     const stateBefore = this.isSub ? null : fileState(this.root).catch(() => null) // for the files summary under the answer
-    this.snapPending = this.isSub ? null : snapshot(this.root, chat.id, turn.id).then((c) => (turn.snap = c)) // the project as it is now, for /rewind (snapshots.js)
+    // the project as it is now, for /rewind (snapshots.js). Not a program's run (-p, ACP): it keeps its own history, and a snapshot per run piles up
+    let answered
+    const afterAnswer = new Promise((r) => (answered = r))
+    this.snapPending = this.isSub || ui.noUser ? null : snapshot(this.root, chat.id, turn.id, {
+      // a cheap model says what's worth keeping, the first time in a folder: another of your models beside this request;
+      // with no other model, this one after its answer (never a second request to the model that is answering)
+      ask: async (messages, need) => (choreModels(this, need).length < 2 && (await afterAnswer), chore(this, 'snapshots', messages, undefined, need)),
+      say: (m) => ui.step('snapshots', m, '', { note: true }),
+      hurry: new Promise((r) => (this.snapHurry = r)), // a tool about to run, the answer given: not held up by that decision
+    }).then((c) => (turn.snap = c))
     this.onTurn?.() // saved now: a message sent and not answered yet (quit, crash) can still be continued
     // a summary of the branch the user left (/tree) goes in before this message
     if (chat.branchNote && this.strat.actions !== 'tools') {
@@ -364,7 +375,7 @@ export class Session {
     if (!this.isSub) log('rotate', `this message starts on ${this.client.provider ?? ''} · ${this.client.model}${this.client.rotation ? ` (#${this.client.rotation.at + 1} of ${this.client.rotation.list.length})` : ''}`)
     log('task', `${text} (${this.strat.actions} mode, ${images.length} image(s))`)
     const native = this.strat.actions === 'tools'
-    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => (stopServer(this), closeBrowser(this))) // the browser a task opened (and the dev server it started for the look) is closed with it
+    const answer = await (native ? runNative(this, text, images, signal) : runGuided(this, text, images, signal)).finally(() => (stopServer(this), closeBrowser(this), this.snapHurry?.(), answered())) // the browser a task opened (and the dev server it started for the look) is closed with it
     if (!native && chat.messages?.length) chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer ?? '' }) // a model with tool calls later reads only chat.messages
     log('answer', answer) // the conversation's log
     log('task', `answered (${String(answer ?? '').length} characters)`)
@@ -759,6 +770,9 @@ export class Session {
     if (before) for (const d of (await foldersAsync(this.root, signal)) ?? []) if ((!before.has(d) || bornSince(path.join(this.root, d), at.dirsAt)) && isEmptyDir(path.join(this.root, d))) made.push(`${d}/`)
     const ran = at.ran ?? []
     if (!pages.length && !made.length && !ran.length) return
+    // only commands, and every one worked the first time (nothing read on the web, no new file, no trouble on the way):
+    // there's no page or file to judge and nothing that cost time to note, so no request is made for it
+    if (!pages.length && !made.length && !at.troubles?.length && !unsolved && ran.every((r) => r.ok !== false && !/\b(fail|error)/i.test(String(r.result)))) return log('wrapup', 'only commands that worked: nothing to keep or clean up')
     const commands = ran.map((r) => `- ${clip(r.command.replace(/\s+/g, ' '), 200)} → ${r.result}`).join('\n')
     const known = this.memory.relevant(`${task}\n${answer}\n${pages.map((p) => p.title).join('\n')}`, 12)
     const request = prompt('agent/wrapup-task', {
@@ -1385,7 +1399,7 @@ async function runNative(s, task, images, signal) {
       throw Object.assign(new Error(`stopped after ${s.maxTurns} steps (--max-turns)`), { maxTurns: true })
     }
     // after a failed compaction, the next try waits until the conversation has grown by 5% of the window
-    if (s.autoCompact && strat.context > 0 && used() >= strat.context * 0.7) s.prepareCompact?.() // the summary, ready before it's needed
+    if (s.autoCompact && strat.context > 0 && used() >= strat.context * 0.8) s.prepareCompact?.() // the summary, ready before it's needed
     if (nearlyFull() && dropStale(s)) log('compact', 'older copies of files read again shortened first')
     if (nearlyFull() && step !== s.compactedAt && !roomier()) {
       s.compactedAt = step
@@ -1878,7 +1892,7 @@ async function runNative(s, task, images, signal) {
       // every sizable result is saved as it comes (a web page already is, in research): later it can
       // become a pointer to its file in the conversation without anything being lost
       if (out.length > SAVE_AT && name !== 'read_file' && !s.chat.outputs?.[call.id]) {
-        const file = saveOutput(s.chat?.id, name, out)
+        const file = saveOutput(outputsOf(s), name, out)
         if (file) (s.chat.outputs ??= {})[call.id] = file
       }
       const msg = { role: 'tool', tool_call_id: call.id, content: fitResult(s, name, out, s.chat.outputs?.[call.id]) }
@@ -1898,6 +1912,7 @@ async function runNative(s, task, images, signal) {
     }
     if (s.userSaid.length) s.messages.push({ role: 'user', content: s.userSaid.splice(0).join('\n\n') }) // their own words, as they typed them
     trimOldResults(s)
+    trimOldImages(s)
     const ended = newlyEnded(s.root) // background commands that exited meanwhile: the model hears it now
     if (ended.length) {
       for (const j of ended) ui.step('background', `#${j.id} ${clip(j.command, 60)} exited with ${j.code}`, '', { note: true })
@@ -1915,7 +1930,7 @@ async function runNative(s, task, images, signal) {
     }
     // screenshots from MCP tools: tool results are text only, so images follow as a message
     if (s.pendingImages?.length) {
-      s.messages.push({ role: 'user', content: [{ type: 'text', text: prompt('agent/tool-images', { unseen: false, files: s.pendingImages.map((p) => p.file).join(', ') }) }, ...s.pendingImages.map(({ url }) => ({ type: 'image_url', image_url: { url } }))] })
+      s.messages.push({ role: 'user', content: [{ type: 'text', text: prompt('agent/tool-images', { unseen: false, files: s.pendingImages.map((p) => p.file).join(', ') }) }, ...s.pendingImages.map(({ url, file }) => ({ type: 'image_url', image_url: { url }, ...(path.isAbsolute(String(file)) && { file }) }))] }) // file: where it's saved (never sent: client.js fitFor), for the pointer it becomes later (trimOldImages)
       s.pendingImages = []
     }
   }
@@ -2885,7 +2900,7 @@ const shortened = new WeakSet() // kept outside the messages: providers reject u
 export function fitResult(s, name, out, file) {
   const max = Math.max(4000, Math.min(100_000, Math.floor((s.strat.context * 3.5 * 0.1) / (s.strat.ratio ?? 1))))
   if (out.length <= max) return out
-  file ??= saveOutput(s.chat?.id, name, out)
+  file ??= saveOutput(outputsOf(s), name, out)
   log('tool', `${name}: ${out.length} characters, ${max} shown${file ? `; all of it in ${file}` : ''}`)
   return `${out.slice(0, max)}\n…\n${prompt('agent/output-cut', { shown: max, total: out.length, file, call: '' })}`
 }
@@ -2926,12 +2941,32 @@ export function trimOldResults(s, keep = 4, most = 8) {
   for (const m of long.length > most ? [...new Set([...long.slice(0, -keep), ...old])] : old) {
     const call = callOf(s.messages, m.tool_call_id)
     const read = /^read_file /.test(call) ? call.slice('read_file '.length) : '' // a project file: read it again
-    const file = read || s.chat.outputs?.[m.tool_call_id] || saveOutput(s.chat?.id, 'older', m.content)
+    const file = read || s.chat.outputs?.[m.tool_call_id] || saveOutput(outputsOf(s), 'older', m.content)
     if (file && !read) (s.chat.outputs ??= {})[m.tool_call_id] = file
     m.content = `${prompt('agent/output-cut', { call, shown: Math.min(300, m.content.length), total: m.content.length, file })}\n${m.content.slice(0, 300)}\n…`
     shortened.add(m)
   }
   log('tool', `older tool output cut: ${long.length > most ? long.length - keep : old.length} results`)
+}
+
+// Images (screenshots a tool returned, pictures the user attached) are megabytes each and were sent again whole with
+// every request, for the rest of the conversation. Once there are more than `most`, all but the newest `keep` become
+// a line saying where the image is saved: the model looks at one again with read_file. All at once, as the old
+// results are (the provider's cache of the conversation's start is broken rarely). One with no file yet is saved first;
+// one that can't be saved stays as it is.
+export function trimOldImages(s, keep = 4, most = 8) {
+  const cut = pointImages(s.messages, {
+    keep,
+    most,
+    text: (file) => prompt('agent/image-cut', { file }),
+    fileOf: (p) => {
+      if (p.file && fs.existsSync(p.file)) return p.file
+      const got = imageBytes(p)
+      return got ? saveOutput(outputsOf(s), 'image', got.data, got.ext) : ''
+    },
+  })
+  if (cut) log('tool', `older images taken out of the conversation: ${cut} (each is in its file)`)
+  return cut
 }
 
 // A file read again: the older copy in the conversation becomes a one-line note, later. Changing a

@@ -5,7 +5,7 @@
 // own (gofmt, rustfmt, dart format, zig fmt) when they're installed.
 // ~/.heart/format.json or .heartcode/format.json (wins) change it, by file pattern:
 //   { "*.py": "black -q $FILE", "*.md": false }   (false: never for those files)
-// The settings page (General → Features) turns it all off.
+// The settings page (Behavior) turns it all off.
 import fs from 'node:fs'
 import path from 'node:path'
 import { HOME, readJson } from './config.js'

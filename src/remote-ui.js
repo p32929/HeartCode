@@ -319,11 +319,20 @@ export class RemoteUI {
     this.syncSoon.unref?.()
   }
   // kept fresh while anything can change (the request's time, tokens, background jobs): a few times a second
+  // A tab with nothing going on (no task, no helper or job, no background command: this.quiet, app.js) has nothing
+  // that changes by itself: looked at every few seconds only (whatever does change it is sent, and sync runs then)
   watch() {
-    this.ticker ??= setInterval(() => this.sync(), 300)
+    let last = 0
+    this.ticker ??= setInterval(() => {
+      if (this.quiet?.() && Date.now() - last < QUIET_MS) return
+      last = Date.now()
+      this.sync()
+    }, 300)
     this.ticker.unref()
   }
 }
+
+const QUIET_MS = 5000
 
 // The tabs as the engine sees them: the real ones (src/tabs.js) are the main thread's. list and at follow
 // what the main thread says; add() and show() ask it; each tab carries its App once the engine opens it.

@@ -6,10 +6,12 @@ import { Worker } from 'node:worker_threads'
 const WORKER = new URL('./worker.js', import.meta.url)
 const stopped = () => Object.assign(new Error('stopped'), { name: 'AbortError' })
 
-export function work(job, args, { signal } = {}) {
+// unref: the program doesn't stay open for it (the background cleanup)
+export function work(job, args, { signal, unref = false } = {}) {
   if (signal?.aborted) return Promise.reject(stopped())
   return new Promise((resolve, reject) => {
     const w = new Worker(WORKER, { workerData: { job, args }, execArgv: [] }) // none of the main's flags (--input-type, --eval: a worker can't start with them)
+    if (unref) w.unref()
     let done = false
     const finish = (fn, v) => {
       if (done) return

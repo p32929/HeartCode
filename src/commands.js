@@ -187,7 +187,7 @@ export function keysHelp(keys = {}, mouse = false, voice = false) {
     [mouse ? 'Drag' : '', 'select and copy: the conversation, a dialog, the folder, the input, the status bar'],
     [mouse ? 'Double-click' : '', 'copy the word under it (an address, a path, a model)'],
     [mouse ? (process.platform === 'darwin' ? 'Option+drag' : 'Shift+drag') : '', "the terminal's own selection, past HeartCode's"],
-    [mouse ? '' : 'Mouse', 'the terminal\'s own: select and copy as usual (switch "HeartCode takes the mouse" on in /settings → General for the wheel to scroll only the conversation)'],
+    [mouse ? '' : 'Mouse', 'the terminal\'s own: select and copy as usual (switch "HeartCode takes the mouse" on in /settings → Appearance for the wheel to scroll only the conversation)'],
   ].filter(([k]) => k)
   return rows
 }

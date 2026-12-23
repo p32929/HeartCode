@@ -17,6 +17,7 @@ import { statusLine } from './statusbar.js'
 import { RIGHT_AWAY, ARGS, isCommandLine, NEWLINE_KEY } from './commands.js'
 import { readJson, CONFIG_FILE, VERSION, AUTO_MODEL, isAuto } from './config.js'
 import { log } from './log.js'
+import { readPart } from './parts.js'
 import { ignoreSignal } from './guard.js'
 
 const ENGINE = new URL('./engine.js', import.meta.url)
@@ -342,7 +343,10 @@ export class Host {
           size: lazy.size,
           ph: lazy.ph,
           load: (n) => {
-            const got = readJson(path.join(lazy.dir, `${lazy.hashes[n]}.json`), []).slice(0, lazy.size)
+            let got = []
+            try {
+              got = readPart(lazy.dir, lazy.hashes[n], []).slice(0, lazy.size) // plain or compressed (parts.js)
+            } catch {}
             while (got.length < lazy.size) got.push('')
             return got
           },

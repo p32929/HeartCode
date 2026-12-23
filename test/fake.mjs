@@ -9,7 +9,8 @@
 //                                    {model, replies:[…]} (only that model; its own replies come first)
 //   POST /__down {model, status}     a model that always fails with that status (500, 429…); null clears
 //   POST /__models [names]           the models it knows
-//   GET  /__requests[?model=x]       every request received: [{n, model, stream, last, body, …}]
+//   GET  /__requests[?model=x]       every request received: [{n, model, stream, last, body, …}] (but HeartCode's own
+//                                    question about a folder's snapshots, asked beside or after a message: ?side=1 for those)
 //   POST /__reset                    scripts, down models and the request list cleared
 //
 // A reply (any mix): {text} {think} {tool, args} {tools:[{tool,args}…]} (parallel calls) {raw} (the tool's
@@ -39,8 +40,11 @@ export async function start({ port = 0, models = MODELS } = {}) {
 
   // the first scripted reply that fits this request (the model's own first, then the shared ones)
   const take = (model, last, all) => {
+    // HeartCode's own question about a folder's snapshots (asked beside a message's first request) takes only a reply
+    // scripted for it ({match: 'HeartCode copies'}), never one of the task's: unscripted, it gets "OK" (no decision)
+    const side = /^HeartCode copies a folder's files/.test(last)
     for (const q of [queue(model), queue('*')]) {
-      const i = q.findIndex((r) => (!r.match || new RegExp(r.match, 'i').test(last)) && (!r.in || new RegExp(r.in, 'i').test(all)))
+      const i = q.findIndex((r) => (!side || r.match) && (!r.match || new RegExp(r.match, 'i').test(last)) && (!r.in || new RegExp(r.in, 'i').test(all)))
       if (i >= 0) return q.splice(i, 1)[0]
     }
     return { text: 'OK' }
@@ -66,7 +70,7 @@ export async function start({ port = 0, models = MODELS } = {}) {
       const m = body.messages?.at(-1)
       return m ? textOf(m.content) : ''
     })()
-    const entry = { n: log.length + 1, path: req.url, model, stream: Boolean(body.stream), last, body, at: Date.now() } // at/end: when it came and when it was answered (overlapping = at the same time)
+    const entry = { n: log.length + 1, path: req.url, model, stream: Boolean(body.stream), last, body, at: Date.now(), side: /^HeartCode copies a folder's files/.test(last) } // at/end: when it came and when it was answered (overlapping = at the same time)
     log.push(entry)
     res.on('close', () => (entry.end = Date.now()))
     const fail = (status, text, headers = {}) => {
@@ -140,7 +144,7 @@ export async function start({ port = 0, models = MODELS } = {}) {
     }
     if (p === '/__down') return body.status ? (down.set(body.model, body.status), json({ ok: true })) : (down.delete(body.model), json({ ok: true }))
     if (p === '/__models') return (known = Array.isArray(body) ? body : models), json({ ok: true })
-    if (p === '/__requests') return json(url.searchParams.get('model') ? log.filter((x) => x.model === url.searchParams.get('model')) : log)
+    if (p === '/__requests') return json(log.filter((x) => Boolean(x.side) === Boolean(url.searchParams.get('side')) && (!url.searchParams.get('model') || x.model === url.searchParams.get('model'))))
     if (p === '/__reset') return (queues = new Map()), (down = new Map()), (log = []), (prompt = new Map()), json({ ok: true })
     json({ error: { message: `no ${req.method} ${p}` } }, 404)
   })
@@ -155,6 +159,7 @@ export async function start({ port = 0, models = MODELS } = {}) {
     down: (model, status = 500) => api('/__down', { model, status }),
     up: (model) => api('/__down', { model, status: 0 }),
     requests: (model) => api(`/__requests${model ? `?model=${encodeURIComponent(model)}` : ''}`),
+    sideRequests: () => api('/__requests?side=1'),
     reset: () => api('/__reset', {}),
     close: () => new Promise((r) => (server.closeAllConnections?.(), server.close(r))),
     unref: () => server.unref(),

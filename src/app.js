@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import path from 'node:path'
 import { Client, limitSaid, estMessages, estLater, failReason } from './client.js'
-import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit } from './config.js'
-import { loadProfile, strategy, describe, profilePath, profileFrom } from './probe.js'
+import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit, stampOf, settingsStamp, UNWALKED } from './config.js'
+import { loadProfile, strategy, describe, profilePath, profileFrom, holdsNothing } from './probe.js'
 import { learnFromUsage, LIMIT_MS, RATE_CAP_MS } from './context.js'
 import { loadRankings, scoreOf, refreshInBackground, bestFirst } from './rankings.js'
 import { byRecord, useRecords, failedTest } from './record.js'
@@ -22,9 +22,11 @@ import { alert, playSound } from './alert.js'
 import { watchRunning } from './guard.js'
 import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from './prompts.js'
-import { restore as restoreSnapshot } from './snapshots.js'
+import { restore as restoreSnapshot, snapshotOf, adopt, keepInSnapshots, startCleaning, tidyOnce } from './snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from './permissions.js'
-import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat, lazyOfLog } from './sessions.js'
+import { newChat, saveChat, listChats, loadChat, chatInfo, restoreFiles, ago, forkChat, exportChat, lazyOfLog, neverSaved } from './sessions.js'
+import { isTemp } from './snapstore.js'
+import { stopServers } from './lsp.js'
 import { loadPrices, priceOf, addUsage, money, limitsOf } from './usage.js'
 import { Mcp, mcpAuth, loadServers } from './mcp.js'
 import { forget } from './oauth.js'
@@ -69,12 +71,17 @@ function ownGuide(app) {
     rows(keysHelp(app.ui.keys ?? {}, app.cfg?.mouse !== false, Boolean(app.ui.voiceReady?.()))),
     '## The settings page (/settings, or heart settings)',
     rows([
-      ['Models → List', 'the models in order (#1 first), Test all (a short message to each, many at once; tool calls and images checked too; a failed test counts 12 hours and that model is skipped), Set up… (several at once: helper, jobs, tools, thinking, images, streaming, context), helpers and their jobs'],
-      ['Models → Providers', 'add a provider (its URL and key), switch one off, tick providers and Load models to fetch their model lists, Add CLIs'],
-      ['General', 'the settings above, the time limits, the status bar'],
-      ['Notifications', 'a sound, a desktop notification, Telegram'],
-      ['Skills, MCP servers, System prompt', 'add and edit them'],
-      ['Advanced', 'logs, files, Import & export (to another device: providers, the list, tests, what was learned about each model, track records, model lists; API keys only when ticked)'],
+      ['Providers', 'add a provider (its URL and key), switch one off, load its model list and tick models, add coding CLIs'],
+      ['Models', 'your models in order (#1 first); Set up… (several at once: helper, jobs, tools, thinking, images, streaming, context)'],
+      ['Tests', 'Test all: a short message and a tool call to each model (images too, when it sees them); one that fails moves later in the list'],
+      ['When a model fails', 'what happens when the answering model errors, is too slow or rate-limited; the time limits, thinking effort and context window every model gets'],
+      ['Mode & workers', 'the mode and which models do which jobs, for every project (one project: /mode, /select_model, /workers)'],
+      ['Permissions', 'what HeartCode may do without asking'],
+      ['Behavior', 'compacting, formatting after edits, language server checks, updates'],
+      ['System prompt', 'read and change every text HeartCode sends the model'],
+      ['Web search & browser, MCP servers, Skills', 'add and set them up'],
+      ['Appearance, Status bar, Notifications, Voice input', 'terminal colors, the thinking shown, the mouse, the design theme; the status bar items; a sound, a desktop notification, Telegram; dictation'],
+      ['Logs, Import & export, Disk use, Settings files', 'what is logged; your setup to another device (API keys only when ticked); what HeartCode keeps on disk and deleting it; the other settings as files'],
     ]),
     '## Without the screen (scripts, other agents)',
     plain(HELP).trim(),
@@ -277,6 +284,7 @@ class App {
       ...Object.entries(SETTING_INFO).map(([k, [takes, what]]) => `${k}: ${now(k)} — ${what} (${takes})`),
       `model: ${this.inUse() ? `${this.inUse().provider} ${this.inUse().model}` : '(none)'} — the model this session uses (provider/model, or a model of the current provider)`,
       `providers: ${Object.keys(cfg.providers).join(', ') || '(none)'}`,
+      `snapshot_keep: ${keepInSnapshots(this.root)} — paths in this folder always kept in its /rewind snapshots, also ones HeartCode's model left out (comma-separated, relative to the folder; "all": the whole folder, also when it was found not worth saving; "none": nothing; this folder only)`,
       'Everything else (providers, keys, the model list and order, helpers, MCP servers, hooks, the status bar, logs, Telegram, notifications): /settings in the browser.',
     ].join('\n')
   }
@@ -409,6 +417,9 @@ class App {
         cfg[name === 'director' ? 'director' : 'autoCompact'] = bool
         if (name === 'auto_compact' && this.s) this.s.autoCompact = bool
         return save(`${name}: ${bool ? 'on' : 'off'}${name === 'director' ? ' (from the next message)' : ''}`)
+      case 'snapshot_keep':
+      case 'snapshotKeep':
+        return (log('director', `setting ${name} = ${v}`), keepInSnapshots(this.root, v || 'none'))
       case 'model': {
         const { provider: p, model: m } = parseModel(v, cfg.providers, cfg.provider)
         if (!cfg.providers[p] || !m) return `error: give provider/model or a model of the current provider; providers: ${Object.keys(cfg.providers).join(', ')}`
@@ -539,6 +550,7 @@ class App {
     const save = () => {
       const file = profilePath(client)
       const disk = readJson(file, null)
+      if (!disk && holdsNothing(profile)) return apply() // nothing learned or set yet: no file for it (probe.js)
       if (disk?.model === profile.model) {
         const out = { ...disk, quirks: { ...disk.quirks, ...profile.quirks } }
         for (const k of LEARNED) k in profile ? (out[k] = profile[k]) : delete out[k]
@@ -689,18 +701,19 @@ class App {
     const i = pickTurn.i
     const turn = chat.turns[i]
     const changed = Object.keys(chat.turns.slice(i).reduce((all, x) => Object.assign(all, x.files), {}))
-    const code = changed.length > 0 || Boolean(turn.snap) // the files HeartCode changed, or (a snapshot) every file, shell commands' changes too
+    const snapAt = await snapshotOf(this.root, chat.id, turn) // as it is in the store now ('' when it isn't there any more)
+    const code = changed.length > 0 || Boolean(snapAt) // the files HeartCode changed, or (a snapshot) every file, shell commands' changes too
     const options = [
       ...(code ? [{ label: 'Restore conversation and code', conversation: true, code: true }] : []),
       { label: 'Restore conversation', desc: code ? 'keep the files as they are now' : '', conversation: true },
-      ...(code ? [{ label: 'Restore code', desc: turn.snap ? 'every file as it was then (also what commands changed); keep the conversation' : `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
+      ...(code ? [{ label: 'Restore code', desc: snapAt ? 'every file as it was then (also what commands changed); keep the conversation' : `put back ${changed.join(', ')}; keep the conversation`, code: true }] : []),
       { label: 'Cancel' },
     ]
     const how = await ui.pick('Restore what?', options)
     if (!how || (!how.conversation && !how.code)) return
     if (how.code && !how.conversation) {
       const files = restoreFiles(chat, i)
-      const snap = turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      const snap = snapAt ? await restoreSnapshot(this.root, snapAt) : null // the rest: shell commands' changes
       for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       for (const t of chat.turns.slice(i)) t.files = {}
@@ -712,7 +725,7 @@ class App {
       // so the move puts the files back (not restoreFiles before it)
       chat.log = ui.log // (not read in whole: the cut reads only the part it ends in)
       const { files } = move(chat, null, i, { code: Boolean(how.code) })
-      const snap = how.code && turn.snap ? await restoreSnapshot(this.root, turn.snap) : null // the rest: shell commands' changes
+      const snap = how.code && snapAt ? await restoreSnapshot(this.root, snapAt) : null // the rest: shell commands' changes
       for (const f of [...(snap?.restored ?? []), ...(snap?.removed ?? [])]) if (!files.includes(f)) files.push(f)
       log('rewind', `files restored to before "${turn.task}":`, files)
       ui.setLog(chat.log, lazyOfLog(chat.log))
@@ -1547,20 +1560,14 @@ const LEARNED = ['inputLimit', 'inputLimitAt', 'cutAt', 'tokenRatio', 'largestAc
 let syncSettings = () => {}
 const WATCHED = { 'mcp.json': 'mcp', 'hooks.json': 'hooks', 'keybindings.json': 'keys', 'theme.json': 'theme', models: 'profile', prompts: 'prompts', 'HEARTCODE.md': 'prompts', skills: 'skill' }
 const seenStamp = {}
-const stampOf = (p) => {
-  try {
-    const st = fs.statSync(p)
-    if (!st.isDirectory()) return `${st.mtimeMs}:${st.size}`
-    return fs.readdirSync(p, { recursive: true }).sort().map((f) => `${f}=${stampOf(path.join(p, f))}`).join('|')
-  } catch {
-    return ''
-  }
-}
+const touched = {} // name → the watcher saw a change in it
+let ownProfileAt = 0 // when this run last wrote a profile itself
 function settingsSeen(what) {
-  for (const [name, w] of Object.entries(WATCHED)) if (w === what || (what === 'setting:theme' && w === 'theme')) seenStamp[name] = stampOf(path.join(HOME, name))
+  if (what === 'profile') ownProfileAt = Date.now()
+  for (const [name, w] of Object.entries(WATCHED)) if (w === what || (what === 'setting:theme' && w === 'theme')) (seenStamp[name] = settingsStamp(name)), (touched[name] = false)
 }
 function watchSettings(apps, cfg) {
-  for (const name of Object.keys(WATCHED)) seenStamp[name] = stampOf(path.join(HOME, name))
+  for (const name of Object.keys(WATCHED)) seenStamp[name] = settingsStamp(name)
   const configChanged = () => {
     const whats = new Set(takeIn(cfg).map(whatOf))
     for (const what of whats) applySettings(apps(), cfg, what)
@@ -1572,9 +1579,10 @@ function watchSettings(apps, cfg) {
     timer = null
     configChanged()
     for (const [name, what] of Object.entries(WATCHED)) {
-      const now = stampOf(path.join(HOME, name))
-      if (now === seenStamp[name]) continue
+      const now = settingsStamp(name)
+      if (now === seenStamp[name] && !touched[name]) continue
       seenStamp[name] = now
+      touched[name] = false
       log('settings', `taken in: ${name} changed`)
       applySettings(apps(), cfg, what)
     }
@@ -1584,6 +1592,10 @@ function watchSettings(apps, cfg) {
     const watcher = fs.watch(HOME, { recursive: true }, (_, file) => {
       const top = String(file ?? '').split(path.sep)[0]
       if (top !== 'config.json' && !WATCHED[top]) return // sessions, logs…: not settings
+      if (UNWALKED.has(top)) {
+        if (Date.now() - ownProfileAt < 1000) return // this run's own write
+        touched[top] = true
+      }
       clearTimeout(timer)
       timer = setTimeout(check, 150) // a file written in parts, several files at once: one look
     })
@@ -1636,17 +1648,17 @@ function leaveTabWorktree(app) {
 // find out); a model it doesn't know: plain assumptions, until you set it up on the settings page.
 async function getProfile(client, ui, quiet = false) {
   let p = loadProfile(client)
+  const saved = Boolean(p)
   if (!p) {
     await loadPrices()
-    p = profileFrom(client, limitsOf(client.provider, client.baseUrl, client.model))
-    writeJson(profilePath(client), p)
+    p = profileFrom(client, limitsOf(client.provider, client.baseUrl, client.model)) // not written: it holds nothing models.dev doesn't say (probe.js holdsNothing)
   }
   // one models.dev didn't know when it was saved: looked up again (it may have been added, or the list
   // couldn't be had then)
-  if (p.source === 'assumed') {
+  if (saved && p.source === 'assumed') {
     await loadPrices()
     const known = limitsOf(client.provider, client.baseUrl, client.model)
-    if (known) writeJson(profilePath(client), (p = { ...p, known, source: 'models.dev' }))
+    if (known) (p = { ...p, known, source: 'models.dev' }), holdsNothing(p) || writeJson(profilePath(client), p)
   }
   if (p.source === 'assumed' && !quiet) ui.warn(`${client.model} isn't in models.dev: assuming it calls tools and streams, with a ~128k window. Set what it can do on /settings`)
   return p
@@ -1787,6 +1799,7 @@ async function slash(app, line, working = false) {
       const was = app.chat.id
       app.chat.log = await ui.fullLog()
       app.setChat(forkChat(app.chat))
+      adopt(app.root, was, app.chat.id) // its snapshots are the copy's too (they stay when the first session goes)
       app.save()
       return ui.print(c.dim(`forked: now in "${app.chat.name}"; the original (${was}) stays in /resume`))
     }
@@ -2159,6 +2172,40 @@ async function runTask(app, task, ctl) {
   return true
 }
 
+// A newer HeartCode: asked of npm in the background at the start and every hour after (one left open for days still
+// hears of it), said once per version and kept in the status bar; and one installed while this one runs (npm install -g
+// in another window: it still runs the old code), looked for every minute. Once for the whole of HeartCode, whatever
+// the number of tabs: each tab asked npm and read package.json for itself before. A tab opened later is told what's known.
+const updates = { started: false, update: null, installed: null }
+function watchUpdates(app, cfg) {
+  if (updates.update) app.update = updates.update
+  if (updates.installed) app.installed = updates.installed
+  if (updates.started) return
+  updates.started = true
+  const apps = () => (tabsRef ? tabsRef.list.map((t) => t.app).filter(Boolean) : [app])
+  const say = (text, ms) => {
+    ;(screenNow() ?? app.ui).notice(text, ms)
+    for (const a of apps()) a.ui.render?.()
+  }
+  const askNpm = () =>
+    checkUpdate()
+      .then((u) => {
+        if (!u?.newer || updates.update?.latest === u.latest) return
+        updates.update = u
+        for (const a of apps()) a.update = u
+        say(`HeartCode ${u.latest} is out (this is ${u.current}) · /update`, 10000) // and in the status bar
+      })
+      .catch(() => {})
+  if (cfg.updateCheck !== false) askNpm(), setInterval(askNpm, 3600_000).unref()
+  setInterval(() => {
+    const v = installedVersion()
+    if (!v || !newer(v, VERSION) || updates.installed === v) return
+    updates.installed = v
+    for (const a of apps()) a.installed = v
+    say(`HeartCode ${v} is installed, but this one still runs ${VERSION} · /update restarts into it`, 30000)
+  }, 60_000).unref()
+}
+
 async function repl(app, f = {}) {
   const { ui, cfg } = app
   ui.fullscreen({ mouse: cfg.mouse !== false }) // HeartCode's wheel and selection ("mouse": false: the terminal's own: then its wheel scrolls the whole screen)
@@ -2220,6 +2267,7 @@ async function repl(app, f = {}) {
       ctl?.abort()
       ui.cancelAsk()
       app.mcp?.dispose?.() // its servers stop now, and their exit hook goes
+      if (!app.tabs?.list.some((t) => t.app && t.app !== app && t.app.root === app.root)) stopServers(app.root) // the last tab on this project: its language servers too
       ui.close()
     } finally {
       closing = false
@@ -2282,26 +2330,9 @@ async function repl(app, f = {}) {
   if (app.orchestrating() && cfg.orchestrators?.length) ui.notice(`This folder's orchestrator: ${cfg.orchestrators.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the best of yours`, 10000)
   else if (!app.orchestrating() && app.folderModels && cfg.session?.length) ui.notice(`This folder uses ${cfg.session.map((t) => t.model).join(', ')} (picked earlier) · /select_model auto for the whole list again`, 10000) // not a message
   app.tabs?.onChange?.() // the conversation it opened with
-  // a newer HeartCode: asked of npm in the background at every start and every hour after (one left
-  // open for days still hears of it), said once per version and kept in the status bar
-  const askNpm = () =>
-    checkUpdate()
-      .then((u) => {
-        if (!u?.newer || app.update?.latest === u.latest) return
-        app.update = u
-        ui.notice(`HeartCode ${u.latest} is out (this is ${u.current}) · /update`, 10000) // and in the status bar
-        ui.render?.()
-      })
-      .catch(() => {})
-  if (cfg.updateCheck !== false) askNpm(), setInterval(askNpm, 3600_000).unref()
-  // updated while this one runs (npm install -g in another window): it still runs the old code, so say so
-  setInterval(() => {
-    const v = installedVersion()
-    if (!v || !newer(v, VERSION) || app.installed === v) return
-    app.installed = v
-    ui.notice(`HeartCode ${v} is installed, but this one still runs ${VERSION} · /update restarts into it`, 30000)
-    ui.render?.()
-  }, 60_000).unref()
+  watchUpdates(app, cfg) // a newer HeartCode (npm, and what's installed here): looked for once, for every tab
+  if (!ui.noUser) startCleaning((text) => ui.notice(text, 15000)) // HeartCode's own snapshots and saved outputs kept small: a pass now and every few hours, in a worker
+  if (!ui.noUser) tidyOnce((text) => (screenNow() ?? ui).notice(text, 15000)) // what older versions left behind: once after an update, in a worker; said once when it was worth a line
   // this folder's own setup (a cloned repo's hooks and MCP servers run commands): used once you say so
   if (!trusted(app.root) && ui.permission === 'all') trust(app.root), reloadPrompts() // runs everything: used without asking
   else if (!trusted(app.root)) {
@@ -2456,10 +2487,12 @@ export async function main() {
     }
     watchSettings(() => apps, cfg) // the settings page's changes, into every editor session
     trustAll.on = true // an editor: its own workspace trust decides
+    tidyOnce() // (as a program's run: nothing said)
     exit(await runAcp({ makeApp, workflow: Boolean(f.workflow), version: VERSION, permission: f['permission-mode'] ? PERMISSION_MODES[f['permission-mode']] : (cfg.permissions ?? 'ask') }))
     return
   }
   const headless = f.print || f['output-format'] || f['input-format'] === 'stream-json'
+  if (headless) tidyOnce() // a program's runs too (one that only ever runs -p gets no other cleanup): in a worker, beside the answer, nothing said
   if (headless) trustAll.on = true // -p: the folder's own setup is used, as it is (whoever runs it chose the folder)
   if (f['max-retries'] !== undefined || headless) cfg.maxRetries = Number(f['max-retries'] ?? 10) // nobody is there to press Esc
   if (f['max-turns']) cfg.maxTurns = Number(f['max-turns'])
@@ -2478,6 +2511,7 @@ export async function main() {
     if (ui instanceof RemoteUI) {
       ui.voiceConfig = () => ({ voice: cfg.voice, providers: cfg.providers })
       ui.state = () => app.uiState() // what the screen draws from (status bar, header, plan…), pushed as it changes
+      ui.quiet = () => !ui.busySince && !app.working && !ui.helpers.size && !ui.jobs.size && !app.s?.client.inFlight && !app.s?.wrapping && !runningJobs(app.root).length // nothing that changes by itself (remote-ui.js watch)
       ui.watch()
       // what the screen asks beside the keys: a preference changed (Shift+Tab, Alt+H, Alt+M), a list for its menu
       Object.assign(ui.onMessage, {
@@ -2561,6 +2595,9 @@ export async function main() {
   const chat = f['resume-id'] ? loadChat(f['resume-id'], app.root) : f.continue && headless ? loadChat(listChats(app.root)[0]?.id, app.root) : f['session-id'] ? (loadChat(f['session-id'], app.root) ?? { ...newChat(app.root), id: f['session-id'] }) : null
   if (f['resume-id'] && !chat) throw new Error(`no session ${f['resume-id']}`)
   if (chat && (headless || !f['resume-id'])) app.setChat(chat) // interactive: resumed below, with its transcript
+  // a program's one-off run in a temp folder (a side question asked with -p from the system's temp folder): no session
+  // file, nobody comes back to it. One it names (--session-id) or goes on with (--resume, --continue) is kept
+  if (headless && !chat && !f['session-id'] && !f.continue && isTemp(root)) neverSaved(app.chat)
   if (headless || positionals.length) watchSettings(() => [app], cfg) // an app's run takes the settings page's changes too
   if (headless) {
     app.allowTools = [...(f.allowedTools ?? []), ...(f['allowed-tools'] ?? [])]

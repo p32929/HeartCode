@@ -2,6 +2,212 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.282 (2026-12-23)
+
+A session's parts are kept gzipped, and what is already on disk is converted on update, with nothing lost.
+On a copy of real sessions: the parts of one long session 728 MB → 151 MB; converting them took 15 s; every
+session loaded identically before and after (every message, every screen line, every old conversation and
+branch, opened whole and lazily).
+
+How it is kept:
+- **`<id>.parts.gz/<hash>.json.gz`** holds each part (the conversation's older messages, the screen's older
+  lines, the conversations from before each compaction, the branches, the files' earlier versions), gzip level 6,
+  with node's own zlib. The name is still the hash of the part's JSON text, so a part is still written once.
+  The session's own file `<id>.json` stays plain JSON.
+- **A save never waits for a compression.** It writes a new part plain, as before; a worker gzips it right
+  after. A save of a real 43 MB session: 4 to 5 ms before, 4 to 5 ms now. A `-p` run waits for the worker after
+  its result is out.
+- **Read either way, for good.** Every reader goes through one helper (resume, the screen's older lines,
+  /rewind, /tree, /fork, /export, the cleanup): a plain part, a compressed one, or one the cleanup moved.
+- **An older HeartCode running beside this one can't lose anything.** It only knows `<id>.parts/*.json` and, at
+  every save, deletes what is in that folder and its session doesn't name. So the compressed parts are in a
+  folder it never looks in; each part's old name stays in `<id>.parts` as a small marker that isn't JSON (the
+  old version then neither writes an empty part in its place nor forgets it, and reading it fails loudly); and a
+  session with parts names one marker that an older version reads when opening it, so it says it can't open the
+  session rather than open it without its parts and save that. A session with no parts is as readable to older
+  versions as ever.
+
+The conversion (the cleanup after an update, in a worker, in `-p` runs too, never in the way of the start):
+- **Safe order, part by part**: the gzip is written to a temp file, put on the disk (fsync), renamed in; read
+  back, decompressed and compared with the plain part (sha256 of all of it); only then is the plain part given
+  up. A `.gz` that is damaged or isn't that text is written again, never trusted.
+- **Stopped anywhere, everything is readable** (the plain part is read while it is there), and the next start
+  goes on. Running it twice changes nothing.
+- **A session written to in the last hour is in use**: left, and done at the next start.
+- **From any older version**: every step runs, in order (0.1.276 straight to this one included).
+- **Sessions are found in every folder HeartCode knows** (the folders it was opened in, the ones it has
+  snapshots of), not only the index of sessions, which is younger than most sessions. The first cleanup
+  (0.1.280) went by the index alone and missed them; it runs once more over the rest.
+- The notice ("HeartCode cleaned up … of old data") counts what the compression saved.
+
+The first cleanup's steps, held to the same bar (write the new thing whole, check it, only then let go of the
+old; safe to stop; safe to repeat):
+- **A session file that can't be opened is no longer deleted** (0.1.280 deleted one untouched for a week). It is
+  counted and left: nothing that might one day be read is removed.
+- **A part the cleanup rewrote**: its new part is read back and checked, and compressed, before the session's
+  file names it; the old name then leads to it, and a save that still names the old one keeps the new one (a
+  HeartCode that had the session open could, at its next save, have deleted the new part).
+- **Deleting a one-off run** removes its parts and outputs first and its file last, so a stop half way is
+  picked up again; parts left by a run whose file is gone are removed.
+- **config.json and sessions.json** are written whole (a temp file, renamed) and only if nobody wrote them since
+  they were read; a session whose index line went puts it back at its next save.
+
+Still as it was: a session file bigger than a string can be (one here is 581 MB, a branch's screen full of
+binary output) can't be opened or converted; it is left where it is.
+
+## 0.1.281 (2026-12-23)
+
+The settings page: one page per feature. Before, a sidebar item could hold several pages stacked
+("Import, export & files", "Tools", "Look & notifications", "Behavior & prompt").
+- The sidebar has 19 items under five headings: Models, How it works, Tools, Look, Your data.
+- Each item opens one page: Web search & browser, MCP servers, Skills, Behavior, System prompt, Appearance, Status
+  bar, Notifications, Voice input, Logs, Import & export, Disk use, Settings files…
+- Old addresses (#tools, #look, #logs, #data) still open the matching page.
+- The guide the model reads about the settings page names the new pages (it still named the old "General" and
+  "Advanced" pages), and the mouse hint points to Appearance.
+
+## 0.1.280 (2026-12-23)
+
+A cleanup, once, of what older versions left behind. 0.1.279 stopped making it; this removes what is already
+there. It runs at the first start after the update, in a worker beside whatever you do: the start and a `-p`
+answer never wait for it. In a session with a person and in a program's run alike (one that only ever runs
+`heartcode -p` gets no other cleanup). One HeartCode at a time (a lock); a run killed half way is done again at
+the next start, and every step is safe to repeat. On a copy of real data: 1.51 GB before, 0.38 GB after, in 6 s.
+- **Session files of `-p` runs in temp folders go**, with their parts and saved outputs: the one-off runs only
+  (an id HeartCode made, one message at most, no screen, never named, rewound or gone on with), and none from
+  the last hour. meta.json and numbers.json beside them follow, and sessions.json loses the entries whose file
+  is gone. Sessions in a project's own folder are never deleted here.
+- **A session file nothing can open** (bigger than a string can be, or not JSON) that wasn't touched for a week
+  goes: it was never listed. One such file here was 581 MB.
+- **Screenshots stored inside old sessions become pointers**, as in a running session since 0.1.279: but only
+  when the very same image is still a file on disk (compared byte for byte); the newest 4 stay; one whose file
+  is gone stays in the session. The old conversations kept for /rewind and the branches kept for /tree are gone
+  through too, and a branch saved before the screen's log went in parts gets it in parts, shared with the other
+  branches (one session with 12 branches: 728 MB to 328 MB). The session's file is written whole (a temp file,
+  renamed) and only if nothing wrote to it meanwhile; a HeartCode that still has the session open finds every
+  part by its old name. /resume, /rewind and /tree read the same as before.
+- **Profiles that hold nothing go** (7,011 of 7,171 here); one with anything learned or set by hand is never
+  touched. **Helper marks of models no longer in your list** go from config.json.
+- **Said once, to a person**: "HeartCode cleaned up 1.3 GB of old data it no longer needs · /settings → Disk
+  use", when at least 10 MB went. Never in a `-p` run; a cleanup done there is said in your next session.
+
+## 0.1.279 (2026-12-23)
+
+Less waste. An audit of what HeartCode does that nobody needs found 18 things; all are fixed here. Measured on
+real data where it could be.
+
+Requests and sessions:
+- **Old screenshots are no longer sent again with every request.** An image (a screenshot from an MCP tool or the
+  browser, a picture given with a message) stayed in the conversation whole, as base64, for good. Once there are
+  more than 8, all but the newest 4 become a line saying where each is saved, and the model reads one again
+  with read_file when it needs it. Nothing is lost: an image with no file yet is saved first. A real session with
+  27 screenshots: 43.3 MB a request before, 9.1 MB after.
+- **A session is no longer written whole every few seconds.** The conversation goes in parts of 40 messages,
+  each written once; a save writes the newest messages only. The same session: 43.4 MB a save before, 1.9 MB
+  after. Old session files open as before and are in parts from their next save. meta.json is written when a
+  session's title or message count changes, not at every save; sessions.json is read once per session, not at
+  every save.
+- **The conversation before a compaction** (kept for /rewind) goes to its file at once, not held in memory for
+  the rest of the session. /fork of a compacted session keeps its old conversations.
+- **`-p` in a temp folder writes no session file.** A one-off question asked from the system's temp folder has
+  nothing to come back to; a tool doing that left 4,300 session files (73 MB) in a day. A run that names its
+  session (`--session-id`) or goes on with one (`--resume`, `--continue`) is kept, as is every run anywhere else.
+
+Before every request:
+- **The settings check no longer looks at every model's profile.** It ran before each request and after each
+  tool call and did a stat of every file in `~/.heart/models`: 30.7 ms with 7,171 profiles, 0.07 ms now. The
+  model in use still checks its own profile, and the file watcher tells of the others. config.json is read
+  again only when its time or size changed (2.5 ms each time before).
+- **A model's profile is a file only when it holds something**: a measured window, a token ratio, a provider's
+  refusals, an image test, or what you set by hand. One that only repeats models.dev is made when asked for.
+  Of 7,171 profile files here, 160 held anything.
+- **Helper marks are kept only for models in your list.** A model taken off the list left its mark in
+  config.json for good: 3,328 marks for a list of 148 made the file 261 kB (29 kB without them). Your marks for
+  the models in the list stay as they are.
+
+While it works:
+- **A command that only reads** (ls, cat, git status, grep) no longer has the whole project listed and every
+  file's time checked before and after it.
+- **Saved web pages**: only each page's header is read to list them (for every message, and after every page
+  saved). Each page was read whole each time.
+- **The orchestrator's watch** asks a model whether a worker is on track only when the worker has nothing new
+  to show since the last check: no file changed, no command that worked. It asked every minute for every job.
+- **The wrap-up** makes no request after a task that only ran commands that worked the first time: there is no
+  page or file to judge and nothing that cost time to note.
+- **The summary for compacting** is made ahead from 80% full, not 70%: fewer summaries made for a conversation
+  that ends before it's compacted.
+
+In the background:
+- **A tab with nothing going on** has its status looked at every 5 seconds, not every 0.3.
+- **The settings page's server** doesn't build the page's whole state when a file changes and no page is open.
+- **A project's language servers stop** when its last tab closes. They ran until HeartCode quit.
+- **The update check runs once**, not once per tab (npm every hour, the installed version every minute).
+- **A background command's log** goes three days after anything last wrote to it. The cleanup went by whether
+  the process number of the HeartCode that ran it was still in use, and another program reusing that number
+  kept the log for good. A command still running has its log kept fresh.
+
+Not changed: a command that may change files still has the project gone through, with the text of its files
+kept in memory for the diff and /rewind; the screen's log of a running session is still held whole.
+
+## 0.1.278 (2026-12-23)
+
+See and delete what HeartCode keeps on disk. Before, you could only find out by looking in `~/.heart`.
+- **Disk use** (settings page → Import, export & files): the total, then each kind of data with its size:
+  snapshots (**Clean now**), saved tool outputs (**Delete all**), background commands' logs (**Delete
+  finished**: a command still running keeps its log), pasted text (**Delete**), logs (**Delete all**). Sessions,
+  saved web pages and settings show their size and where they are. Sizing and deleting run in a worker.
+- **A notice in the terminal** when HeartCode's data passes 2 GB, and again only when it has doubled since the
+  last notice (a cleanup counts). It tells you the size and where to look. It never deletes anything itself.
+  Only in a session with a person: -p and editors never show it.
+
+## 0.1.277 (2026-12-23)
+
+Leaner snapshots, and HeartCode cleans up after itself. The snapshots kept for /rewind (`~/.heart/snapshots`)
+grew without end: nothing was ever packed or removed, and a huge file left a 1.3 GB temp file behind at every
+message.
+
+What isn't saved:
+- **A model decides, not a size limit.** The first time HeartCode works in a folder, one of your cheap models
+  looks at it once, in the background (the entries at its top, file types, the biggest folders and files, its
+  .gitignore; names and sizes, never contents): is the folder worth snapshots at all (code, documents or
+  configs being worked on: yes; downloads, media, datasets, a folder with no code: no), and what in it to leave
+  out (downloaded installers and archives, disk and game images, build outputs, binaries, caches, other tools'
+  stores, datasets, videos). Each path left out is kept with its one-line reason (the store's exclude list, and
+  the settings page). It looks again only at what's new, when something new and big appears. The message never
+  waits for it: the first snapshot does, in the background, until a tool wants to change something; then it's
+  taken at once and what the model leaves out is taken out again afterwards. No model reachable: the defaults
+  as before (.gitignore, node_modules, dist, build).
+- **What you ask to keep is kept**: "keep assets/ in the snapshots" (the setting `snapshot_keep`, this folder's:
+  paths, or `all` for a folder found not worth it).
+- **Runs by a program** (`-p`, `--acp`): no snapshots. The conversation is still saved (`--continue` works).
+- **Temp folders** (the system's and the user's, /private/var/folders on macOS): never.
+
+What is cleaned, in a worker in the background (git at the lowest priority), a few seconds after each start,
+every four hours, and right after a session is deleted or something is newly left out. Only HeartCode's own
+folders, never a project's files or its .git:
+- **git's leftover temp files** (`tmp_pack_*`, `tmp_obj_*`, lock files) older than an hour.
+- **Deleted sessions' snapshots**: their names go and what only they held is really removed (repack and prune),
+  also when the session's file was deleted by hand. A fork keeps its own copy of the names.
+- **Everything is packed** (with deltas) once loose objects pile up: 30 versions of a 273 kB text file take
+  315 kB instead of 4.6 MB.
+- **Newly left out files are dropped from the stored snapshots too**: each snapshot is made again without them,
+  under the same name, so /rewind still puts back everything that's kept (what's left out is left alone on disk,
+  as node_modules always was).
+- **Stores of folders that get no snapshots** (not worth it, temp, no session left): removed.
+- **Saved tool outputs and screenshots** (`~/.heart/outputs/<session>`) go with their session; a helper's now
+  go in its session's folder (they had one each, never deleted). Background commands' logs go three days after
+  the HeartCode that ran them.
+- **The cause of the temp packs**: git is no longer killed after 60 seconds in the middle of a huge add. The
+  message goes on without that one snapshot, git finishes, and the next snapshot is quick. A git that is
+  stopped has its temp files removed at once.
+
+No races: one thing at a time per store, over the engine, the workers and several HeartCodes at once (a lock
+file with the holder's process and the git it started; one left by a process that is gone is taken over). A
+snapshot or /rewind never runs under a cleanup: it asks a running cleanup to stop, and gets its turn.
+
+Settings page, Import, export & files: **Snapshots**, with each project's size, what's left out and why,
+**Clean now** and **Delete snapshots**.
+
 ## 0.1.276 (2026-12-22)
 
 Settings page, one look throughout:

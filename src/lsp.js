@@ -3,7 +3,7 @@
 // the command: definitions, references, hover, errors. HeartCode starts each server once per
 // project and command, and keeps it until it exits. A server the model used for a kind of file is
 // remembered for the project (~/.heart/lsp.json): after each edit of such a file its errors go
-// back to the model with the edit's result. The settings page (General → Features) turns that off.
+// back to the model with the edit's result. The settings page (Behavior) turns that off.
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnCmd, killTree } from './spawn.js'
@@ -200,6 +200,21 @@ function serverFor(root, server, language) {
   running.set(key, sv)
   return sv
 }
+
+// A project's servers stopped (its last tab closed): they'd run on, each holding the project in memory, until HeartCode
+// quits. Started again when a tab there next needs one. Returns how many were stopped.
+export function stopServers(root) {
+  let n = 0
+  for (const [key, sv] of running) {
+    if (!key.startsWith(`${root}\0`)) continue
+    if (!sv.dead) (sv.stop(), n++)
+    running.delete(key)
+  }
+  warmed.delete(root)
+  if (n) log('lsp', `stopped ${n} server${n === 1 ? '' : 's'} of ${root}: its last tab closed`)
+  return n
+}
+export const serversRunning = (root) => [...running].filter(([key, sv]) => key.startsWith(`${root}\0`) && !sv.dead).length
 
 // The servers this project's kinds of file use: { ".ts": { server, language } }
 export const knownServers = (root) => readJson(SERVERS_FILE, {})[root] ?? {}
