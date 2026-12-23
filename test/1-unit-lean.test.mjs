@@ -13,6 +13,7 @@ import { project, heart, fake, fresh, json, FAKE, sh } from './lib.mjs'
 const HOME = process.env.HEART_HOME
 const { newChat, saveChat, readChatFile, loadChat, forkChat, shelve, neverSaved, MSG_CHUNK, LOG_CHUNK } = await import('../src/sessions.js')
 const { pointImages } = await import('../src/images.js')
+const { readPart } = await import('../src/parts.js')
 const { tidy, tidyText, tidyLock, holdsNothing, TIDY, WORTH } = await import('../src/tidy.js')
 const { prompt } = await import('../src/prompts.js')
 const { solidPng } = await import('../src/settings.js')
@@ -411,10 +412,10 @@ test('the cleanup: an image becomes a pointer only when its file is still on dis
   assert.ok(sizeOf(file) + sizeOf(parts) < sizeBefore, `smaller: ${sizeBefore} → ${sizeOf(file) + sizeOf(parts)}`)
   // the two branches' logs are the same parts now (written once)
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
-  const logsOf = (b) => JSON.parse(fs.readFileSync(path.join(parts, `${b.$branch}.json`), 'utf8')).state.log.filter((l) => l?.$log).map((l) => l.$log)
+  const logsOf = (b) => readPart(parts, b.$branch).state.log.filter((l) => l?.$log).map((l) => l.$log)
   assert.equal(logsOf(raw.branches[0]).length, 2)
   assert.deepEqual(logsOf(raw.branches[0]), logsOf(raw.branches[1]))
-  const moved = fs.readdirSync(parts).filter((f) => fs.readFileSync(path.join(parts, f), 'utf8').startsWith('{"$moved"'))
+  const moved = fs.readdirSync(parts).filter((f) => fs.readFileSync(path.join(parts, f), 'utf8').startsWith('HEARTCODE-MOVED:'))
   assert.equal(moved.length, 3, 'each old part (the old conversation, the two branches) points to its new one')
   // a HeartCode that had the session open since before the cleanup saves it with the old parts' names: all still found
   const lean = fs.readFileSync(file)
@@ -439,7 +440,7 @@ test('the cleanup: an image becomes a pointer only when its file is still on dis
   assert.equal(partNames(), was)
 })
 
-test('the cleanup: a session file that can\'t be opened and wasn\'t touched for a week goes; profiles that hold nothing go, the others stay as they are', async () => {
+test('the cleanup: a session file that can\'t be opened stays where it is; profiles that hold nothing go, the others stay as they are', async () => {
   const w = world()
   const dir = path.join(w.real, '.heartcode', 'sessions')
   const good = w.chat(40, w.real)
@@ -447,9 +448,6 @@ test('the cleanup: a session file that can\'t be opened and wasn\'t touched for 
   const broken = path.join(dir, `${id(41)}.json`)
   fs.writeFileSync(broken, '{"id": "cut off in the mid')
   aged(broken, Date.now() - 30 * 86_400_000)
-  const fresh1 = path.join(dir, `${id(42)}.json`)
-  fs.writeFileSync(fresh1, 'not json either')
-  aged(fresh1) // three days: left (a week isn't over)
   const models = path.join(w.home, 'models')
   fs.mkdirSync(models)
   const bare = { version: 2, model: 'm', baseUrl: 'http://x/v1', source: 'models.dev', at: 'now', usage: true, context: 128000, contextGuessed: true, known: { context: 1 } }
@@ -457,8 +455,8 @@ test('the cleanup: a session file that can\'t be opened and wasn\'t touched for 
   for (const [f, p] of Object.entries(files)) fs.writeFileSync(path.join(models, f), JSON.stringify(p))
   fs.writeFileSync(path.join(models, 'odd.json'), 'not a profile')
   let did = await w.run()
-  assert.equal(did.did.unreadable, 1)
-  assert.deepEqual(names(w.real), [`${good.id}.json`, path.basename(fresh1)].sort())
+  assert.equal(did.did.unreadable, 1, 'counted')
+  assert.deepEqual(names(w.real), [`${good.id}.json`, path.basename(broken)].sort(), 'and left: nothing that might one day be read is deleted')
   assert.deepEqual(fs.readdirSync(models).sort(), ['bare.json', 'learned.json', 'odd.json', 'quirk.json', 'tested.json', 'yours.json'], 'without models.dev\'s list on disk, its word isn\'t thrown away; a guess is')
   fs.writeFileSync(path.join(w.home, 'prices.json'), '{}')
   did = await w.run({ force: true })

@@ -2,6 +2,59 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.282 (2026-12-23)
+
+A session's parts are kept gzipped, and what is already on disk is converted on update, with nothing lost.
+On a copy of real sessions: the parts of one long session 728 MB → 151 MB; converting them took 15 s; every
+session loaded identically before and after (every message, every screen line, every old conversation and
+branch, opened whole and lazily).
+
+How it is kept:
+- **`<id>.parts.gz/<hash>.json.gz`** holds each part (the conversation's older messages, the screen's older
+  lines, the conversations from before each compaction, the branches, the files' earlier versions), gzip level 6,
+  with node's own zlib. The name is still the hash of the part's JSON text, so a part is still written once.
+  The session's own file `<id>.json` stays plain JSON.
+- **A save never waits for a compression.** It writes a new part plain, as before; a worker gzips it right
+  after. A save of a real 43 MB session: 4 to 5 ms before, 4 to 5 ms now. A `-p` run waits for the worker after
+  its result is out.
+- **Read either way, for good.** Every reader goes through one helper (resume, the screen's older lines,
+  /rewind, /tree, /fork, /export, the cleanup): a plain part, a compressed one, or one the cleanup moved.
+- **An older HeartCode running beside this one can't lose anything.** It only knows `<id>.parts/*.json` and, at
+  every save, deletes what is in that folder and its session doesn't name. So the compressed parts are in a
+  folder it never looks in; each part's old name stays in `<id>.parts` as a small marker that isn't JSON (the
+  old version then neither writes an empty part in its place nor forgets it, and reading it fails loudly); and a
+  session with parts names one marker that an older version reads when opening it, so it says it can't open the
+  session rather than open it without its parts and save that. A session with no parts is as readable to older
+  versions as ever.
+
+The conversion (the cleanup after an update, in a worker, in `-p` runs too, never in the way of the start):
+- **Safe order, part by part**: the gzip is written to a temp file, put on the disk (fsync), renamed in; read
+  back, decompressed and compared with the plain part (sha256 of all of it); only then is the plain part given
+  up. A `.gz` that is damaged or isn't that text is written again, never trusted.
+- **Stopped anywhere, everything is readable** (the plain part is read while it is there), and the next start
+  goes on. Running it twice changes nothing.
+- **A session written to in the last hour is in use**: left, and done at the next start.
+- **From any older version**: every step runs, in order (0.1.276 straight to this one included).
+- **Sessions are found in every folder HeartCode knows** (the folders it was opened in, the ones it has
+  snapshots of), not only the index of sessions, which is younger than most sessions. The first cleanup
+  (0.1.280) went by the index alone and missed them; it runs once more over the rest.
+- The notice ("HeartCode cleaned up … of old data") counts what the compression saved.
+
+The first cleanup's steps, held to the same bar (write the new thing whole, check it, only then let go of the
+old; safe to stop; safe to repeat):
+- **A session file that can't be opened is no longer deleted** (0.1.280 deleted one untouched for a week). It is
+  counted and left: nothing that might one day be read is removed.
+- **A part the cleanup rewrote**: its new part is read back and checked, and compressed, before the session's
+  file names it; the old name then leads to it, and a save that still names the old one keeps the new one (a
+  HeartCode that had the session open could, at its next save, have deleted the new part).
+- **Deleting a one-off run** removes its parts and outputs first and its file last, so a stop half way is
+  picked up again; parts left by a run whose file is gone are removed.
+- **config.json and sessions.json** are written whole (a temp file, renamed) and only if nobody wrote them since
+  they were read; a session whose index line went puts it back at its next save.
+
+Still as it was: a session file bigger than a string can be (one here is 581 MB, a branch's screen full of
+binary output) can't be opened or converted; it is left where it is.
+
 ## 0.1.281 (2026-12-23)
 
 The settings page: one page per feature. Before, a sidebar item could hold several pages stacked

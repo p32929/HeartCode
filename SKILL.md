@@ -164,7 +164,7 @@ made, helpers' and side requests' too, except the wrap-up after the result (see 
 
 ## Continue the same conversation
 
-Every run is saved as a session in the project's `.heartcode/sessions/` (and logged, for the kinds of logs the user
+Every run is saved as a session in the project's `.heartcode/sessions/` (`<id>.json`, plain JSON; a long one's older parts gzipped beside it in `<id>.parts.gz/`, read back by HeartCode only) (and logged, for the kinds of logs the user
 switched on, or the ones `--logs` names), as when the user works in HeartCode; `--temp` keeps nothing. Pass the `session_id`
 from the last result:
 

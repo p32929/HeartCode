@@ -7,6 +7,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { HOME, projectDir, readJson, writeJson } from './config.js'
 import { forget } from './snapshots.js'
+import { readPart, hasPart, writePart, sweepParts, dropParts, markNewer, NEWER } from './parts.js'
+import { work } from './work.js'
 
 const LEGACY = path.join(HOME, 'sessions') // where they all were; also where one goes if its project folder can't be written
 const INDEX = path.join(HOME, 'sessions.json') // id → its folder, so --resume <id> and an editor's session/load work from anywhere
@@ -36,6 +38,9 @@ export function newChat(root) {
 // files as they were before a message changed them, kept for /rewind) each go in a file of their own
 // beside the session (<id>.parts/<hash>.json), written once; the session's file has { $part: hash }
 // in their place. A save then writes what changes, not the whole history again at every step.
+// A part is written as plain JSON (a save never waits), then gzipped beside the work, in a worker (packSoon;
+// parts.js says where it goes, how nothing is lost on the way, and how older HeartCodes are kept from harm).
+// Every part is read through parts.js readPart, plain or compressed.
 export const LOG_CHUNK = 2000 // the screen's log goes in parts of this many lines
 export const PH = '\u2065' // a screen line not read yet: a part opened lazily is this, LOG_CHUNK times, until it's needed (ui.js)
 const KEEP_LOADED = 2 // lazily opened: the last parts are read at once (the screen shows the end)
@@ -50,15 +55,30 @@ export const MSG_CHUNK = 40 // the conversation's messages go in parts of this m
 const msgSig = (m) => [m, m?.content, m?.reasoning_content, m?.tool_calls, ...(m?.tool_calls ?? []).flatMap((c) => [c, c?.function?.name, c?.function?.arguments])]
 const sameSig = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
+// A session's plain parts gzipped, in a worker, after the save that wrote one (never in its way). One worker at a
+// time; packed(): resolves when none is left to do (a program's run waits for it before it ends; the tests).
+// HEART_NO_GZ=1: parts stay plain (the tests of the plain format)
+const toPack = new Set()
+let packing = null
+function packSoon(dir) {
+  if (process.env.HEART_NO_GZ === '1') return
+  toPack.add(dir)
+  packing ??= (async () => {
+    await new Promise((r) => setImmediate(r)) // the save first
+    while (toPack.size) {
+      const dirs = [...toPack]
+      toPack.clear()
+      await work('gzparts', { dirs }, { unref: true }).catch(() => {}) // not done: they stay plain, read as they are; the next save asks again
+    }
+    packing = null
+  })()
+}
+export const packed = () => packing ?? Promise.resolve()
+
 function putPart(dir, value, used) {
   const text = JSON.stringify(value)
   const hash = crypto.createHash('sha1').update(text).digest('hex').slice(0, 24)
-  const f = path.join(dir, `${hash}.json`)
-  if (!fs.existsSync(f)) {
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(`${f}.tmp`, text)
-    fs.renameSync(`${f}.tmp`, f)
-  }
+  if (!hasPart(dir, hash)) writePart(dir, hash, text) && packSoon(dir)
   used.add(hash)
   return hash
 }
@@ -67,7 +87,7 @@ function putPart(dir, value, used) {
 // changes once left: it's a part of its own (its parts inside), so a save doesn't write it again.
 function pack(chat, dir, outer) {
   const used = outer
-  const here = (hash) => hash && fs.existsSync(path.join(dir, `${hash}.json`)) // a part known from another folder (a chat moved into its project): written here again
+  const here = (hash) => hasPart(dir, hash) // a part known from another folder (a chat moved into its project): written here again
   const snap = (x, u) => {
     if (!x) return x
     if (x.$part && !here(x.$part) && Object.getOwnPropertyDescriptor(x, 'messages')?.get) return { $part: putPart(dir, { messages: x.messages, history: x.history }, u) } // shelved in another folder (the session is written here now): its part here too
@@ -154,22 +174,27 @@ function pack(chat, dir, outer) {
     return [...out, ...lines.slice(i)]
   }
   const un = lazyRaw.get(chat)
-  return { ...state(chat, used, un), log: log(chat.log), branches: (un?.branches ?? chat.branches)?.map(branch) }
+  // the session's own log names one part more, after its chunks: NEWER, never data (parts.js). A HeartCode from before
+  // compressed parts reads it when it opens the session, can't, and says so: it doesn't open a session whose parts it
+  // can't find and save it without them
+  const guarded = (lines) => {
+    if (!used.size) return lines // a session with no parts: an older version reads all of it
+    const out = Array.isArray(lines) ? lines : []
+    const n = out.findIndex((l) => !l?.$log)
+    used.add(NEWER)
+    return [...out.slice(0, n < 0 ? out.length : n), { $log: NEWER }, ...(n < 0 ? [] : out.slice(n))]
+  }
+  const out = { ...state(chat, used, un), log: log(chat.log), branches: (un?.branches ?? chat.branches)?.map(branch) }
+  out.log = guarded(out.log)
+  return out
 }
 
 // the parts read back in (and remembered as parts, so the next save doesn't write them again)
 function unpack(chat, dir, { snapshots = true, lazy = false } = {}) {
   // a part that's gone: that piece only (a file's earlier version: not known; a conversation from
   // before a compaction: empty), not the whole chat
-  const read = (hash, gone) => {
-    try {
-      const v = JSON.parse(fs.readFileSync(path.join(dir, `${hash}.json`), 'utf8'))
-      return v?.$moved ? read(v.$moved, gone) : v // rewritten by the cleanup after an update (tidy.js): its new part
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e
-      return gone
-    }
-  }
+  const read = (hash, gone) => readPart(dir, hash, gone) // plain or compressed, wherever the cleanup moved it (parts.js)
+  if (Array.isArray(chat.log)) chat.log = chat.log.filter((l) => l?.$log !== NEWER) // (the marker for older versions: pack)
   const snap = (x) => {
     if (!x?.$part || !snapshots) return x
     const v = read(x.$part, { messages: null, history: [] })
@@ -321,7 +346,7 @@ export function shelve(chat, value) {
     const dir = partsOf(path.join(dirOf(chat.root), `${chat.id}.json`))
     const hash = putPart(dir, value, new Set())
     const o = { $part: hash }
-    const read = (h = hash) => ((v) => (v?.$moved ? read(v.$moved) : v))(JSON.parse(fs.readFileSync(path.join(dir, `${h}.json`), 'utf8')))
+    const read = () => readPart(dir, hash)
     for (const k of ['messages', 'history']) Object.defineProperty(o, k, { get: () => { try { return read()[k] } catch { return k === 'messages' ? null : [] } }, enumerable: false, configurable: true })
     return o
   } catch {
@@ -348,7 +373,7 @@ export function saveChat(chat) {
     forget(chat.root, chat.id) // its snapshots' names go too (snapshots.js)
     fs.rmSync(path.join(HOME, 'outputs', chat.id), { recursive: true, force: true }) // its saved tool output goes with it
     fs.rmSync(legacy, { force: true })
-    fs.rmSync(partsOf(file), { recursive: true, force: true })
+    dropParts(partsOf(file))
     return fs.rmSync(file, { force: true }) // nothing (left) worth keeping
   }
   chat.updated = new Date().toISOString()
@@ -357,10 +382,11 @@ export function saveChat(chat) {
     const used = new Set()
     const text = JSON.stringify(pack(chat, partsOf(to), used))
     fs.mkdirSync(path.dirname(to), { recursive: true })
+    if (used.has(NEWER)) markNewer(partsOf(to))
     fs.writeFileSync(`${to}.tmp`, text, { mode: 0o600 })
     fs.renameSync(`${to}.tmp`, to) // whole or not at all: a crash mid-write leaves the last save
     // parts nothing points to any more (rewound past, a branch let go): gone
-    if (!used.partial) for (const f of fs.existsSync(partsOf(to)) ? fs.readdirSync(partsOf(to)) : []) if (!used.has(f.replace(/\.json(\.tmp)?$/, ''))) fs.rmSync(path.join(partsOf(to), f), { force: true })
+    if (!used.partial) sweepParts(partsOf(to), used)
   }
   try {
     write(file)
@@ -371,10 +397,12 @@ export function saveChat(chat) {
   setMeta(dir, chat)
   if (dir !== LEGACY) fs.rmSync(legacy, { force: true }) // an older session, now moved into its project
   if (dir !== LEGACY && !chat.num) chat.num = numbers(chat.root)[chat.id] ?? null // its number, from its first save
-  if (indexed.get(chat.id) === dir) return
+  // the index is read again only when it changed since (another HeartCode's save, a cleanup): this one's line is put back if it went
+  const at = ((st) => (st ? `${st.mtimeMs}:${st.size}` : ''))(fs.statSync(INDEX, { throwIfNoEntry: false }))
+  if (indexed.get(chat.id) === `${dir}\n${at}`) return
   const index = readJson(INDEX, {})
   if (index[chat.id] !== dir) writeJson(INDEX, { ...index, [chat.id]: dir })
-  indexed.set(chat.id, dir)
+  indexed.set(chat.id, `${dir}\n${((st) => (st ? `${st.mtimeMs}:${st.size}` : ''))(fs.statSync(INDEX, { throwIfNoEntry: false }))}`)
 }
 
 // /fork: a copy of the chat to go on with (the original stays as it is, in /resume).

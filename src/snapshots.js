@@ -319,7 +319,7 @@ export function tidyOnce(tell = null, { after = 200 } = {}) {
     tell(text)
   }
   if (process.env.HEART_NO_TIDY === '1' || process.env.HEART_TEMP === '1') return
-  if ((readJson(file, null)?.v ?? 0) >= TIDY) return say()
+  if (((m) => (m?.v ?? 0) >= TIDY && !m.pending)(readJson(file, null))) return say() // (pending: sessions in use at the time, done at this start)
   if (tidying) return
   tidying = true
   setTimeout(async () => {
@@ -327,7 +327,7 @@ export function tidyOnce(tell = null, { after = 200 } = {}) {
       const did = await work('tidy', { home: HOME, chunk: LOG_CHUNK, pointer: prompt('agent/image-cut', { file: '\0' }) }, { unref: true })
       if (did.ran) {
         const lean = pruneHelpers() // config.json's marks of models no longer in the list (here: this thread writes the settings)
-        if (lean) writeJson(file, { ...readJson(file, {}), freed: did.freed + lean })
+        if (lean) writeJson(file, ((m) => ({ ...m, freed: (m.freed ?? 0) + lean }))(readJson(file, {})))
         log('rewind', 'the cleanup after the update:', did)
       }
       say()

@@ -163,14 +163,20 @@ export function leanHelpers(c) {
 // The marks of models no longer in the list taken out of config.json as it is now (the cleanup after an update).
 // Returns the bytes it got smaller by.
 export function pruneHelpers() {
+  const was = fs.statSync(CONFIG_FILE, { throwIfNoEntry: false })
   const disk = readJson(CONFIG_FILE, null)
-  if (!disk?.helpers) return 0
+  if (!was || !disk?.helpers) return 0
   const before = Object.keys(disk.helpers).length
   leanHelpers(disk)
   if (Object.keys(disk.helpers ?? {}).length === before) return 0
-  const was = fs.statSync(CONFIG_FILE).size
-  writeJson(CONFIG_FILE, disk)
-  return Math.max(0, was - fs.statSync(CONFIG_FILE).size)
+  // written whole (a temp file, renamed), and only if nobody wrote the settings since they were read here (then the
+  // next save of the settings prunes them: saveConfig)
+  const tmp = `${CONFIG_FILE}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(disk, null, 2) + '\n', { mode: 0o600 })
+  const now = fs.statSync(CONFIG_FILE, { throwIfNoEntry: false })
+  if (!now || now.mtimeMs !== was.mtimeMs || now.size !== was.size) return fs.rmSync(tmp, { force: true }), 0
+  fs.renameSync(tmp, CONFIG_FILE)
+  return Math.max(0, was.size - fs.statSync(CONFIG_FILE).size)
 }
 function fromFile() {
   const file = readJson(CONFIG_FILE, {})

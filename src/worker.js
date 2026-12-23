@@ -5,6 +5,7 @@ import { listFiles, foldersOf, searchScan, copyTree, folderEntries, fileState } 
 import { repoMap, knownNames } from './repomap.js'
 import { scan, clean, sizes, remove, diskUse, dropKind } from './snapstore.js'
 import { tidy } from './tidy.js'
+import { gzipParts } from './parts.js'
 
 const JOBS = {
   files: ({ root, limit }) => listFiles(root, limit),
@@ -21,6 +22,7 @@ const JOBS = {
   diskuse: diskUse,
   dropkind: dropKind,
   tidy,
+  gzparts: ({ dirs }) => dirs.map((d) => gzipParts(d)),
 }
 try {
   parentPort.postMessage({ value: await JOBS[workerData.job](workerData.args) })

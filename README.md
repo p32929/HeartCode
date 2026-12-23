@@ -278,9 +278,12 @@ Ask it to read, change, run and fix things in your project, like any coding agen
   appears. Tell HeartCode to keep something ("keep assets/ in the snapshots") and it's kept. Snapshots live as
   long as their session; HeartCode cleans up after itself in the background (at the start and every few
   hours): deleted sessions' snapshots and saved tool outputs go, the rest is packed. Once after an update it also
-  removes what older versions left behind (session files of `-p` runs in temp folders, session files nothing can
-  open, screenshots stored a second time inside old sessions when the image file is still on disk), and tells you
-  how much that freed.
+  converts what older versions left: session files of `-p` runs in temp folders go, screenshots stored a second
+  time inside old sessions become pointers (only when the image file is still on disk), and every session's
+  parts are gzipped. It tells you how much that freed. Sessions live in the project's `.heartcode/sessions/`:
+  `<id>.json` (plain JSON), with the big, unchanging parts beside it in `<id>.parts.gz/` (gzipped; `<id>.parts/`
+  holds parts not compressed yet and the markers that keep an older HeartCode from harming them). Nothing is
+  deleted that can't be made again.
 
 <img width="972" height="611" alt="Image" src="https://github.com/user-attachments/assets/dcf9488a-7cee-4a24-8e3e-c86876d379c9" />
 

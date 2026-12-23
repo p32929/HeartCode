@@ -19,6 +19,7 @@
 // stderr with --verbose (and, in stream-json, as system lines).
 import readline from 'node:readline'
 import { log } from './log.js'
+import { packed } from './sessions.js'
 import { asks, fromLists } from './permissions.js'
 import { clip, TOOL_DEFS, extraTools, loadMcpTools, mcpName, failed as toolFailed } from './tools.js'
 import { allowed } from './agent.js'
@@ -287,6 +288,7 @@ export async function runHeadless(app, opts) {
     else if (error) process.stderr.write(`heartcode: ${error}\n`)
     else process.stdout.write(answer.trim() + '\n')
     await s.wrapping // the wrap-up (notes, research, cleanup) after the result is out, before it exits
+    await packed() // the session's new parts compressed (a worker; the result is out already)
     return !error
   }
 
