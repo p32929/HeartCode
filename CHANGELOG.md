@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.281 (2026-12-23)
+
+The settings page: one page per feature. Before, a sidebar item could hold several pages stacked
+("Import, export & files", "Tools", "Look & notifications", "Behavior & prompt").
+- The sidebar has 19 items under five headings: Models, How it works, Tools, Look, Your data.
+- Each item opens one page: Web search & browser, MCP servers, Skills, Behavior, System prompt, Appearance, Status
+  bar, Notifications, Voice input, Logs, Import & export, Disk use, Settings files…
+- Old addresses (#tools, #look, #logs, #data) still open the matching page.
+- The guide the model reads about the settings page names the new pages (it still named the old "General" and
+  "Advanced" pages), and the mouse hint points to Appearance.
+
 ## 0.1.280 (2026-12-23)
 
 A cleanup, once, of what older versions left behind. 0.1.279 stopped making it; this removes what is already

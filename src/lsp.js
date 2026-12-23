@@ -3,7 +3,7 @@
 // the command: definitions, references, hover, errors. HeartCode starts each server once per
 // project and command, and keeps it until it exits. A server the model used for a kind of file is
 // remembered for the project (~/.heart/lsp.json): after each edit of such a file its errors go
-// back to the model with the edit's result. The settings page (General → Features) turns that off.
+// back to the model with the edit's result. The settings page (Behavior) turns that off.
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnCmd, killTree } from './spawn.js'

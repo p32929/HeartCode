@@ -838,7 +838,7 @@
     nav { display: flex; overflow-x: auto; gap: 4px; padding-bottom: 4px; }
     nav a { flex: none; margin: 0; }
     nav a.on::before { display: none; } /* a strip of tabs: the highlighted one is enough */
-    nav a .count, .using, .nav-group { display: none; }
+    nav a .count, .using, .nav-group, nav .nav-label { display: none; }
     .theme-btn { top: 10px; right: 12px; }
     .mt-line { width: 100%; flex-wrap: wrap; } /* its buttons go to a second line, not past the screen's edge */
     .mt-line button.primary { margin-left: auto; }
@@ -969,18 +969,31 @@
   <aside>
     <div class="brand"><span>♥</span> HeartCode <small>settings <span id="version"></span></small></div>
     <div class="update-note" id="update-note" hidden></div>
-    <nav id="nav">
+    <nav id="nav" aria-label="Settings pages">
+      <div class="nav-label" id="nl-models">Models</div>
       <a href="#providers" data-page="providers"><span class="ic">◫</span> Providers <span class="count" data-count="n-providers"></span></a>
       <a href="#models" data-page="models"><span class="ic">☰</span> Models <span class="count" id="n-mine"></span></a>
       <a href="#tests" data-page="tests"><span class="ic">▷</span> Tests <span class="count bad" id="n-testfail"></span></a>
       <a href="#failing" data-page="failing"><span class="ic">⇄</span> When a model fails</a>
       <a href="#mode" data-page="mode"><span class="ic">◇</span> <span id="nav-mode">Mode &amp; workers</span></a>
+      <div class="nav-label">How it works</div>
       <a href="#permissions" data-page="permissions"><span class="ic">⛨</span> Permissions</a>
-      <a href="#tools" data-page="tools"><span class="ic">⧉</span> Tools <span class="count" id="n-mcp"></span></a>
-      <a href="#behavior" data-page="behavior"><span class="ic">⚙</span> Behavior &amp; prompt</a>
-      <a href="#look" data-page="look"><span class="ic">◐</span> Look &amp; notifications</a>
-      <a href="#logs" data-page="logs"><span class="ic">▤</span> Logs <span class="count" id="n-failed"></span></a>
-      <a href="#data" data-page="data"><span class="ic">⇄</span> Import, export &amp; files</a>
+      <a href="#behavior" data-page="behavior"><span class="ic">⚙</span> Behavior</a>
+      <a href="#prompts" data-page="prompts"><span class="ic">✎</span> System prompt</a>
+      <div class="nav-label">Tools</div>
+      <a href="#web" data-page="web"><span class="ic">◎</span> Web search &amp; browser</a>
+      <a href="#mcp" data-page="mcp"><span class="ic">⧉</span> MCP servers <span class="count" id="n-mcp"></span></a>
+      <a href="#skills" data-page="skills"><span class="ic">✦</span> Skills</a>
+      <div class="nav-label">Look</div>
+      <a href="#appearance" data-page="appearance"><span class="ic">◐</span> Appearance</a>
+      <a href="#statusbar" data-page="statusbar"><span class="ic">▭</span> Status bar</a>
+      <a href="#notify" data-page="notify"><span class="ic">♪</span> Notifications</a>
+      <a href="#voice" data-page="voice"><span class="ic">◉</span> Voice input</a>
+      <div class="nav-label">Your data</div>
+      <a href="#logging" data-page="logging"><span class="ic">▤</span> Logs <span class="count" id="n-failed"></span></a>
+      <a href="#move" data-page="move"><span class="ic">⇅</span> Import &amp; export</a>
+      <a href="#storage" data-page="storage"><span class="ic">▣</span> Disk use</a>
+      <a href="#files" data-page="files"><span class="ic">▦</span> Settings files</a>
     </nav>
     <div class="using" id="using"></div>
   </aside>
@@ -1761,13 +1774,12 @@ addEventListener('scroll', drawVirtual, { capture: true, passive: true }) // the
 addEventListener('resize', drawVirtual)
 
 // pages: one at a time, from the address (#providers…)
-const GROUPS = { providers: ['providers'], models: ['models'], tests: ['tests'], failing: ['failing'], mode: ['mode'], permissions: ['permissions'], tools: ['web', 'mcp', 'skills'], behavior: ['behavior', 'prompts'], look: ['appearance', 'statusbar', 'notify', 'voice'], logs: ['logging'], data: ['move', 'storage', 'files'] }
+// one page per feature, each its own sidebar item
+const GROUPS = Object.fromEntries(['providers', 'models', 'tests', 'failing', 'mode', 'permissions', 'behavior', 'prompts', 'web', 'mcp', 'skills', 'appearance', 'statusbar', 'notify', 'voice', 'logging', 'move', 'storage', 'files'].map((p) => [p, [p]]))
 const PAGES = Object.values(GROUPS).flat() // every section
-const groupOf = (sec) => Object.keys(GROUPS).find((g) => GROUPS[g].includes(sec))
-const MOVED = { general: 'permissions' } // older links
-// the sidebar item shown: from the address (#tools, or a part of a page: #mcp, #statusbar…)
-const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return GROUPS[h] ? h : groupOf(h) ?? 'providers' }
-const partAsked = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return !GROUPS[h] && groupOf(h) ? h : null }
+const MOVED = { general: 'permissions', tools: 'web', look: 'appearance', logs: 'logging', data: 'move' } // older links (when pages were grouped)
+// the page shown: from the address (#mcp, #statusbar…; older addresses in MOVED)
+const page = () => { const h = MOVED[location.hash.slice(1)] ?? location.hash.slice(1); return GROUPS[h] ? h : 'providers' }
 const stepBar = () => {}
 let MODE_STAMP = null // what the Mode page last showed
 // Each page with settings: Reset to defaults, for its own settings only (what's yours, like the model list, stays)
@@ -1827,11 +1839,10 @@ function showPage() {
   for (const a of document.querySelectorAll('.subtabs a')) a.classList.toggle('on', a.dataset.tab === page())
   if (S) drawUsing(S)
   stepBar()
-  if (page() === 'logs') drawDisk()
-  if (page() === 'data') drawSnapshots(), drawDiskUse()
+  if (page() === 'logging') drawDisk()
+  if (page() === 'storage') drawSnapshots(), drawDiskUse()
   if (page() === 'mode' && S) ((MODE_STAMP = null), drawMine(S))
   scrollTo(0, 0)
-  if (partAsked()) setTimeout(() => $('page-' + partAsked()).scrollIntoView({ block: 'start' }), 0) // #mcp: the Tools page, at MCP servers
   fillHeight()
   drawVirtual() // the lists on the page now shown
   document.querySelector('nav a.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }) // on a phone the pages scroll sideways
@@ -4328,7 +4339,7 @@ function drawText() {
   if (atEnd) box.scrollTop = box.scrollHeight // following the end, unless you scrolled up to read
 }
 setInterval(() => {
-  if (page() !== 'logs' || VIEW === 'requests' || !LIVE || document.hidden) return
+  if (page() !== 'logging' || VIEW === 'requests' || !LIVE || document.hidden) return
   if (LOGRUNS.find((r) => r.run === LOGRUN)?.live || !LOGRUN) readText().then(() => !LOGRUN && showView())
 }, 2000)
 
@@ -4985,7 +4996,7 @@ if (token) {
   for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => later && !document.querySelector('dialog[open]') && (render(later), (later = null)))
   events.addEventListener('request', (e) => {
     const r = JSON.parse(e.data)
-    if (page() === 'logs') drawDisk() // the logs grew
+    if (page() === 'logging') drawDisk() // the logs grew
     if (!REQS) return
     REQS.unshift(r)
     if (REQS.length === 1 || !reqShown(r)) return drawReqs()

@@ -1,5 +1,5 @@
 // Director mode: the main chat can set HeartCode itself up (skills, MCP servers, settings) when
-// asked in plain words, with one tool, manage. The settings page (General → Features) turns it off.
+// asked in plain words, with one tool, manage. The settings page (Permissions) turns it off.
 import fs from 'node:fs'
 import path from 'node:path'
 import { HOME, TEMP, readJson, writeJson } from './config.js'
