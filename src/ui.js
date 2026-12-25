@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
-import { log } from './log.js'
+import { log, ownError } from './log.js'
 import { asks } from './permissions.js'
 import { HOME } from './config.js'
 import { listen, transcribePcm, voiceProblem, engineOf } from './voice.js'
@@ -893,6 +893,8 @@ export class UI {
     this.input = input
     this.out = output
     this.queue = []
+    this.histAt = -1 // going through earlier messages with ↑/↓ (-1: not); set from the start: keys come before the first prompt
+    this.draft = '' // what was typed when that began
     this.ahead = [] // messages typed (and sent with Enter) while HeartCode was working
     this.isCommand = (l) => l.startsWith('/') // the app's: only real commands (a path like /Users/… is a message)
     this.keys = { ...DEFAULT_KEYS, ...loadKeys() }
@@ -2199,8 +2201,10 @@ export class UI {
       try {
         return keyed(s, key)
       } catch (e) {
-        log('crash', e.stack)
-        this.warn(`HeartCode hit an error of its own and carried on: ${e.message} (the whole of it is in the errors log)`)
+        const say = ownError(e)
+        if (say) try {
+          this.warn(say)
+        } catch {}
       }
     }
   }

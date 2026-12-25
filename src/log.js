@@ -143,6 +143,19 @@ export function log(topic, ...parts) {
   } catch {}
 }
 
+// An error of HeartCode's own, caught: logged, and the one line to say about it, with where the rest of
+// it is. null: said already (one that comes back on every frame would fill the screen and the log).
+const ownSeen = { stacks: new Set(), said: new Set() }
+export function ownError(e) {
+  const stack = String(e?.stack ?? e)
+  if (!ownSeen.stacks.has(stack)) ownSeen.stacks.add(stack), log('crash', stack)
+  const msg = String(e?.message ?? e).replace(/\s+/g, ' ')
+  if (ownSeen.said.has(msg)) return null
+  ownSeen.said.add(msg)
+  const where = LOG_FILE ? `details: ${LOG_FILE}` : process.env.HEART_LOG === 'off' ? 'not logged: HEART_LOG=off' : logKinds.errors ? `details: ${path.join(LOG_DIR, 'errors.log')} or /settings → Logs` : 'not logged: switch on Errors in /settings → Logs'
+  return `HeartCode hit an error of its own and carried on: ${msg} (${where})`
+}
+
 // The requests log: on, and how much of each (from config.json: logRequests, logDetail).
 export const requestLog = { on: false, detail: 'full', dir: null }
 // --logs: this run's kinds, whatever config.json and the settings page say: "none", "all", or a
@@ -155,9 +168,11 @@ export function forceLogs(spec) {
   if (bad.length || !want.length) throw new Error(`--logs: none, all, or some of ${all.join(', ')} (comma-separated)`)
   forced = Object.fromEntries(all.map((k) => [k, !want.includes('none') && (want.includes('all') || want.includes(k))]))
 }
+export const kindsChanged = { tell: null } // the engine says them to the main thread, which logs too (remote-ui.js)
 export function useRequestLog(cfg) {
   const on = forced ?? kindsOn(cfg)
   for (const k of Object.keys(logKinds)) logKinds[k] = on[k]
+  kindsChanged.tell?.({ ...logKinds })
   return Object.assign(requestLog, { on: on.requests, detail: cfg.logDetail === 'summary' ? 'summary' : 'full' })
 }
 // At the start: the request log as set, and logs past their days gone.

@@ -11,9 +11,10 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ownAsk, PERMISSIONS } from './ui.js'
 import { voiceProblem } from './voice.js'
-import { log, logContext } from './log.js'
+import { log, logContext, kindsChanged } from './log.js'
 
 const post = (m) => parentPort.postMessage(m)
+if (parentPort) kindsChanged.tell = (logKinds) => post({ logKinds }) // the screen's own lines and errors go in the same logs
 export const inWorker = Boolean(parentPort)
 export const color = Boolean(workerData?.color) // the terminal's colors, as the main thread sees them (ui.js)
 

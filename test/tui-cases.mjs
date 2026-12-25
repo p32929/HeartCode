@@ -673,3 +673,15 @@ test('/rewind in a long session: back to an old message at once; the conversatio
   assert.match(t2.since(), /message 300 of mine|current/, 'the branch with the old end is in /tree')
   await t2.close()
 })
+
+test('↑ pressed while it is still starting: no error of its own, and keys work after', { skip }, async () => {
+  const t = tui()
+  await t.waitFor('HeartCode', 20_000) // the header: drawn before the engine has loaded
+  for (let i = 0; i < 10; i++) t.send(KEY.up), await sleep(20)
+  t.send(KEY.down)
+  await t.settle({ quiet: 800, max: 8000 })
+  assert.ok(!t.all().includes(OWN_ERROR), t.all().slice(-600))
+  await t.type(KEY.ctrlU, { quiet: 200 })
+  await t.alive()
+  await t.close()
+})

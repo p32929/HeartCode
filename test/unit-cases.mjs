@@ -1527,3 +1527,16 @@ test('slow file work runs in a worker: a search through a big folder leaves the 
     fs.rmSync(big, { recursive: true, force: true })
   }
 })
+
+test('an error of HeartCode\'s own: said once, with where the whole of it is (or that it isn\'t logged)', async () => {
+  const { ownError, logKinds, LOG_DIR } = await import('../src/log.js')
+  const had = logKinds.errors
+  logKinds.errors = false
+  assert.match(ownError(new Error('one\nthing')), /carried on: one thing \(not logged: switch on Errors in \/settings → Logs\)$/)
+  assert.equal(ownError(new Error('one\nthing')), null) // again (from anywhere): quiet
+  logKinds.errors = true
+  const e = new Error('another')
+  assert.ok(ownError(e).includes(path.join(LOG_DIR, 'errors.log')))
+  assert.match(fs.readFileSync(path.join(LOG_DIR, 'errors.log'), 'utf8'), /\[crash\] Error: another/)
+  logKinds.errors = had
+})

@@ -16,7 +16,7 @@ import { Tabs } from './tabs.js'
 import { statusLine } from './statusbar.js'
 import { RIGHT_AWAY, ARGS, isCommandLine, NEWLINE_KEY } from './commands.js'
 import { readJson, CONFIG_FILE, VERSION, AUTO_MODEL, isAuto } from './config.js'
-import { log } from './log.js'
+import { log, logKinds, ownError, useRequestLog } from './log.js'
 import { readPart } from './parts.js'
 import { ignoreSignal } from './guard.js'
 
@@ -44,11 +44,12 @@ export class Host {
     }
     // A bug in HeartCode's screen itself: logged and said, and it goes on; only before the screen is up does it stop.
     process.on('uncaughtException', (e) => {
-      log('crash', e.stack)
+      const say = ownError(e)
       const ui = this.active()
       if (ui?.full) {
+        if (!say) return
         try {
-          return ui.warn(`HeartCode hit an error of its own and carried on: ${e.message} (the whole of it is in the errors log)`)
+          return ui.warn(say)
         } catch {}
       }
       ui?.close()
@@ -286,6 +287,7 @@ export class Host {
       if (m.tabs) return this.onTabs(m)
       if ('exit' in m) return this.shutdown(m.exit)
       if ('theme' in m) return setTheme(m.theme)
+      if ('logKinds' in m) return void Object.assign(logKinds, m.logKinds)
       if ('running' in m) return void (this.running = m.running)
       if ('title' in m) return void (process.stdout.isTTY && process.stdout.write(m.title))
       if ('restart' in m) return this.restart(m.restart)
@@ -478,7 +480,9 @@ export async function runHost({ argv, kind, color, worker }) {
     })
   }
   delete process.env.HEART_RESTARTED // not passed on to the commands it runs (the engine reads it from its own copy first)
-  setTheme(readJson(CONFIG_FILE, {}).theme) // the engine says again once it has read the settings
+  const cfg = readJson(CONFIG_FILE, {})
+  setTheme(cfg.theme) // the engine says again once it has read the settings
+  useRequestLog(cfg) // which logs are on (the screen writes its own lines too); the engine says again, --logs included
   const host = new Host({ argv, kind, color, worker })
   host.cwd = cwdOf(argv)
   if (kind === 'own') return // the engine has the terminal; this process only ends when it does

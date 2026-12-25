@@ -20,7 +20,7 @@ import { listFilesAsync, runCommand, clip, declined } from './tools.js'
 import { notify as telegram } from './telegram.js'
 import { alert, playSound } from './alert.js'
 import { watchRunning } from './guard.js'
-import { log, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
+import { log, ownError, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from './prompts.js'
 import { restore as restoreSnapshot, snapshotOf, adopt, keepInSnapshots, startCleaning, tidyOnce } from './snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from './permissions.js'
@@ -2645,11 +2645,12 @@ const screenNow = () => tabsRef?.at?.ui ?? activeUI
 // A bug in HeartCode itself: logged and said, and HeartCode goes on (the conversation, the work, the
 // screen stay); only before the screen is up does it stop.
 process.on('uncaughtException', (e) => {
-  log('crash', e.stack)
+  const say = ownError(e)
   const ui = screenNow()
   if (ui?.full) {
+    if (!say) return
     try {
-      return ui.warn(`HeartCode hit an error of its own and carried on: ${e.message} (the whole of it is in the errors log)`)
+      return ui.warn(say)
     } catch {}
   }
   ui?.close()

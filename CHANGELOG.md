@@ -2,6 +2,17 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.283 (2026-12-25)
+
+- **↑ pressed while HeartCode was still starting no longer fills the screen with errors.** The place in your
+  earlier messages was only set at the first prompt, so ↑ or ↓ before it emptied the input box into nothing
+  and everything that read it failed. It is set from the start now; an early ↑ recalls your last message.
+- **An error of HeartCode's own says where the rest of it is**: the errors log's path (and /settings → Logs),
+  or, with that log off (the default), that it was not logged and where to switch it on. The same error is said
+  once, not on every frame.
+- **The screen's own lines reach the logs.** With a log switched on, the screen's errors and crashes, and the
+  messages you type, were not written: the main thread never learned which logs were on. It does now.
+
 ## 0.1.282 (2026-12-23)
 
 A session's parts are kept gzipped, and what is already on disk is converted on update, with nothing lost.
