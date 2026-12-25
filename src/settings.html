@@ -4352,7 +4352,7 @@ let LOGLINES = [] // its lines, as read
 let FIND = ''
 let LIVE = true
 function drawViewTabs(s) {
-  put($('l-view'), Object.entries(logKindsOf(s)).map(([k, { label }]) => h('label', { className: VIEW === k ? 'on' : '' },
+  put($('l-view'), [...Object.entries(logKindsOf(s)), ['crashes', { label: 'Crashes' }]].map(([k, { label }]) => h('label', { className: VIEW === k ? 'on' : '' },
     h('input', { type: 'radio', name: 'l-view', value: k, checked: VIEW === k, onchange: () => ((VIEW = k), (LOGRUN = null), drawViewTabs(S), showView()) }), label)))
 }
 async function showView() {
@@ -4394,6 +4394,7 @@ function drawText() {
   const box = $('l-text')
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40
   const label = logKindsOf(S)[VIEW]?.label ?? VIEW
+  if (!LOGLINES.length && VIEW === 'crashes') return put(box, h('div', { className: 'empty', textContent: 'No crash on record. Crashes are always written, whatever is switched on above.' }))
   if (!LOGLINES.length) return put(box, h('div', { className: 'empty', textContent: S.settings.logs[VIEW] ? `Nothing logged here yet: "${label}" lines show up as HeartCode writes them.` : `"${label}" is off: switch it on above, and its lines show up here from then on.` }))
   const groups = []
   for (const l of LOGLINES) if (/^\d{4}-\d\d-\d\dT/.test(l) || !groups.length) groups.push(l)

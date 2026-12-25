@@ -13,14 +13,14 @@ import { checkUpdate, installedVersion, newer, installKind, UPDATE_COMMANDS, pac
 import { treeItems, codePlan, move, leaving, leftText, leftFiles } from './tree.js'
 import { UI, c, modelName, PERMISSIONS, duration, copyText, overSsh, setTheme, themeCodes, renderDiff, diffLines, DEFAULT_KEYS, loadKeys, width, shortError, wrapWords, ownAsk } from './ui.js'
 import { HELP, SECTIONS, COMMANDS, helpText, ARGS, keysHelp, byName, isCommandLine, parseCli } from './commands.js'
-import { RemoteUI, RemoteTabs, on as onMain, exit, restart as restartInto, running as tellRunning, themeIs, inWorker } from './remote-ui.js'
+import { RemoteUI, RemoteTabs, on as onMain, exit, restart as restartInto, running as tellRunning, themeIs, tellFatal, inWorker } from './remote-ui.js'
 import { workerData } from 'node:worker_threads'
 import { fileURLToPath } from 'node:url'
 import { listFilesAsync, runCommand, clip, declined } from './tools.js'
 import { notify as telegram } from './telegram.js'
 import { alert, playSound } from './alert.js'
 import { watchRunning } from './guard.js'
-import { log, ownError, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
+import { log, ownError, errorText, isBug, writeCrash, crashWhere, LOG_FILE, LOG_DIR, requestLog, useRequestLog, useLogs, pruneLogs, logDays, forceLogs, logContext } from './log.js'
 import { prompt, usePromptsFrom, reloadPrompts } from './prompts.js'
 import { restore as restoreSnapshot, snapshotOf, adopt, keepInSnapshots, startCleaning, tidyOnce } from './snapshots.js'
 import { SWITCHES, effective, checkSwitches, fromLists } from './permissions.js'
@@ -2164,7 +2164,7 @@ async function runTask(app, task, ctl) {
     if (e.name === 'AbortError' || ctl?.signal.aborted) ui.print(c.muted('\n⏹ stopped'))
     else {
       const said = failedModels(e)
-      ui.print(said ? `\n${c.red(said.head)}\n${said.lines.map((l) => c.faint(`  ${l}`)).join('\n')}\n${c.muted(said.hint)}` : c.red(`\nerror: ${e.message}`))
+      ui.print(said ? `\n${c.red(said.head)}\n${said.lines.map((l) => c.faint(`  ${l}`)).join('\n')}\n${c.muted(said.hint)}` : c.red(`\nerror: ${errorText(e)}`))
       notify(app.cfg, 'failed', `❌ Failed · ${path.basename(app.root)}\n${clip(task.split('\n')[0], 200)}\n\n${clip(said ? [said.head, ...said.lines, said.hint].join('\n') : e.message, 1500)}`)
     }
     return false
@@ -2372,7 +2372,7 @@ async function repl(app, f = {}) {
       } catch (e) {
         ui.stopSpin()
         log('error', e.stack)
-        ui.print(c.red(`error: ${e.message}`))
+        ui.print(c.red(`error: ${errorText(e)}`))
       }
       ui.inCommand = false
       if (mark) ui.unmark(mark, /^\S+/.exec(t)[0])
@@ -2575,7 +2575,7 @@ export async function main() {
           else leaveTabWorktree(app)
         } catch (e) {
           log('error', e.stack)
-          ui.print(c.red(`error: ${e.message}`))
+          ui.print(c.red(`error: ${errorText(e)}`))
         }
         ui.done()
       })
@@ -2644,20 +2644,28 @@ let tabsRef = null
 const screenNow = () => tabsRef?.at?.ui ?? activeUI
 // A bug in HeartCode itself: logged and said, and HeartCode goes on (the conversation, the work, the
 // screen stay); only before the screen is up does it stop.
-process.on('uncaughtException', (e) => {
-  const say = ownError(e)
+function caught(e, what) {
+  const say = ownError(e, what)
   const ui = screenNow()
-  if (ui?.full) {
-    if (!say) return
-    try {
-      return ui.warn(say)
-    } catch {}
-  }
-  ui?.close()
-  console.error(`${c.red('crash:')} ${e.stack}`)
+  if (!say) return
+  if (!ui?.full) return void console.error(say)
+  try {
+    ui.warn(say)
+  } catch {}
+}
+// The end: said by the main thread, after it has put the terminal back (host.js)
+function die(line) {
+  screenNow()?.close()
+  if (inWorker) tellFatal(line)
+  else console.error(line)
   exit(1)
+}
+process.on('uncaughtException', (e) => {
+  if (screenNow()?.full) return caught(e, 'engine error')
+  log('crash', e?.stack ?? e)
+  die(`${c.red('crash:')} HeartCode stopped: ${e?.message ?? e} (${crashWhere(writeCrash('engine crash', e))})`)
 })
-process.on('unhandledRejection', (e) => log('crash', 'unhandled rejection:', e?.stack ?? e))
+process.on('unhandledRejection', (e) => (e?.name === 'AbortError' ? log('crash', 'unhandled rejection:', e.stack) : caught(e, 'unhandled rejection')))
 // At the end (the main thread, which has the terminal, has left the full screen by then).
 process.on('exit', (code) => {
   log('exit', `code ${code}`)
@@ -2667,8 +2675,6 @@ process.on('exit', (code) => {
 })
 // main() is run by src/engine.js (the worker); a failure before the screen is up ends the run
 export function failed(e) {
-  log('error', e.stack)
-  screenNow()?.close() // leave full screen first, so the error stays visible
-  console.error(`${c.red('error:')} ${e.message}`)
-  exit(1)
+  log('error', e?.stack ?? e)
+  die(`${c.red(isBug(e) ? 'crash:' : 'error:')} ${errorText(e)}`)
 }

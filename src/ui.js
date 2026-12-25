@@ -96,7 +96,7 @@ export const themeCodes = () => Object.fromEntries(Object.keys(THEMES.dark).filt
 export function setTheme(name = 'dark') {
   const own = (() => {
     try {
-      return JSON.parse(fs.readFileSync(path.join(HOME, 'theme.json'), 'utf8'))
+      return JSON.parse(fs.readFileSync(path.join(HOME, 'theme.json'), 'utf8')) ?? {}
     } catch {
       return {}
     }
@@ -165,7 +165,7 @@ export function loadKeys(file = path.join(HOME, 'keybindings.json')) {
     if (e.code !== 'ENOENT') log('keys', `${file}: ${e.message}`)
   }
   // "Ctrl+P", "ctrl-p", "esc" → "ctrl+p", "escape"
-  return Object.fromEntries(Object.entries(raw.bindings ?? raw).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [k.toLowerCase().replace(/\s+/g, '').replace(/-(?=.)/g, '+').replace(/\besc\b/, 'escape').replace(/\b(option|meta|cmd)\b/, 'alt').replace(/\benter\b/, 'return'), v.trim()]))
+  return Object.fromEntries(Object.entries(raw?.bindings ?? raw ?? {}).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [k.toLowerCase().replace(/\s+/g, '').replace(/-(?=.)/g, '+').replace(/\besc\b/, 'escape').replace(/\b(option|meta|cmd)\b/, 'alt').replace(/\benter\b/, 'return'), v.trim()]))
 }
 
 // mouse reports (SGR), with moves while a button is down (for selecting text)
@@ -1245,10 +1245,22 @@ export class UI {
     }
   }
 
+  // a bug in a key's, a click's or a paste's handling: said once, and input keeps coming
+  #guard(what, fn) {
+    try {
+      return fn()
+    } catch (e) {
+      const say = ownError(e, what)
+      if (say) try {
+        this.warn(say)
+      } catch {}
+    }
+  }
+
   #rl() {
     if (this.rl) return this.rl
     const terminal = Boolean(this.input.isTTY && this.out.isTTY)
-    const input = terminal ? keyStream(this.input, (...a) => this.#mouse(...a), (text) => !this.menu.pick && (this.#pasted(text), this.notice("Ctrl+V pastes at once · with Cmd+V, Terminal sends the text slowly and holds your keys until it's in", 15000), true)) : this.input
+    const input = terminal ? keyStream(this.input, (...a) => this.#guard('the mouse', () => this.#mouse(...a)), (text) => this.#guard('a paste', () => !this.menu.pick && (this.#pasted(text), this.notice("Ctrl+V pastes at once · with Cmd+V, Terminal sends the text slowly and holds your keys until it's in", 15000), true))) : this.input
     // escapeCodeTimeout: how long a lone Esc waits to be the start of a key's sequence. Readline's
     // 500ms made Esc Esc and a letter typed right after one Alt+letter: the letter was lost and the
     // input not cleared. Sequences come in one piece (and keyStream holds a split one for 50ms).
@@ -1751,7 +1763,17 @@ export class UI {
   }
 
   // Layout, top to bottom: header · conversation · spinner/menu · rule · input · rule · status bar.
+  // a bug in drawing: said once (ownError), the keys and the work go on. Saying it draws again: the second time it is quiet
   render() {
+    try {
+      this.draw()
+    } catch (e) {
+      const say = ownError(e, 'drawing the screen')
+      if (say) this.warn(say)
+    }
+  }
+
+  draw() {
     this.onLog?.() // the engine keeps a copy of the log (the session file): what changed since, first
     if (!this.full || this.out.hidden) return // a tab in the background draws when it's shown
     const { out, rl, menu } = this
@@ -2197,16 +2219,7 @@ export class UI {
     // a bug in a key's handling: logged and said, and the keys keep coming (a throw here ends readline's
     // reading of keys for good: the screen froze)
     const keyed = rl._ttyWrite
-    rl._ttyWrite = (s, key) => {
-      try {
-        return keyed(s, key)
-      } catch (e) {
-        const say = ownError(e)
-        if (say) try {
-          this.warn(say)
-        } catch {}
-      }
-    }
+    rl._ttyWrite = (s, key) => this.#guard('a key', () => keyed(s, key))
   }
 
   // Typing while HeartCode works: the text stays in the box; Enter queues it (shown above the

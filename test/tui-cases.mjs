@@ -685,3 +685,15 @@ test('↑ pressed while it is still starting: no error of its own, and keys work
   await t.alive()
   await t.close()
 })
+
+test('the engine crashing again and again: the terminal is put back and names the crash file, which has the stack', { skip }, async () => {
+  const t = tui([], { env: { HEART_TEST_CRASH_AFTER: '1500', HEART_TEST_CRASH_EVERY: '1', HEART_LOGS: project() } }) // its logs apart: these crashes are meant
+  await t.waitFor('HeartCode stopped', 60_000)
+  const screen = t.all()
+  assert.match(screen, /engine hit an error and was started again: a test crash of the engine[\s\S]*details: /)
+  const file = /HeartCode stopped: a test crash of the engine \(details: (.*?\.log) or \/settings → Logs\)/.exec(screen.replace(/\r?\n/g, ''))?.[1]
+  assert.ok(file, screen.slice(-600))
+  assert.match(fs.readFileSync(file, 'utf8'), /a test crash of the engine\n\s+at /)
+  assert.ok(t.raw.lastIndexOf('\x1b[?1049l') < t.raw.lastIndexOf('HeartCode stopped'), 'said after the full screen was left')
+  await t.close()
+})

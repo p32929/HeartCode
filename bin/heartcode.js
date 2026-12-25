@@ -26,6 +26,9 @@ if (argv.includes('--version') || argv.includes('-v')) {
   const worker = new Worker(new URL('../src/engine.js', import.meta.url), { argv, execArgv: [], stdin: kind === 'own', workerData: { color, kind, generation: 1 } })
   const keep = (m) => early.push(m)
   worker.on('message', keep)
+  const died = {} // the engine ending before the screen's code has loaded: taken in then
+  worker.on('error', (e) => (died.error = e))
+  worker.on('exit', (code) => (died.code = code))
   const { runHost } = await import('../src/host.js')
-  await runHost({ argv, kind, color, worker: { worker, early, keep } })
+  await runHost({ argv, kind, color, worker: { worker, early, keep, died } })
 }

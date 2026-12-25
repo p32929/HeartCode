@@ -2,6 +2,30 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.285 (2026-12-25)
+
+A crash is always written down, and the terminal says where. Files and replies that are not the expected shape no
+longer crash HeartCode.
+
+**Where to look**
+- Every crash is written to `~/.heart/crashes/<run>.log`, with its stack, whatever logs are switched on (also with
+  `HEART_LOG=off`). API keys are hidden. The newest 20 runs' files are kept. With `--temp` they go to the system's
+  temp folder (`heart-crashes-<you>`), so they outlive the run.
+- The terminal gives that file's path and /settings → Logs, which has a new **Crashes** tab. This covers the engine
+  being started again, HeartCode stopping (said after the terminal is restored), `-p` (on stderr), a task or command
+  that fails on a bug, and an error of its own while the errors log is off.
+- An engine that keeps dying (more than 3 times in 30 s) is no longer started again for ever: HeartCode stops and
+  says why.
+- Unhandled rejections are said once instead of only reaching a log that is off by default.
+
+**No longer crashes**
+- A config, theme, keybindings, sessions index or other settings file holding `null` or the wrong kind of value.
+- A session file edited by hand, cut short or from an older version (missing turns, empty messages, no date).
+- A model reply with a null body, thinking sent as an object, tool call arguments sent as an object, or half a tool
+  call.
+- A null line or message from an MCP server, an editor (ACP), a stream-json caller or the page checker.
+- A bug in drawing, a mouse click or a paste: said once, and the keys keep working.
+
 ## 0.1.284 (2026-12-25)
 
 Disk use: see and open what HeartCode keeps, not only its size.

@@ -327,11 +327,33 @@ export function resolveChat(chat) {
   return chat
 }
 
+// A session as read from its file, made the shape every reader counts on, once, here: an older version's, one edited
+// by hand or cut short must open (with what is there) and not crash what reads it. null: not a session at all
+function sound(chat) {
+  if (!chat || typeof chat !== 'object' || Array.isArray(chat)) return null
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined) : [])
+  const call = (t) => typeof t?.function?.name === 'string'
+  const state = (st) => {
+    if (!st || typeof st !== 'object') return
+    if (st.messages) st.messages = list(st.messages).filter((m) => typeof m === 'object')
+    for (const m of st.messages ?? []) if (m.tool_calls && !(Array.isArray(m.tool_calls) && m.tool_calls.every(call))) m.tool_calls = list(m.tool_calls).filter(call)
+    st.turns = list(st.turns).filter((t) => typeof t === 'object')
+    for (const t of st.turns) (t.task = String(t.task ?? '')), (t.files ??= {})
+  }
+  state(chat)
+  for (const b of list(chat.branches)) state(b.state)
+  chat.history = list(chat.history)
+  if (chat.log) chat.log = list(chat.log)
+  if (chat.todos) chat.todos = list(chat.todos)
+  return chat
+}
+
 // A session file read whole (its parts in), or null. snapshots: false leaves those out (not needed
 // to list it or to find a file's versions).
 export function readChatFile(file, opts) {
   try {
-    return unpack(JSON.parse(fs.readFileSync(file, 'utf8')), partsOf(file), opts)
+    const chat = sound(JSON.parse(fs.readFileSync(file, 'utf8')))
+    return chat && unpack(chat, partsOf(file), opts)
   } catch {
     return null
   }
@@ -539,14 +561,14 @@ function metas(dir) {
   for (const f of files) {
     const id = f.slice(0, -5)
     const stamp = stampOf(path.join(dir, f))
-    let m = all[id]
+    let m = all[id] ?? undefined
     if (m?.stamp !== stamp) {
       const c = readJson(path.join(dir, f), null) // (not the parts: the list needs none of them)
       m = { stamp, ...(c ? metaOf(c) : { bad: true }) } // one that can't be read isn't tried again until it changes
       changed = true
     }
     kept[id] = m
-    if (!m.bad) out.push(m)
+    if (!m.bad) out.push({ ...m, id, title: String(m.title ?? ''), updated: String(m.updated ?? m.created ?? '') })
   }
   if (changed) try { writeJson(path.join(dir, META), kept) } catch {}
   return out

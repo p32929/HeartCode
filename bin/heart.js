@@ -56,6 +56,7 @@ if (temp) {
   }
   fs.writeFileSync(path.join(runs, String(process.pid)), '')
   process.env.HEART_HOME = dir
+  process.env.HEART_CRASHES ??= path.join(os.tmpdir(), `heart-crashes-${os.userInfo().username}`) // outlives the folder: a crash is still findable after it
   process.env.HEART_TEMP = '1' // the project's .heartcode folders too: copies in here (config.js projectDir)
   process.on('exit', () => {
     fs.rmSync(path.join(runs, String(process.pid)), { force: true })

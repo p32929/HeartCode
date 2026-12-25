@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { inspect } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { VERSION, hideSecrets } from './config.js'
 
 export const LOG_FILE = process.env.HEART_LOG && process.env.HEART_LOG !== 'off' ? path.resolve(process.env.HEART_LOG) : null
 // Where the logs go: bin/heart.js says (the system's temp folder with --temp)
@@ -143,17 +144,63 @@ export function log(topic, ...parts) {
   } catch {}
 }
 
+// Crashes and HeartCode's own errors are findable whatever logs are on: a file per run that had one, in
+// <HeartCode's folder>/crashes (--temp: bin/heart.js puts it outside the folder that is deleted at quit).
+export const CRASHES = path.resolve(process.env.HEART_CRASHES || path.join(process.env.HEART_HOME || path.join(os.homedir(), '.heart'), 'crashes'))
+export const CRASH_FILE = path.join(CRASHES, `${STAMP}-${process.pid}.log`)
+const KEEP_CRASHES = 20 // the newest this many runs' files
+const CRASH_MAX = 1_000_000 // one run's file: an error that changes its words every frame stops growing it
+// Written at once (the process may be going). Returns the file, or null when it couldn't be written.
+export function writeCrash(what, e) {
+  try {
+    fs.mkdirSync(CRASHES, { recursive: true })
+    if ((fs.statSync(CRASH_FILE, { throwIfNoEntry: false })?.size ?? 0) < CRASH_MAX) {
+      const text = `${new Date().toISOString()} [crash] ${what} · HeartCode ${VERSION} · node ${process.version} · ${process.platform}\n${e?.stack ?? e}\n`
+      fs.appendFileSync(CRASH_FILE, hideSecrets(text), { mode: 0o600 })
+    }
+    const old = fs.readdirSync(CRASHES).filter((f) => f.endsWith('.log')).map((f) => path.join(CRASHES, f)).map((f) => [f, fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0]).sort((a, b) => b[1] - a[1])
+    for (const [f] of old.slice(KEEP_CRASHES)) fs.rmSync(f, { force: true })
+    return CRASH_FILE
+  } catch {
+    return null
+  }
+}
+// Where to read about a crash just written, as said on screen
+export const crashWhere = (file) => (file ? `details: ${file} or /settings → Logs` : `no details kept: ${CRASHES} can't be written`)
+// A bug (not a refusal, a missing file or a network error): what deserves a crash file when a task or command dies of it
+export const isBug = (e) => e instanceof TypeError ? e.message !== 'fetch failed' && e.message !== 'terminated' : e instanceof ReferenceError || e instanceof RangeError
+
 // An error of HeartCode's own, caught: logged, and the one line to say about it, with where the rest of
 // it is. null: said already (one that comes back on every frame would fill the screen and the log).
-const ownSeen = { stacks: new Set(), said: new Set() }
-export function ownError(e) {
+const ownSeen = { stacks: new Set(), said: new Map() } // said: message → where
+export function ownError(e, what = 'own error') {
   const stack = String(e?.stack ?? e)
-  if (!ownSeen.stacks.has(stack)) ownSeen.stacks.add(stack), log('crash', stack)
-  const msg = String(e?.message ?? e).replace(/\s+/g, ' ')
+  const msg = String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 300)
+  const fresh = !ownSeen.stacks.has(stack)
+  if (fresh) ownSeen.stacks.add(stack), log('crash', stack)
   if (ownSeen.said.has(msg)) return null
-  ownSeen.said.add(msg)
-  const where = LOG_FILE ? `details: ${LOG_FILE}` : process.env.HEART_LOG === 'off' ? 'not logged: HEART_LOG=off' : logKinds.errors ? `details: ${path.join(LOG_DIR, 'errors.log')} or /settings → Logs` : 'not logged: switch on Errors in /settings → Logs'
+  const where = LOG_FILE ? `details: ${LOG_FILE}` : LOG_DIR && logKinds.errors ? `details: ${path.join(LOG_DIR, 'errors.log')} or /settings → Logs` : crashWhere(writeCrash(what, e))
+  ownSeen.said.set(msg, where)
   return `HeartCode hit an error of its own and carried on: ${msg} (${where})`
+}
+// What a task or command that failed says: its message; a bug in HeartCode, with where the whole of it is
+export function errorText(e) {
+  const msg = String(e?.message ?? e)
+  if (!isBug(e)) return msg
+  log('crash', e.stack)
+  return `${msg} (${crashWhere(writeCrash('task or command', e))})`
+}
+
+// The crash files, newest first, listed and read like a run's logs (the settings page: Logs → Crashes)
+export function listCrashes() {
+  try {
+    return fs.readdirSync(CRASHES).filter((f) => f.endsWith('.log')).map((f) => {
+      const st = fs.statSync(path.join(CRASHES, f))
+      return { run: f.slice(0, -4), at: st.mtimeMs, kinds: { crashes: st.size }, current: path.join(CRASHES, f) === CRASH_FILE, live: false }
+    }).sort((a, b) => b.at - a.at)
+  } catch {
+    return []
+  }
 }
 
 // The requests log: on, and how much of each (from config.json: logRequests, logDetail).
@@ -249,7 +296,7 @@ export function listLogRuns() {
 // A run's log of one kind: its last `most` bytes (a long one: from a whole line on), and its size.
 export function readLog(run, kind, most = 1_000_000) {
   if (!/^[\w.-]+$/.test(String(run ?? '')) || /^\.+$/.test(run) || !/^[\w-]+$/.test(String(kind ?? ''))) throw new Error('no such log')
-  const file = path.join(LOGS, 'runs', run, `${kind}.log`)
+  const file = kind === 'crashes' ? path.join(CRASHES, `${run}.log`) : path.join(LOGS, 'runs', run, `${kind}.log`)
   const size = fs.statSync(file).size
   const fd = fs.openSync(file, 'r')
   try {

@@ -96,7 +96,10 @@ const LOCAL_NAMES = { 11434: 'ollama', 1234: 'lmstudio', 8080: 'llamacpp' }
 
 export function readJson(file, fallback) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'))
+    // a file that parses but is not what's expected there (null, a number, a list for a map): the fallback, as for a broken one
+    if (fallback && typeof fallback === 'object') return v && typeof v === 'object' && Array.isArray(v) === Array.isArray(fallback) ? v : fallback
+    return v ?? fallback
   } catch {
     return fallback
   }
@@ -180,7 +183,9 @@ export function pruneHelpers() {
 }
 function fromFile() {
   const file = readJson(CONFIG_FILE, {})
-  const cfg = { ...file, providers: { ...file.providers }, adhoc: null }
+  // written by hand or by an older version: a provider that isn't one, or a list entry that is nothing, is left out
+  const cfg = { ...file, providers: Object.fromEntries(Object.entries(file.providers ?? {}).filter(([, p]) => p && typeof p === 'object')), adhoc: null }
+  if (cfg.rotation?.then !== undefined) cfg.rotation = { ...cfg.rotation, then: [cfg.rotation.then ?? []].flat().filter((t) => t && typeof t === 'object') }
   if (file.baseUrl && !file.providers) {
     // config from before providers existed
     const name = providerName(file.baseUrl)

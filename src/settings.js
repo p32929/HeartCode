@@ -36,7 +36,7 @@ import { connect, sendTelegram, tokenHint, tgReady, EVENTS } from './telegram.js
 import { alert, ALERT_EVENTS } from './alert.js'
 import { searchSettings, testSearxng, ENGINE_NAMES } from './web.js'
 import { recordOf, unreliable, records } from './record.js'
-import { log, LOGS, REQUESTS, useRequestLog, listRequests, readRequest, pruneLogs, logDays, logSize, clearLogs, LOG_KINDS, LOG_SAMPLES, kindsOn, listLogRuns, readLog } from './log.js'
+import { log, LOGS, REQUESTS, useRequestLog, listRequests, readRequest, pruneLogs, logDays, logSize, clearLogs, LOG_KINDS, LOG_SAMPLES, kindsOn, listLogRuns, readLog, listCrashes } from './log.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 
 const PAGE = new URL('./settings.html', import.meta.url)
@@ -1123,7 +1123,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return state()
     },
     // The text logs: the runs that have some, and one kind of one run (its last megabyte)
-    'GET /api/log-runs': () => ({ runs: listLogRuns() }),
+    'GET /api/log-runs': () => ({ runs: [...listLogRuns(), ...listCrashes()] }),
     'POST /api/log-read': ({ run, kind }) => readLog(run, kind),
     // The requests log: the newest first; one in full
     'GET /api/requests': () => ({ items: listRequests() }),
