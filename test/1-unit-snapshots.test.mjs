@@ -497,6 +497,28 @@ test("Disk use: every kind of HeartCode's data with its size; saved outputs, fin
     const p = await api('/api/disk-drop', { kind: 'pastes' })
     assert.ok(p.freed >= 30_000 && p.kinds.pastes === 0)
     assert.equal((await api('/api/disk-drop', { kind: '../snapshots' })).status, 400)
+    // Show, View, Open folder: what's in a kind, biggest first; a folder in it; a file's text (a compressed part opened); an image
+    put(HOME, 'outputs/c8/big.txt', 'x'.repeat(5000))
+    put(HOME, 'outputs/c8/shot.png', junk(100))
+    put(HOME, 'outputs/c7/small.txt', 'hello')
+    put(HOME, 'outputs/c8/part.json.gz', (await import('node:zlib')).gzipSync(JSON.stringify({ a: [1, 2] })))
+    const kinds = await api('/api/disk-list', { kind: 'outputs' })
+    assert.deepEqual(kinds.items.map((x) => [x.name, x.dir]), [['c8', true], ['c7', true]])
+    const c8 = await api('/api/disk-list', { kind: 'outputs', dir: kinds.items[0].path })
+    assert.deepEqual(c8.items.map((x) => x.name), ['big.txt', 'shot.png', 'part.json.gz'])
+    assert.equal((await api('/api/disk-file', { file: c8.items[0].path })).text, 'x'.repeat(5000))
+    assert.match((await api('/api/disk-file', { file: c8.items[1].path })).image, /^data:image\/png;base64,/)
+    assert.equal((await api('/api/disk-file', { file: c8.items[2].path })).text, JSON.stringify({ a: [1, 2] }, null, 2))
+    assert.ok((await api('/api/disk-list', { kind: 'other' })).items.every((x) => !['snapshots', 'outputs', 'sessions'].includes(x.name)))
+    const opened = await api('/api/disk-open', { file: c8.items[0].path })
+    assert.deepEqual([opened.status, opened.opened], [200, false], 'no file manager in the tests (HEART_NO_BROWSER): said, not pretended')
+    // nothing outside HeartCode's own folders: not listed, shown or opened, a link out of them neither
+    const outside = project({ 'secret.txt': 'mine' })
+    fs.symlinkSync(outside, path.join(HOME, 'outputs/c7/link'), 'junction')
+    for (const [at, body] of [['/api/disk-list', { kind: 'outputs', dir: outside }], ['/api/disk-file', { file: path.join(outside, 'secret.txt') }], ['/api/disk-file', { file: path.join(HOME, 'outputs/c7/link/secret.txt') }], ['/api/disk-open', { file: outside }], ['/api/disk-list', { kind: 'outputs', dir: path.join(HOME, 'outputs/../..') }]]) {
+      const r = await api(at, body)
+      assert.equal(r.status, 400, `${at} ${JSON.stringify(body)}`)
+    }
   } finally {
     s.close()
   }

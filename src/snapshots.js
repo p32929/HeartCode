@@ -288,7 +288,7 @@ export async function adopt(root, fromId, toId) {
   } catch {}
 }
 
-// HeartCode's data (snapshots, outputs, logs, sessions…: snapstore.js diskUse) past 2 GB and twice what it was when last
+// HeartCode's data (snapshots, outputs, logs, sessions…: disk.js diskUse) past 2 GB and twice what it was when last
 // said (disk.json; it follows the total down, so a cleanup counts): said, with where to see and delete it
 export const DISK_SAY = 2e9
 export function grewText(total, said) {

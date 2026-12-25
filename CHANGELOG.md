@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.284 (2026-12-25)
+
+Disk use: see and open what HeartCode keeps, not only its size.
+- **Show** on each kind lists what's in it, biggest first, with its size and when it last changed. Sessions and
+  saved web pages are listed per project. A folder opens in place (‹ Back); past 100 items, **Show all**.
+- **View** shows a file in the page: text (JSON laid out, compressed session parts opened) up to its first half
+  MB, and images as they are.
+- **Open folder** opens it in Finder, Explorer or your desktop's file manager (the system's own `open`,
+  `explorer`, `xdg-open`). Over SSH, or with no file manager, the path is copied instead and the page says so.
+- Only HeartCode's own folders can be listed, shown or opened, even through a link.
+- Fix: the temp folder was found twice on macOS (`/var` is `/private/var`), so its sessions counted twice in Disk
+  use and the cleanup after an update went through it twice.
+
 ## 0.1.283 (2026-12-25)
 
 - **↑ pressed while HeartCode was still starting no longer fills the screen with errors.** The place in your

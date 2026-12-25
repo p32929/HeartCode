@@ -91,14 +91,21 @@ export function tidyLock(home) {
 }
 
 // The folders sessions are in: the ones the index knows, the old place, and the temp folders' own (a run there)
-function sessionDirs(home, tempOf) {
+export function sessionDirs(home, tempOf = isTemp) {
   const index = readJson(path.join(home, 'sessions.json'), {}) ?? {}
   const dirs = new Set(Object.values(index).filter((d) => typeof d === 'string').map((d) => path.resolve(d)))
   for (const t of new Set([os.tmpdir(), fs.realpathSync.native(os.tmpdir())])) if (tempOf(t)) dirs.add(path.join(t, '.heartcode', 'sessions'))
   // the index is younger than sessions are: also every folder HeartCode was opened in (tabs.json) or kept snapshots of
   const roots = [...Object.keys(readJson(path.join(home, 'tabs.json'), {}) ?? {}), ...list(path.join(home, 'snapshots')).map((d) => readInfo(path.join(home, 'snapshots', d))?.root)]
   for (const r of roots) if (typeof r === 'string' && path.isAbsolute(r)) dirs.add(path.join(r.replace(/[\\/]\.heartcode[\\/]worktrees[\\/][^\\/]+$/, ''), '.heartcode', 'sessions'))
-  return [...dirs].filter((d) => fs.existsSync(d))
+  const real = new Map() // one folder by two names (macOS: /var is /private/var): once
+  for (const d of dirs) {
+    try {
+      const r = fs.realpathSync.native(d)
+      if (!real.has(r)) real.set(r, d)
+    } catch {} // not there
+  }
+  return [...real.values()]
 }
 // the project a sessions folder belongs to (<project>/.heartcode/sessions), or null (the old place: ~/.heart/sessions)
 const projectOf = (dir) => (path.basename(dir) === 'sessions' && path.basename(path.dirname(dir)) === '.heartcode' ? path.dirname(path.dirname(dir)) : null)

@@ -399,6 +399,12 @@
   .prov-h .by-name button, .prov-h > button.small { height: 28px; }
   dialog#gone { width: min(560px, 92vw); }
   dialog#h-test { width: min(560px, 92vw); }
+  dialog#dv { width: min(1100px, 92vw); }
+  #dv-body pre { margin: 0; max-height: 62vh; overflow: auto; padding: 12px 14px; border-radius: var(--radius-s); background: var(--side); border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #dv-body img { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; border-radius: var(--radius-s); border: 1px solid var(--line); }
+  .du-in { margin: 0 0 6px; padding: 4px 0 4px 14px; border-left: 2px solid var(--line); }
+  .du-in .setting { padding-top: 8px; padding-bottom: 8px; }
+  .du-in .du-bar { display: flex; gap: 10px; align-items: center; padding: 6px 0; }
   dialog#small-screen { width: min(420px, calc(100vw - 32px)); }
   dialog#gone h2 { color: var(--err); font-family: inherit; font-size: 18px; }
   dialog#gone::backdrop { background: rgba(0, 0, 0, .75); }
@@ -1407,6 +1413,12 @@
   <div id="imp-list" class="imp-list"></div>
   <div class="actions"><span class="spacer"></span><button id="imp-cancel" type="button">Cancel</button><button class="primary" id="imp-go" type="button">Import selected</button></div>
 </dialog>
+<dialog id="dv" aria-labelledby="dv-title">
+  <h2 id="dv-title" class="mono" style="overflow-wrap:anywhere"></h2>
+  <p class="sub" id="dv-sub"></p>
+  <div id="dv-body"></div>
+  <div class="actions"><button id="dv-open" type="button">Open folder</button><span class="spacer"></span><button id="dv-close" type="button" class="primary">Close</button></div>
+</dialog>
 <dialog id="h-test" aria-labelledby="h-test-title">
   <h2 id="h-test-title">Test the models first</h2>
   <p class="sub">Helpers are picked from the models that answer a short test. None has answered one yet.</p>
@@ -1716,6 +1728,9 @@ const DOING = {
   '/api/snapshots/clean': 'Cleaning the snapshots',
   '/api/snapshots/delete': 'Deleting the snapshots',
   '/api/disk-drop': 'Deleting',
+  '/api/disk-list': null,
+  '/api/disk-file': null,
+  '/api/disk-open': null,
   '/api/rankings': null, // with models.dev, in its strip
   '/api/models-dev': null, // its own strip
 }
@@ -4212,18 +4227,82 @@ async function drawDiskUse(d) {
     return
   }
   put($('du-total'), h('span', {}, h('span', { className: 'k', textContent: 'In all ' }), h('b', { textContent: bytes(d.total) })))
-  put($('du-list'), ...Object.entries(DISK_KINDS).map(([k, [label, about, act, run]]) =>
+  put($('du-list'), ...Object.entries(DISK_KINDS).map(([k, [label, about, act, run]]) => [
     h('div', { className: 'setting' },
       h('div', { className: 't' }, h('b', { textContent: label }), h('span', { textContent: about })),
       h('b', { style: 'flex:none;font-variant-numeric:tabular-nums', textContent: bytes(d.kinds[k] ?? 0) }),
-      act ? h('button', { className: `small${k === 'snapshots' || k === 'background' ? '' : ' danger'}`, type: 'button', textContent: act, disabled: !d.kinds[k], onclick: run }) : null)))
+      h('button', { className: 'small', type: 'button', textContent: SHOWING[k] ? 'Hide' : 'Show', 'aria-expanded': String(Boolean(SHOWING[k])), title: "what's in it, biggest first", disabled: !d.kinds[k], onclick: () => toggleShow(k) }),
+      act ? h('button', { className: `small${k === 'snapshots' || k === 'background' ? '' : ' danger'}`, type: 'button', textContent: act, disabled: !d.kinds[k], onclick: run }) : null),
+    SHOWING[k] ? h('div', { className: 'du-in', id: `du-in-${k}` }) : null]))
+  for (const k of Object.keys(SHOWING)) drawShown(k)
   decorate($('page-storage'))
+}
+// Show: what's in a kind, biggest first; a folder opened in place (Back), a file viewed, either opened in the file manager
+const SHOWING = {} // kind → { stack: [folder…], items, all }
+const changedAt = (ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+async function toggleShow(k) {
+  if (SHOWING[k]) return delete SHOWING[k], drawDiskUse()
+  SHOWING[k] = { stack: [], items: null }
+  drawDiskUse()
+  await loadShown(k)
+}
+async function loadShown(k, dir) {
+  const st = SHOWING[k]
+  if (!st) return
+  st.items = null
+  drawShown(k)
+  const r = await act('/api/disk-list', { kind: k, ...(dir && { dir }) })
+  if (!r || SHOWING[k] !== st) return
+  Object.assign(st, { items: r.items, all: false })
+  drawShown(k)
+}
+function drawShown(k) {
+  const st = SHOWING[k]
+  const el = $(`du-in-${k}`)
+  if (!st || !el) return
+  const at = st.stack.at(-1)
+  const shown = st.items && (st.all ? st.items : st.items.slice(0, 100))
+  put(el,
+    at ? h('div', { className: 'du-bar' }, h('button', { className: 'small', type: 'button', textContent: '‹ Back', onclick: () => (st.stack.pop(), loadShown(k, st.stack.at(-1))) }), h('span', { className: 'mono k', style: 'overflow-wrap:anywhere', textContent: at }), h('button', { className: 'small', type: 'button', textContent: 'Open folder', onclick: () => openIn(at) })) : null,
+    !st.items ? h('div', { className: 'k', textContent: 'Looking…' }) : !st.items.length ? h('div', { className: 'k', textContent: 'Empty.' }) : null,
+    ...(shown ?? []).map((x) => h('div', { className: 'setting' },
+      h('div', { className: 't' }, h('b', { className: 'mono', style: 'overflow-wrap:anywhere;font-weight:500', textContent: x.label ?? x.name }), h('span', { textContent: `${x.label ? `${x.name} · ` : ''}${x.dir ? 'folder · ' : ''}changed ${changedAt(x.at)}` })),
+      h('b', { style: 'flex:none;font-variant-numeric:tabular-nums', textContent: bytes(x.size) }),
+      x.dir ? h('button', { className: 'small', type: 'button', textContent: 'Show', 'aria-label': `Show what's in ${x.label ?? x.name}`, onclick: () => (st.stack.push(x.path), loadShown(k, x.path)) })
+        : h('button', { className: 'small', type: 'button', textContent: 'View', 'aria-label': `View ${x.name}`, onclick: () => viewFile(x) }),
+      h('button', { className: 'small', type: 'button', textContent: 'Open folder', title: x.dir ? 'open it in your file manager' : 'show it in its folder, in your file manager', onclick: () => openIn(x.path) }))),
+    st.items && !st.all && st.items.length > 100 ? h('div', { className: 'du-bar' }, h('button', { className: 'small', type: 'button', textContent: `Show all ${st.items.length}`, onclick: () => ((st.all = true), drawShown(k)) })) : null)
+  decorate(el)
+}
+async function openIn(file) {
+  const r = await act('/api/disk-open', { file })
+  if (!r) return
+  if (r.opened) return toast('opened in your file manager')
+  try { await navigator.clipboard.writeText(r.path) } catch {}
+  toast(`no file manager to open it here: the path is copied (${r.path})`, false, 6000)
+}
+async function viewFile(x) {
+  const d = $('dv')
+  $('dv-title').textContent = x.name
+  $('dv-sub').textContent = `${x.path} · ${bytes(x.size)} · changed ${changedAt(x.at)}`
+  put($('dv-body'), h('div', { className: 'k', textContent: 'Opening…' }))
+  $('dv-open').onclick = () => openIn(x.path)
+  $('dv-close').onclick = () => d.close()
+  d.showModal()
+  const r = await act('/api/disk-file', { file: x.path })
+  if (!r) return d.close()
+  put($('dv-body'),
+    r.image ? h('img', { src: r.image, alt: x.name })
+      : r.binary ? h('div', { className: 'k', textContent: 'Not text: open its folder to open it with another program.' })
+      : r.cut && !r.text ? h('div', { className: 'k', textContent: 'Too big to show here: open its folder.' })
+      : [h('pre', { textContent: r.text }), r.cut ? h('p', { className: 'sub', textContent: `Its first ${bytes(r.text.length)} shown: open its folder for the whole file.` }) : null])
 }
 async function dropDisk(kind, ask) {
   if (ask && !confirm(`${ask} This can't be undone.`)) return
   const r = await act('/api/disk-drop', { kind })
   if (!r) return
   drawDiskUse(r)
+  for (const k of Object.keys(SHOWING)) loadShown(k, SHOWING[k].stack.at(-1)) // what's listed: as it is now
   toast(r.freed ? `deleted: ${bytes(r.freed)} freed` : 'nothing to delete')
 }
 async function cleanSnapshots() {

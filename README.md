@@ -306,7 +306,8 @@ installs it first.
 4. **Logs**: what's written down, and a viewer for each request. **Import & export**: take your setup to
    another computer. **Disk use**: everything HeartCode keeps (snapshots, saved tool outputs, background
    commands' logs, pasted text, logs, sessions, saved web pages, settings), how much room each takes, and a
-   button to delete or clean each; each project's snapshots, what's left out of them and why, **Delete
+   button to delete or clean each; **Show** lists what's in each (biggest first), **View** shows a file, **Open
+   folder** opens it in your file manager; each project's snapshots, what's left out of them and why, **Delete
    snapshots** for one project; and the rest of the settings as files. When HeartCode's data passes 2 GB (and
    again each time it doubles), the terminal says so once.
 
