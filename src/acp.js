@@ -168,6 +168,7 @@ export async function runAcp({ makeApp, workflow = false, version, permission = 
       conn.send({ id: null, error: { code: -32700, message: 'parse error' } })
       continue
     }
+    if (!msg || typeof msg !== 'object') continue
     if (msg.method === undefined && msg.id !== undefined) {
       // an answer to one of HeartCode's requests
       const p = conn.pending.get(msg.id)

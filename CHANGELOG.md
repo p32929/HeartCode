@@ -2,6 +2,54 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.285 (2026-12-25)
+
+A crash is always written down, and the terminal says where. Files and replies that are not the expected shape no
+longer crash HeartCode.
+
+**Where to look**
+- Every crash is written to `~/.heart/crashes/<run>.log`, with its stack, whatever logs are switched on (also with
+  `HEART_LOG=off`). API keys are hidden. The newest 20 runs' files are kept. With `--temp` they go to the system's
+  temp folder (`heart-crashes-<you>`), so they outlive the run.
+- The terminal gives that file's path and /settings → Logs, which has a new **Crashes** tab. This covers the engine
+  being started again, HeartCode stopping (said after the terminal is restored), `-p` (on stderr), a task or command
+  that fails on a bug, and an error of its own while the errors log is off.
+- An engine that keeps dying (more than 3 times in 30 s) is no longer started again for ever: HeartCode stops and
+  says why.
+- Unhandled rejections are said once instead of only reaching a log that is off by default.
+
+**No longer crashes**
+- A config, theme, keybindings, sessions index or other settings file holding `null` or the wrong kind of value.
+- A session file edited by hand, cut short or from an older version (missing turns, empty messages, no date).
+- A model reply with a null body, thinking sent as an object, tool call arguments sent as an object, or half a tool
+  call.
+- A null line or message from an MCP server, an editor (ACP), a stream-json caller or the page checker.
+- A bug in drawing, a mouse click or a paste: said once, and the keys keep working.
+
+## 0.1.284 (2026-12-25)
+
+Disk use: see and open what HeartCode keeps, not only its size.
+- **Show** on each kind lists what's in it, biggest first, with its size and when it last changed. Sessions and
+  saved web pages are listed per project. A folder opens in place (‹ Back); past 100 items, **Show all**.
+- **View** shows a file in the page: text (JSON laid out, compressed session parts opened) up to its first half
+  MB, and images as they are.
+- **Open folder** opens it in Finder, Explorer or your desktop's file manager (the system's own `open`,
+  `explorer`, `xdg-open`). Over SSH, or with no file manager, the path is copied instead and the page says so.
+- Only HeartCode's own folders can be listed, shown or opened, even through a link.
+- Fix: the temp folder was found twice on macOS (`/var` is `/private/var`), so its sessions counted twice in Disk
+  use and the cleanup after an update went through it twice.
+
+## 0.1.283 (2026-12-25)
+
+- **↑ pressed while HeartCode was still starting no longer fills the screen with errors.** The place in your
+  earlier messages was only set at the first prompt, so ↑ or ↓ before it emptied the input box into nothing
+  and everything that read it failed. It is set from the start now; an early ↑ recalls your last message.
+- **An error of HeartCode's own says where the rest of it is**: the errors log's path (and /settings → Logs),
+  or, with that log off (the default), that it was not logged and where to switch it on. The same error is said
+  once, not on every frame.
+- **The screen's own lines reach the logs.** With a log switched on, the screen's errors and crashes, and the
+  messages you type, were not written: the main thread never learned which logs were on. It does now.
+
 ## 0.1.282 (2026-12-23)
 
 A session's parts are kept gzipped, and what is already on disk is converted on update, with nothing lost.

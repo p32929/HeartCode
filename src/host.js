@@ -16,7 +16,7 @@ import { Tabs } from './tabs.js'
 import { statusLine } from './statusbar.js'
 import { RIGHT_AWAY, ARGS, isCommandLine, NEWLINE_KEY } from './commands.js'
 import { readJson, CONFIG_FILE, VERSION, AUTO_MODEL, isAuto } from './config.js'
-import { log } from './log.js'
+import { log, logKinds, ownError, useRequestLog, writeCrash, crashWhere } from './log.js'
 import { readPart } from './parts.js'
 import { ignoreSignal } from './guard.js'
 
@@ -44,18 +44,36 @@ export class Host {
     }
     // A bug in HeartCode's screen itself: logged and said, and it goes on; only before the screen is up does it stop.
     process.on('uncaughtException', (e) => {
-      log('crash', e.stack)
-      const ui = this.active()
-      if (ui?.full) {
-        try {
-          return ui.warn(`HeartCode hit an error of its own and carried on: ${e.message} (the whole of it is in the errors log)`)
-        } catch {}
-      }
-      ui?.close()
-      console.error(`${c.red('crash:')} ${e.stack}`)
-      process.exit(1)
+      if (this.active()?.full) return this.caught(e, 'screen error')
+      this.die('screen crash', e)
     })
-    process.on('unhandledRejection', (e) => log('crash', 'unhandled rejection:', e?.stack ?? e))
+    process.on('unhandledRejection', (e) => (e?.name === 'AbortError' ? log('crash', 'unhandled rejection:', e.stack) : this.caught(e, 'unhandled rejection')))
+  }
+
+  // An error of HeartCode's own on this thread: said once, on the screen (without one, on stderr)
+  caught(e, what) {
+    const say = ownError(e, what)
+    if (!say) return
+    const ui = this.active()
+    if (!ui?.full) return void console.error(say)
+    try {
+      ui.warn(say)
+    } catch {}
+  }
+  // The end: the terminal put back first, then what happened and where the whole of it is
+  die(what, e) {
+    const file = writeCrash(what, e)
+    log('crash', e?.stack ?? e)
+    this.restore()
+    console.error(`${c.red('crash:')} HeartCode stopped: ${e?.message ?? e} (${crashWhere(file)})`)
+    process.exit(1)
+  }
+  restore() {
+    for (const t of this.byKey.values()) {
+      try {
+        t.ui?.close()
+      } catch {}
+    }
   }
 
   active() {
@@ -68,11 +86,12 @@ export class Host {
     this.attach_(new Worker(ENGINE, { argv: this.argv, execArgv: [], stdin: this.kind === 'own', workerData: { color: this.color, kind: this.kind, generation: this.generation } }))
   }
   // the engine bin/heartcode.js started: what it said meanwhile (early) is taken in now
-  adopt({ worker, early, keep }) {
+  adopt({ worker, early, keep, died = {} }) {
     this.generation = 1
     worker.off('message', keep)
     this.attach_(worker)
     for (const m of early) this.onMessage(m)
+    if (died.code !== undefined) setImmediate(() => ((this.crashed = died.error ?? null), this.onExit(died.code)))
   }
   attach_(worker) {
     this.worker = worker
@@ -92,12 +111,17 @@ export class Host {
   onExit(code) {
     if (this.stopping) return this.stopping(code)
     if (this.crashed && this.kind !== 'own') return this.recover(this.crashed)
-    if (this.crashed) console.error(`${c.red('crash:')} ${this.crashed.stack ?? this.crashed}`)
-    for (const t of this.byKey.values()) t.ui?.close()
-    setImmediate(() => process.exit(this.crashed ? 1 : code)) // after what it wrote last has gone out
+    if (this.crashed) return this.die('engine crash', this.crashed)
+    this.restore()
+    if (this.fatal) console.error(this.fatal) // the engine's last words, on the terminal as it was
+    setImmediate(() => process.exit(code)) // after what it wrote last has gone out
   }
   recover(e) {
     log('error', `the engine crashed and is started again: ${e.stack ?? e}`)
+    // one that dies as it starts, again and again, is not started for ever
+    this.restarts = (this.restarts ?? []).filter((at) => Date.now() - at < 30_000).concat(Date.now())
+    if (this.restarts.length > 3) return this.die('engine crashes again and again', e)
+    const where = crashWhere(writeCrash('engine crash (started again)', e))
     this.start()
     for (const t of this.byKey.values()) {
       if (!t.ui || t.ui.closed) continue
@@ -105,7 +129,7 @@ export class Host {
         t.ui.idle()
         t.ui.cancelAsk()
         t.ui.setDialog(null)
-        t.ui.warn(`HeartCode's engine hit an error and was started again: ${e.message} (the conversation goes on from its last save)`)
+        t.ui.warn(`HeartCode's engine hit an error and was started again: ${e.message} (the conversation goes on from its last save · ${where})`)
       } catch {}
       Object.assign(t, { marks: new Map(), responses: new Map(), dialog: null })
       this.post({ t: t.key, open: { ...t.opts, recover: true, root: t.state?.root ?? t.opts.root, chat: t.state?.started && t.state?.chatId ? { id: t.state.chatId } : null } })
@@ -282,15 +306,17 @@ export class Host {
   // ---- from the engine ----
   onMessage(m) {
     try {
+      if ('fatal' in m) return void (this.fatal = m.fatal)
       if (m.t !== undefined) return this.onTab(m)
       if (m.tabs) return this.onTabs(m)
       if ('exit' in m) return this.shutdown(m.exit)
       if ('theme' in m) return setTheme(m.theme)
+      if ('logKinds' in m) return void Object.assign(logKinds, m.logKinds)
       if ('running' in m) return void (this.running = m.running)
       if ('title' in m) return void (process.stdout.isTTY && process.stdout.write(m.title))
       if ('restart' in m) return this.restart(m.restart)
     } catch (e) {
-      log('crash', `from the engine (${Object.keys(m).join(',')}): ${e.stack}`)
+      this.caught(e, `message from the engine (${Object.keys(m ?? {}).join(',')})`)
     }
   }
   onTabs(m) {
@@ -430,7 +456,7 @@ export class Host {
           return reply({ v: null })
       }
     } catch (e) {
-      log('crash', `answering ${m.m}: ${e.stack}`)
+      this.caught(e, `answering ${m.m}`)
       reply({ v: null })
     }
   }
@@ -478,7 +504,9 @@ export async function runHost({ argv, kind, color, worker }) {
     })
   }
   delete process.env.HEART_RESTARTED // not passed on to the commands it runs (the engine reads it from its own copy first)
-  setTheme(readJson(CONFIG_FILE, {}).theme) // the engine says again once it has read the settings
+  const cfg = readJson(CONFIG_FILE, {})
+  setTheme(cfg.theme) // the engine says again once it has read the settings
+  useRequestLog(cfg) // which logs are on (the screen writes its own lines too); the engine says again, --logs included
   const host = new Host({ argv, kind, color, worker })
   host.cwd = cwdOf(argv)
   if (kind === 'own') return // the engine has the terminal; this process only ends when it does

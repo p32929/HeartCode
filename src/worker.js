@@ -3,7 +3,8 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { listFiles, foldersOf, searchScan, copyTree, folderEntries, fileState } from './files.js'
 import { repoMap, knownNames } from './repomap.js'
-import { scan, clean, sizes, remove, diskUse, dropKind } from './snapstore.js'
+import { scan, clean, sizes, remove } from './snapstore.js'
+import { diskUse, dropKind, diskList, diskRead } from './disk.js'
 import { tidy } from './tidy.js'
 import { gzipParts } from './parts.js'
 
@@ -21,6 +22,8 @@ const JOBS = {
   snapdelete: remove,
   diskuse: diskUse,
   dropkind: dropKind,
+  disklist: diskList,
+  diskread: diskRead,
   tidy,
   gzparts: ({ dirs }) => dirs.map((d) => gzipParts(d)),
 }

@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { heart, events, project, config, fake, FAKE, SANDBOX, todo, write, sh, resultsOf, callsOf, answerOf, sent, manual, orchestra, job, profile, logText, fresh, json, stream, deal } from './lib.mjs'
+import { heart, events, project, config, fake, FAKE, SANDBOX, todo, write, sh, resultsOf, callsOf, answerOf, sent, manual, orchestra, job, profile, logText, fresh, json, stream, deal, plain } from './lib.mjs'
 import { toolNames, sentText } from './fake.mjs'
 const test = deal(globalThis.PART ?? 0, 2) // part of the file's tests: see the thin files that import this one
 
@@ -492,4 +492,13 @@ test('the cache marks are on the request, and the fake\'s cached tokens are read
   assert.ok(JSON.stringify(a.body.messages).includes('"cache_control":{"type":"ephemeral"}'), 'the cache mark is on the request')
   const text = JSON.stringify(b.body)
   assert.ok(text.includes('cache_control'))
+})
+
+test('-p when the engine crashes: stderr says so and names the crash file, which has the stack', async () => {
+  await fresh({ text: 'OK' })
+  const r = await run(['Reply OK'], { env: { HEART_TEST_CRASH_AFTER: '1', HEART_LOGS: project() } }) // its logs apart: this crash is meant
+  assert.equal(r.code, 1)
+  const file = /crash: HeartCode stopped: a test crash of the engine \(details: (.*?\.log) or \/settings → Logs\)/.exec(plain(r.err))?.[1]
+  assert.ok(file, r.err.slice(-600))
+  assert.match(fs.readFileSync(file, 'utf8'), /a test crash of the engine\n\s+at /)
 })

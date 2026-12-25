@@ -286,6 +286,7 @@ class Server {
         return log('mcp', `${this.name} sent a non-JSON line: ${line.slice(0, 200)}`)
       }
     }
+    if (!msg || typeof msg !== 'object') return
     // a long call saying it's still at work: its time to answer starts again
     if (msg.method === 'notifications/progress') return this.pending.get(msg.params?.progressToken)?.alive?.()
     if (msg.id !== undefined && (msg.result !== undefined || msg.error) && this.pending.has(msg.id)) {
@@ -339,7 +340,7 @@ class Server {
       let cursor
       do {
         const r = await this.request('tools/list', cursor ? { cursor } : {}, 120_000, signal)
-        this.tools.push(...(r.tools ?? []))
+        this.tools.push(...[r?.tools ?? []].flat().filter((t) => typeof t?.name === 'string'))
         cursor = r.nextCursor
       } while (cursor)
       this.hub.remember(this)

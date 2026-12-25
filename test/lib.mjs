@@ -107,8 +107,8 @@ export const KEY = {
 
 // HeartCode in full screen on a pseudo-terminal (python3's pty; not on Windows). Keys go in as typed;
 // what it drew comes back. waitFor(text or regex): resolves once it's on screen since the last mark.
-export function tui(args = [], { cwd = project(), rows = 40, cols = 120 } = {}) {
-  const p = spawn('python3', ['-I', PTY, String(rows), String(cols), process.execPath, BIN, ...args], { cwd, env: { ...process.env, TERM: 'xterm-256color' } })
+export function tui(args = [], { cwd = project(), rows = 40, cols = 120, env = {} } = {}) {
+  const p = spawn('python3', ['-I', PTY, String(rows), String(cols), process.execPath, BIN, ...args], { cwd, env: { ...process.env, TERM: 'xterm-256color', ...env } })
   let raw = ''
   let mark = 0
   let exited = null

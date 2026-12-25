@@ -9,6 +9,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { work } from './work.js'
+import { spawn } from 'node:child_process'
+import { inHeart } from './disk.js'
 import { HOME, saveConfig, readJson, writeJson, outOfGit, byName, takeIn, whatOf, VERSION, speedOf, SPEED_LIMITS, HELPER_JOBS, helpersOf, testWaitOf, fitTimes } from './config.js'
 import { newer } from './update.js'
 import { DEFAULT_SERVERS, mcpAuth, serverName } from './mcp.js'
@@ -34,7 +36,7 @@ import { connect, sendTelegram, tokenHint, tgReady, EVENTS } from './telegram.js
 import { alert, ALERT_EVENTS } from './alert.js'
 import { searchSettings, testSearxng, ENGINE_NAMES } from './web.js'
 import { recordOf, unreliable, records } from './record.js'
-import { log, LOGS, REQUESTS, useRequestLog, listRequests, readRequest, pruneLogs, logDays, logSize, clearLogs, LOG_KINDS, LOG_SAMPLES, kindsOn, listLogRuns, readLog } from './log.js'
+import { log, LOGS, REQUESTS, useRequestLog, listRequests, readRequest, pruneLogs, logDays, logSize, clearLogs, LOG_KINDS, LOG_SAMPLES, kindsOn, listLogRuns, readLog, listCrashes } from './log.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
 
 const PAGE = new URL('./settings.html', import.meta.url)
@@ -175,6 +177,23 @@ function forgetList(...names) {
   if (!names.some((n) => n in all)) return
   for (const n of names) delete all[n]
   writeJson(LISTS, all)
+}
+
+// A file shown in its folder, or a folder opened, in the system's file manager (Finder, Explorer, the desktop's):
+// false over SSH (that screen isn't this machine's) or with none to open it
+function reveal(p) {
+  if (process.env.SSH_CONNECTION || process.env.HEART_NO_BROWSER) return false
+  if (process.platform !== 'darwin' && process.platform !== 'win32' && !onPath('xdg-open')) return false // a desktop without one
+  const dir = fs.statSync(p).isDirectory()
+  const [cmd, ...args] = process.platform === 'darwin' ? ['open', ...(dir ? [p] : ['-R', p])] : process.platform === 'win32' ? ['explorer', dir ? p : `/select,${p}`] : ['xdg-open', dir ? p : path.dirname(p)]
+  try {
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true })
+    child.on('error', () => {})
+    child.unref()
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function startSettings({ cfg, apply = () => {}, port = 0, root = process.cwd(), onLoginMcp = null, onFolder = () => {} } = {}) {
@@ -667,6 +686,13 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
     // out of it; cleaned now (as the pass every few hours does, and everything packed); one project's deleted. In a worker.
     'GET /api/snapshots': () => work('snapsizes', { home: HOME }),
     'GET /api/disk-use': () => work('diskuse', { home: HOME, logs: LOGS }),
+    'POST /api/disk-list': ({ kind, dir }) => work('disklist', { home: HOME, logs: LOGS, kind: String(kind ?? ''), ...(dir && { dir: String(dir) }) }),
+    'POST /api/disk-file': ({ file }) => work('diskread', { home: HOME, logs: LOGS, file: String(file) }),
+    'POST /api/disk-open': ({ file }) => {
+      file = String(file ?? '')
+      if (!inHeart({ home: HOME, logs: LOGS }, file) || !fs.existsSync(file)) throw new Error("that isn't HeartCode's")
+      return { opened: reveal(file), path: file }
+    },
     'POST /api/disk-drop': async ({ kind }) => ({ ...(await work('dropkind', { home: HOME, kind: String(kind) })), ...(await work('diskuse', { home: HOME, logs: LOGS })) }),
     'POST /api/snapshots/clean': async () => {
       const did = await work('snapclean', { home: HOME, force: true })
@@ -1097,7 +1123,7 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
       return state()
     },
     // The text logs: the runs that have some, and one kind of one run (its last megabyte)
-    'GET /api/log-runs': () => ({ runs: listLogRuns() }),
+    'GET /api/log-runs': () => ({ runs: [...listLogRuns(), ...listCrashes()] }),
     'POST /api/log-read': ({ run, kind }) => readLog(run, kind),
     // The requests log: the newest first; one in full
     'GET /api/requests': () => ({ items: listRequests() }),

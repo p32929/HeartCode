@@ -90,8 +90,8 @@ export class Tabs {
   key(what) {
     if (this.locked) return
     const i = this.list.indexOf(this.at)
-    if (what === 'close_tab') return this.at.ui.onCloseTab?.()
-    if (what === 'new_tab') return this.add({ root: this.at.root ?? this.at.app?.root })
+    if (what === 'close_tab') return this.at?.ui.onCloseTab?.()
+    if (what === 'new_tab') return this.add({ root: this.at?.root ?? this.at?.app?.root })
     if (what === 'next_tab' || what === 'prev_tab') return this.show(this.list[(i + (what === 'next_tab' ? 1 : this.list.length - 1)) % this.list.length])
     const n = /^tab_(\d)$/.exec(what)?.[1]
     if (n) this.show(this.list[Number(n) - 1])

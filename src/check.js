@@ -213,7 +213,12 @@ export async function openPage(url, { width = 1280, height = 800, signal } = {})
     const loadWait = () => (onLoad = new Promise((r) => (loaded = r)))
     loadWait()
     ws.onmessage = (m) => {
-      const d = JSON.parse(m.data)
+      let d
+      try {
+        d = JSON.parse(m.data)
+      } catch {
+        return
+      }
       if (d.id) return pending.get(d.id)?.(null, d), pending.delete(d.id)
       const p = d.params
       if (d.method === 'Page.loadEventFired') loaded()

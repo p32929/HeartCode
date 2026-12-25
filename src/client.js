@@ -784,11 +784,11 @@ export class Client {
       return r
     }
     if (!req.stream) {
-      const data = await res.json()
+      const data = (await res.json()) ?? {}
       const choice = data.choices?.[0] ?? {}
       const msg = choice.message ?? {}
       this.#reasoningField(msg)
-      const r = count(done(textOf(msg.content), msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? '', msg.tool_calls ?? [], data.usage, choice.finish_reason, thinks))
+      const r = count(done(textOf(msg.content), textOf(msg.reasoning_content ?? msg.reasoning ?? msg.thinking), msg.tool_calls, data.usage, choice.finish_reason, thinks))
       if (msg.images?.length) r.images = msg.images // a model that makes images (OpenRouter: [{ image_url: { url: 'data:…' } }]), asked without streaming
       return r
     }
@@ -851,6 +851,7 @@ export class Client {
         } catch {
           continue
         }
+        if (!chunk) continue
         if (chunk.error) {
           // an error sent in the stream: its status from its code, else a "too large" one as 400
           // (sent smaller, not again as it is), else a server error (tried again, a few times)
@@ -875,23 +876,24 @@ export class Client {
         if (ch.finish_reason || d.content?.length || d.reasoning_content || d.reasoning || d.thinking || d.tool_calls?.length) started()
         this.#reasoningField(d)
         if (Array.isArray(d.content)) d.content = textOf(d.content)
-        const r = d.reasoning_content || d.reasoning || d.thinking
+        const r = textOf(d.reasoning_content || d.reasoning || d.thinking)
         if (r) {
           reasoning += r
           onReasoning?.(r)
           watch('reasoning', reasoning)
         }
-        for (const tc of d.tool_calls ?? []) {
+        for (const tc of [d.tool_calls ?? []].flat()) {
+          if (!tc) continue
           const i = tc.index ?? (tc.id ? calls.length : Math.max(calls.length - 1, 0))
           const call = (calls[i] ??= { id: '', type: 'function', function: { name: '', arguments: '' } })
           if (tc.id) call.id = tc.id
           if (tc.function?.name) call.function.name ||= tc.function.name
-          if (tc.function?.arguments) call.function.arguments += tc.function.arguments
+          if (tc.function?.arguments) call.function.arguments += argsText(tc.function.arguments)
           if (tc.extra_content) call.extra_content = { ...call.extra_content, ...tc.extra_content } // Gemini's thought_signature: refused next time without it
           onToolDelta?.(call.function.name, call.function.arguments, i, calls)
           watch(`call ${i}`, call.function.arguments)
         }
-        if (d.content) {
+        if (typeof d.content === 'string' && d.content) {
           content += d.content
           const t = thinkOf(content)
           if (onReasoning && t.length > thought.length && t.startsWith(thought)) {
@@ -983,11 +985,17 @@ export function simpleSchema(x) {
 }
 
 // Message content as text: a string, or a list of parts ({ type: 'text', text }).
-const textOf = (c) => (Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : (p?.text ?? ''))).join('') : (c ?? ''))
+const textOf = (c) => (Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : (p?.text ?? ''))).join('') : typeof c === 'string' ? c : (c?.text ?? ''))
+// A call's arguments as the text they are meant to be (some servers send the object itself)
+const argsText = (a) => (typeof a === 'string' ? a : JSON.stringify(a ?? {}))
 
 function done(raw, reasoning, toolCalls, usage, finishReason, thinks) {
-  const calls = toolCalls.filter((c) => c?.function?.name)
-  calls.forEach((c, i) => (c.id ||= callId(`${Date.now()}_${i}_${Math.random()}`)))
+  // whatever a server sent: from here on every call has a name, its arguments as text and an id
+  const calls = [toolCalls ?? []].flat().filter((c) => typeof c?.function?.name === 'string' && c.function.name)
+  calls.forEach((c, i) => {
+    c.function.arguments = argsText(c.function.arguments ?? '')
+    c.id = String(c.id || callId(`${Date.now()}_${i}_${Math.random()}`))
+  })
   return {
     content: stripThink(raw, thinks),
     reasoning: (reasoning || thinkOf(raw)).trim(),

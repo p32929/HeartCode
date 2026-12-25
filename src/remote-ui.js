@@ -11,9 +11,10 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ownAsk, PERMISSIONS } from './ui.js'
 import { voiceProblem } from './voice.js'
-import { log, logContext } from './log.js'
+import { log, logContext, kindsChanged, ownError } from './log.js'
 
 const post = (m) => parentPort.postMessage(m)
+if (parentPort) kindsChanged.tell = (logKinds) => post({ logKinds }) // the screen's own lines and errors go in the same logs
 export const inWorker = Boolean(parentPort)
 export const color = Boolean(workerData?.color) // the terminal's colors, as the main thread sees them (ui.js)
 
@@ -28,7 +29,8 @@ parentPort?.on('message', (m) => {
     if (m.t !== undefined && uis.has(m.t) && !('open' in m)) return uis.get(m.t).handle(m)
     for (const [kind, fn] of handlers) if (kind in m) return fn(m)
   } catch (e) {
-    log('crash', `message from the screen (${Object.keys(m).join(',')}): ${e.stack}`)
+    const say = ownError(e, `message from the screen (${Object.keys(m ?? {}).join(',')})`)
+    if (say) [...uis.values()][0]?.warn(say)
   }
 })
 
@@ -309,7 +311,8 @@ export class RemoteUI {
       try {
         st = this.state()
       } catch (e) {
-        return log('crash', `screen state: ${e.stack}`)
+        const say = ownError(e, 'screen state')
+        return say && this.warn(say)
       }
       const text = JSON.stringify(st)
       if (text === this.lastState) return
@@ -390,4 +393,5 @@ export const restart = (args) => post({ restart: args }) // into a newer HeartCo
 export const title = (text) => post({ title: text })
 export const running = (n) => post({ running: n }) // commands being waited on (a signal while one runs came from it: guard.js)
 export const themeIs = (name) => post({ theme: name })
+export const tellFatal = (line) => post({ fatal: line }) // why the engine ends, for the main thread to say once the terminal is back
 export { logContext, AsyncLocalStorage }

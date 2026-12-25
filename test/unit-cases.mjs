@@ -1527,3 +1527,51 @@ test('slow file work runs in a worker: a search through a big folder leaves the 
     fs.rmSync(big, { recursive: true, force: true })
   }
 })
+
+test('an error of HeartCode\'s own: said once, with where the whole of it is; with the errors log off, in the crash file', async () => {
+  const { ownError, logKinds, LOG_DIR, CRASH_FILE } = await import('../src/log.js')
+  const had = logKinds.errors
+  logKinds.errors = false
+  const say = ownError(new Error('one\nthing'))
+  assert.ok(say.endsWith(`carried on: one thing (details: ${CRASH_FILE} or /settings → Logs)`), say)
+  assert.match(fs.readFileSync(CRASH_FILE, 'utf8'), /\[crash\] own error[^\n]*\nError: one\nthing\n\s+at /)
+  assert.equal(ownError(new Error('one\nthing')), null) // again (from anywhere): quiet
+  logKinds.errors = true
+  const e = new Error('another')
+  assert.ok(ownError(e).includes(path.join(LOG_DIR, 'errors.log')))
+  assert.match(fs.readFileSync(path.join(LOG_DIR, 'errors.log'), 'utf8'), /\[crash\] Error: another/)
+  logKinds.errors = had
+  fs.rmSync(path.join(LOG_DIR, 'errors.log')) // meant: the runner fails a run that leaves a logged crash
+})
+
+test('a corrupt or half-written session opens with what is there, or not at all; files that hold null are as if absent', async () => {
+  const { readChatFile } = await import('../src/sessions.js')
+  const { readJson } = await import('../src/config.js')
+  const dir = project({ 'bad.json': '{"id":', 'null.json': 'null', 'odd.json': JSON.stringify({ id: 'x', messages: [null, { role: 'assistant', tool_calls: [null, {}] }], turns: [null, {}], log: null }) })
+  assert.equal(readChatFile(path.join(dir, 'bad.json')), null)
+  assert.equal(readChatFile(path.join(dir, 'null.json')), null)
+  const c = readChatFile(path.join(dir, 'odd.json'))
+  assert.deepEqual([c.messages, c.turns, c.history], [[{ role: 'assistant', tool_calls: [] }], [{ task: '', files: {} }], []])
+  assert.deepEqual(readJson(path.join(dir, 'null.json'), {}), {})
+})
+
+test('a model reply with null content and half a tool call is made whole', async () => {
+  const { Client } = await import('../src/client.js')
+  const http = await import('node:http')
+  const bodies = [{ choices: [{ message: { content: null, reasoning: { text: 'hm' }, tool_calls: [null, {}, { function: { name: 'read_file', arguments: { path: 'a' } } }] } }] }, null]
+  const server = http.createServer((q, res) => res.end(JSON.stringify(bodies.shift()))).listen(0)
+  const client = new Client({ baseUrl: `http://127.0.0.1:${server.address().port}/v1`, model: 'm' })
+  const r = await client.chat({ messages: [{ role: 'user', content: 'x' }], stream: false }, {})
+  assert.deepEqual([r.content, r.reasoning, r.toolCalls.map((t) => [t.function.name, t.function.arguments, Boolean(t.id)])], ['', 'hm', [['read_file', '{"path":"a"}', true]]])
+  const none = await client.chat({ messages: [{ role: 'user', content: 'x' }], stream: false }, {}) // a body that is just null
+  assert.deepEqual([none.content, none.toolCalls], ['', []])
+  server.close()
+})
+
+test('a bad message between the screen and the engine is logged, not thrown', async () => {
+  const { Host } = await import('../src/host.js')
+  const said = []
+  const host = Object.assign(Object.create(Host.prototype), { byKey: new Map(), caught: (e, what) => said.push(what) })
+  for (const m of [null, { tabs: 'show' }, { t: 'gone' }]) host.onMessage(m)
+  assert.equal(said.length, 1)
+})

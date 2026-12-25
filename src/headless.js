@@ -18,7 +18,7 @@
 // told to the model. Logs go to their files (or HEART_LOG), never stdout; warnings and retries go to
 // stderr with --verbose (and, in stream-json, as system lines).
 import readline from 'node:readline'
-import { log } from './log.js'
+import { log, errorText } from './log.js'
 import { packed } from './sessions.js'
 import { asks, fromLists } from './permissions.js'
 import { clip, TOOL_DEFS, extraTools, loadMcpTools, mcpName, failed as toolFailed } from './tools.js'
@@ -268,7 +268,7 @@ export async function runHeadless(app, opts) {
       const skill = k && app.skills.get(k[1].replace(/^skill:/, '')) // /name or /skill:name, as in the full screen
       answer = await s.run(skill && skill.use !== 'model' ? await app.expandSkill(skill, k[2]) : text, current.ctl.signal, images)
     } catch (e) {
-      error = current.ctl.signal.aborted ? 'interrupted' : e.message
+      error = current.ctl.signal.aborted ? 'interrupted' : errorText(e)
       if (e.maxTurns) current.maxTurns = true
       log('error', error, e.stack)
     } finally {
@@ -314,6 +314,7 @@ export async function runHeadless(app, opts) {
       log('headless', `not JSON: ${clip(line, 200)}`)
       continue
     }
+    if (!msg || typeof msg !== 'object') continue
     if (msg.type === 'control_request') {
       // as Claude Code answers them: initialize (an SDK's first line), interrupt, a permission mode (and
       // HeartCode's set_effort);
