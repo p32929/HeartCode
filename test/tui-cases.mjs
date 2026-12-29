@@ -63,8 +63,9 @@ test('/select_model: typing to search, moving, picking and unpicking never freez
   await t.type(name.slice(0, 5), { quiet: 500 })
   for (let i = 0; i < 12; i++) await t.type(KEY.up, { quiet: 60 })
   for (let i = 0; i < 6; i++) await t.type(KEY.down, { quiet: 60 })
-  await t.type(' ', { quiet: 300 }) // picked: it moves up under Picked, the cursor with it
-  assert.match(t.since() + (await t.type(' ', { quiet: 300 })), /Picked/) // and back
+  const picked = await t.type(' ', { quiet: 300 }) // picked where it is: marked 1, nothing moves
+  assert.match(picked.slice(picked.lastIndexOf('Models for')), /❯  1  \S+[\s\S]*1 picked|1 picked[\s\S]*❯  1  \S+/)
+  assert.match(await t.type(' ', { quiet: 300 }), /Space picks one/) // and unpicked
   await t.type(KEY.backspace.repeat(5) + KEY.right + KEY.left, { quiet: 400 })
   await t.alive()
   await t.type(KEY.esc, { quiet: 500 })
@@ -330,7 +331,7 @@ test('/select_model: tabs for the orchestrator and the workers (manual: Models),
   const keys = (l) => (Array.isArray(l) ? l.map((x) => `${x.provider}/${x.model}`) : l)
   try {
     const screen = await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    for (const said of [/Mode +Orchestrator +· +Manual/, /For this project only/, /▸ Orchestrator +Workers/, /Same as every project/, /HeartCode picks the best/, /These models/, /Picked/, /All models/, /Enter save/]) assert.match(screen, said)
+    for (const said of [/Mode +Orchestrator +· +Manual/, /For this project only/, /▸ Orchestrator +Workers/, /Same as every project/, /HeartCode picks the best/, /These models/, /Models +Space picks one · type to search/, /Enter save/]) assert.match(screen, said)
     // Alt+A ticks every model in the Orchestrator column; Enter with the cursor on a choice row still saves the ticks
     await t.type(KEY.alt('a'), { quiet: 400 })
     await t.type(KEY.enter, { quiet: 900 })

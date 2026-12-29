@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.290 (2026-12-29)
+
+`/select_model`: picking a model no longer moves it out of the list. Every model stays where it is in your list; the
+picked ones are marked in place (numbered in the order they take over; workers ✔), and "These models" names them.
+
 ## 0.1.289 (2026-12-29)
 
 `/select_model`, Workers tab: **The orchestrator's models** (was "None"). The jobs go to the model(s) picked on the

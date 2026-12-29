@@ -437,8 +437,8 @@ function pickView(items, filter, pick = {}) {
 }
 
 // /select_model's screen (ui.selectModels): a tab per role (orchestrator mode: Orchestrator, Workers; manual: Models),
-// its three choices, the models it picked (numbered where the order is who takes over), then all the others,
-// filtered by what's typed. Lines that aren't choices are headers (raw: drawn as they are)
+// its three choices, then every model in your list's order, the picked ones marked where they are (numbered where
+// the order is who takes over), filtered by what's typed. Lines that aren't choices are headers (raw: as they are)
 const GRID_NAME = { orchestrators: 'Orchestrator', workers: 'Workers', session: 'Models' }
 function gridView(items, filter, pick) {
   const g = pick.grid
@@ -448,16 +448,16 @@ function gridView(items, filter, pick) {
   const raw = (value) => ({ header: true, raw: true, value })
   const rows = [raw(cols.length > 1 ? cols.map((r, i) => (i === g.col ? c.accent(c.bold(`▸ ${GRID_NAME[r]}`)) : c.muted(`  ${GRID_NAME[r]}`))).join('     ') + c.faint('     ←→ switches') : `${c.accent(c.bold(GRID_NAME[k]))}${c.faint('  the ones that answer, in turn')}`), raw('')]
   for (const it of items) if (it.radio) rows.push({ value: `${g.choice[k] === it.radio ? '●' : '○'}  ${g.label(k, it.radio)}`, desc: g.says(k, it.radio), item: it })
-  const byKey = new Map(items.filter((x) => x.key).map((x) => [x.key, x]))
-  const picked = g.ticks[k].map((key) => byKey.get(key)).filter(Boolean)
+  // the models where they are in your list (picking one never moves it): picked ones numbered in the order they take
+  // over (workers: ✔), the rest ·; what's typed filters them
   const ordered = k !== 'workers'
-  rows.push(raw(''), raw(`  ${c.muted('Picked')} ${c.faint(picked.length ? `${picked.length}${ordered && picked.length > 1 ? ' · in this order: the next takes over when one fails' : ''}` : 'none yet · Space on a model below')}`))
-  picked.forEach((it, i) => rows.push({ value: `${ordered ? String(i + 1).padStart(2) : ' ✔'}  ${it.label}`, desc: `${it.group} · ${it.using ? 'answering now · ' : ''}${it.desc ?? ''}`, item: it }))
-  rows.push(raw(''), raw(`  ${c.muted('All models')} ${c.faint(filter ? `matching "${filter}"` : '· type to search')}`))
+  const n = g.ticks[k].length
+  rows.push(raw(''), raw(`  ${c.muted('Models')} ${c.faint([n ? `${n} picked${ordered && n > 1 ? ' · numbered in the order they take over' : ''}` : 'Space picks one', filter ? `matching "${filter}"` : 'type to search'].join(' · '))}`))
   for (const it of items) {
-    if (!it.key || g.ticks[k].includes(it.key)) continue
+    if (!it.key) continue
     if (!words.every((w) => `${it.group} ${it.label} ${it.desc ?? ''}`.toLowerCase().includes(w))) continue
-    rows.push({ value: ` ·  ${it.label}`, desc: `${it.group} · ${it.using ? 'answering now · ' : ''}${it.desc ?? ''}`, item: it })
+    const at = g.ticks[k].indexOf(it.key)
+    rows.push({ value: `${at < 0 ? ' ·' : ordered ? String(at + 1).padStart(2) : ' ✔'}  ${it.label}`, desc: `${it.group} · ${it.using ? 'answering now · ' : ''}${it.desc ?? ''}`, item: it })
   }
   return rows
 }
@@ -2975,7 +2975,7 @@ export class UI {
     // workers on "the orchestrator's models": the ones the Orchestrator tab has now, named
     const nameOf = (key) => spec.models.find((m) => m.key === key)?.model ?? key
     const orchNow = () => (g.choice.orchestrators === 'choose' && g.ticks.orchestrators.length ? g.ticks.orchestrators.map(nameOf).join(', ') : g.choice.orchestrators === 'global' ? spec.globalSays.orchestrators : 'HeartCode\'s pick, the best of yours')
-    g.says = (k, r) => (r === 'global' ? `every project uses: ${spec.globalSays[k]}` : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : g.ticks[k].length ? `${g.ticks[k].length} picked below` : 'pick them below (Space)')
+    g.says = (k, r) => (r === 'global' ? `every project uses: ${spec.globalSays[k]}` : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : g.ticks[k].length ? g.ticks[k].map(nameOf).join(', ') : 'pick them below (Space)')
     const items = () => [
       { label: 'global', radio: 'global' },
       { label: 'auto', radio: 'auto' },
