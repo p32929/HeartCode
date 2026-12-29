@@ -926,7 +926,7 @@ export function extraTools(s) {
     if (s.orchestrator) {
       // the orchestrator's jobs: the kind of work and its size; HeartCode picks the model (orchestrator.js)
       const kinds = ['code', 'bugfix', 'ui', 'review', 'research', 'shell', 'data', 'writing', 'other']
-      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, items: ITEMS, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
+      out.push({ name: 'agent', get description() { return prompt('agent/tool-agent-orchestrator') }, parameters: obj({ description: str, prompt: str, items: ITEMS, kind: { type: 'string', enum: kinds }, size: { type: 'string', enum: ['Quick', 'Everyday', 'Build', 'Expert'] }, level_why: str, images, retry_of: { type: 'integer', description: 'the number of a job whose result wasn\'t good enough' }, unhappy: { type: 'boolean' } }, ['description', 'prompt', 'kind', 'size']) })
     } else out.push({ name: 'agent', get description() { return prompt('agent/tool-agent') }, parameters: obj({ description: str, prompt: str, items: ITEMS, ...(team.length && { model, images }), ...(team.some((t) => t.jobs) && { job }) }, ['description', 'prompt']) })
   }
   return [...out, ...(s.director && s.workflow && !s.appendSystem && !s.ownSystem ? s.director.toolDefs(s) : [])] // manage (director.js); not when a program gives the instructions (--append-system-prompt, --system-prompt)

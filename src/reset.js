@@ -16,7 +16,7 @@ export const RESETS = [
     level: 'providers',
     label: 'Settings and providers',
     desc: 'the above, and the providers with their API keys, MCP sign-ins, what HeartCode learned about each model, prices',
-    files: ['config.json', 'mcp-auth.json', 'models', 'prices.json'],
+    files: ['config.json', 'mcp-auth.json', 'models', 'prices.json', 'out.json'],
   },
   {
     level: 'everything',

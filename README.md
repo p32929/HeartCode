@@ -233,8 +233,10 @@ jobs, like a screenshot to look at or a review, to the workers). With no worker 
 when you want only some, like your uncensored ones. HeartCode gives each job to the best worker for it, from
 the tests, the rankings and the track record. **Level ranges** sets where each model's score (0 to 100, from
 the public rankings, BenchLM's overall score first) puts it on a level: Quick, Everyday, Build, Expert (a job goes
-to a model of its level, and on to the next level up when that fails; a model no ranking knows is Unrated and
-takes Quick's jobs when no Quick model can). The page shows when the project you opened it from has its own picks,
+to a model of its level, and on to the next level up when its work fails there; a model no ranking knows is Unrated and
+takes Quick's jobs when no Quick model can). The orchestrator rates each job by what the worker still has to figure out,
+not by its topic. A model that can't run (refused key, no credit, not signed in, not there, a limit) is no failed work:
+another of the same level takes the job, and it comes later for 30 minutes or as long as its provider says, never out. The page shows when the project you opened it from has its own picks,
 with a button to use the global picks there too.
 
 In the terminal, `/select_model` is one screen for all of it, for that project only (`.heartcode/models.json`, which

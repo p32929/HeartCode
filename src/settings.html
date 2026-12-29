@@ -1820,7 +1820,7 @@ function drawRanges() {
       save(next, `levels: Everyday from ${next[0]}, Build from ${next[1]}, Expert from ${next[2]}`)
     } }))
   $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
-    h('div', { className: 't' }, h('b', { textContent: 'Level ranges' }), h('span', { textContent: `Each model's score (0 to 100, from the rankings) puts it on a level: Quick below ${r[0]}, Everyday ${r[0]} to ${r[1]}, Build ${r[1]} to ${r[2]}, Expert ${r[2]} and up. Unrated is for the models no ranking knows: they take Quick's jobs when no Quick model can. A job goes to a model of its level; when that fails, the next level up.` })),
+    h('div', { className: 't' }, h('b', { textContent: 'Level ranges' }), h('span', { textContent: `Each model's score (0 to 100, from the rankings) puts it on a level: Quick below ${r[0]}, Everyday ${r[0]} to ${r[1]}, Build ${r[1]} to ${r[2]}, Expert ${r[2]} and up. Unrated is for the models no ranking knows: they take Quick's jobs when no Quick model can. A job goes to a model of its level; when its work fails there, the next level up (a model that can't run is replaced by another).` })),
     h('div', { className: 'mt-setc' }, field(0, 'Everyday'), field(1, 'Build'), field(2, 'Expert'),
       same ? null : h('button', { type: 'button', className: 'small ghost', textContent: `Default (${def.join(', ')})`, onclick: () => save(null, 'levels: the default ranges') }))))
 }

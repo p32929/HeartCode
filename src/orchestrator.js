@@ -5,10 +5,12 @@
 //   the best model at that level → it fails: the next two of the level at once (each in a copy of the
 //   project, after asking) → both fail: the best one level up → … → the top fails too: stopped, with
 //   what each model ran into, for the orchestrator to tell you.
-// A model that's rate-limited, down or out of credit is no failure: the next of the level takes the
-// job, and that model is left out for a while. Research is the orchestrator's call, never a block.
+// A model that can't run (no key or credit, not signed in, not there, at a limit, down) is no failure: the next
+// of the level takes the job, and that model (a refused key: its whole provider) comes later for a while. Research is the orchestrator's call, never a block.
 import fs from 'node:fs'
 import path from 'node:path'
+import { HOME, readJson } from './config.js'
+import { cantRun } from './client.js'
 import { bestFirst, levelOf, categoryScore, freeOf, LEVELS, CATEGORY } from './rankings.js'
 import { c, modelName, diffLines, renderDiff } from './ui.js'
 import { record, failedTest, unreliable, byStrength } from './record.js'
@@ -27,23 +29,56 @@ const OLD_SIZES = { small: 'Quick', medium: 'Everyday', big: 'Build', hardest: '
 const CODING = new Set(['code', 'bugfix', 'ui'])
 // what the orchestrator doesn't do itself: workers do (it reads, searches, plans, asks and checks)
 export const ORCHESTRATOR_DENY = ['write_file', 'edit_file', 'apply_patch', 'run_command', 'background', 'mcp']
-const OUT_MS = 30 * 60_000 // a model that's out (rate limit, down, no credit): left out this long
+const OUT_MS = 30 * 60_000 // a model that can't run: later in the order this long, or as long as its provider says
 // The watch on a worker (as Nibedita's): every 30 s what it did is written down; every 60 s a cheap model
 // reads it and says whether it's on track (not: stopped, the next model takes the job); no sign of life
 // for 7 minutes: nudged; for 10: stopped
 // HEART_WATCH="update,check,warn,stop" (seconds) shortens them, to try the watch out; not a setting
 const [UPDATE_MS, CHECK_MS, WARN_MS, KILL_MS] = ((w) => (w.length === 4 && w.every((x) => x > 0) ? w.map((x) => x * 1000) : [30_000, 60_000, 7 * 60_000, 10 * 60_000]))(String(process.env.HEART_WATCH ?? '').split(',').map(Number))
-const out = new Map() // 'provider/model' → until
 const key = (m) => `${m.provider}/${m.model}`
 const name = (m) => `${m.provider} ${m.model}`
 const clip = (t, n) => (String(t ?? '').length > n ? `${String(t).slice(0, n - 1)}…` : String(t ?? ''))
 
-// a failure that says nothing about the model's work: it couldn't be reached, was busy or unpaid
-const unavailable = (e) => e?.status === 429 || e?.status === 402 || e?.status === 408 || e?.status >= 500 || e?.name === 'TimeoutError' || (!e?.status && /fetch failed|ECONN|ENOTFOUND|socket|network|didn't start|not answering|stalled/i.test(e?.message ?? ''))
+// Who can't run for now, kept in HEART_HOME (a restart or another tab doesn't try them again first):
+// 'provider/model', or 'provider/*' (its key refused) → until. Read once, written on change.
+const OUT_FILE = path.join(HOME, 'out.json')
+const allOf = (m) => `${m.provider}/*`
+let outMap = null
+const live = (o) => Object.entries(o).filter(([, until]) => until > Date.now())
+const outs = () => (outMap ??= new Map(live(readJson(OUT_FILE, {}))))
+export const isOut = (m) => [key(m), allOf(m)].some((k) => outs().get(k) > Date.now())
+function saveOuts(gone = []) {
+  const all = { ...readJson(OUT_FILE, {}), ...Object.fromEntries(outs()) } // what another tab wrote stays
+  for (const k of gone) delete all[k]
+  const tmp = `${OUT_FILE}.${process.pid}.tmp`
+  try {
+    fs.mkdirSync(HOME, { recursive: true })
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(live(all))), { mode: 0o600 })
+    fs.renameSync(tmp, OUT_FILE) // whole or not at all
+  } catch (e) {
+    fs.rmSync(tmp, { force: true })
+    log('orchestrator', `out.json not saved: ${e.message}`)
+  }
+}
+// how long e puts a model out: 30 minutes, or its Retry-After (seconds or a date) when that's longer
+export function outFor(e) {
+  const r = e?.retryAfter
+  const ms = Number(r) >= 0 ? Number(r) * 1000 : Date.parse(r) - Date.now()
+  return Number.isFinite(ms) ? Math.max(OUT_MS, ms) : OUT_MS
+}
+export function markOut(m, e) {
+  outs().set([401, 403].includes(e?.status) ? allOf(m) : key(m), Date.now() + outFor(e))
+  saveOuts()
+}
+function markIn(m) {
+  const gone = [key(m), allOf(m)].filter((k) => outs().delete(k))
+  if (gone.length) saveOuts(gone)
+}
+const span = (ms) => (ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 3_600_000)} h`)
 
 // The models that can take a job: tool calls (and sight, for images); per level, best first (free first
 // when nearly as good).
-const weakOf = (m) => out.get(key(m)) > Date.now() || failedTest(m) || unreliable(m)
+const weakOf = (m) => isOut(m) || failedTest(m) || unreliable(m)
 export function ladder(pool, images = false, kind = null) {
   const able = pool.filter((m) => m.tools !== false && (!images || m.images))
   const by = Object.fromEntries(LEVELS.map((l) => [l, []]))
@@ -55,8 +90,11 @@ export function ladder(pool, images = false, kind = null) {
 // The next model(s) for a job: one at its level; after one failed there, the next two at once; after
 // those, one level up. Nothing left above: the rest, best first, one at a time. [] when none is left.
 function next(job, pool) {
-  const strong = pick(job, pool.filter((m) => !weakOf(m)))
-  return strong.length ? strong : pick(job, pool)
+  const probe = { ...job } // looking among the others moves the job's level only when one is found there
+  const strong = pick(probe, pool.filter((m) => !weakOf(m)))
+  if (!strong.length) return pick(job, pool)
+  if (probe.level < SIZES.length) Object.assign(job, { level: probe.level, stage: probe.stage })
+  return strong
 }
 // (one that's left out, failed a test or fails most of its work only comes after all the others: later, never out)
 function pick(job, pool) {
@@ -139,7 +177,7 @@ async function better(s, job, done, dirs, signal) {
 
 // The card in the conversation, the live line above the input (ui.jobs) and the dialog (Alt+O) read a
 // job's record: its tries (model, why it was picked, how it ended), steps, tokens, cost, files, the watch's notes.
-const whyOf = (m, job, lead = 'best') => `${lead} at ${SIZES[Math.min(job.level, 3)]} (${Math.round(categoryScore(m) * 100)}, ${levelOf(m)})${freeOf(m.provider, m.model) ? ', free' : ''}`
+const whyOf = (m, job, lead = 'best') => `${lead} at ${SIZES[Math.min(job.level, 3)]} (${Math.round(categoryScore(m) * 100)}, ${levelOf(m)})${freeOf(m.provider, m.model) ? ', free' : ''}${job.levelWhy && !job.tries.length ? ` · ${job.size}: ${job.levelWhy}` : ''}` // levelWhy: the orchestrator's words for the level it asked
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 export function jobNumbers(job, end = false) {
@@ -176,7 +214,7 @@ async function attempt(s, job, m, signal, id, root) {
     if (e.progress || watch.helper) job.carry = prompt('agent/helper-progress', { model: m.model, why: clip(watch.stopped ?? e.message, 150), done: e.progress ?? progressOf(watch.helper) })
     if (watch.stopped) return { m, why: watch.stopped } // the watch stopped it: its work, not its provider
     if (e.name === 'AbortError') throw e
-    return { m, why: clip(e.message, 200), unavailable: unavailable(e) }
+    return { m, why: clip(e.message, 200), unavailable: cantRun(e), error: e }
   } finally {
     clearInterval(tick)
     own.abort() // a watch check still asking (look) stops with the try: nothing of this job goes on after it
@@ -275,6 +313,7 @@ export async function runJob(s, args, signal, id) {
   const asked = SIZES.find((l) => l.toLowerCase() === given) ?? OLD_SIZES[given]
   if (!asked) return `error: "size" is one of ${SIZES.join(', ')}`
   const jobs = (s.jobs ??= [])
+  const levelWhy = clip(String(args.level_why ?? '').replace(/\s+/g, ' ').trim(), 100)
   let job
   if (args.retry_of !== undefined && args.retry_of !== null && args.retry_of !== '') {
     job = jobs[Number(String(args.retry_of).replace('#', '')) - 1]
@@ -290,7 +329,7 @@ export async function runJob(s, args, signal, id) {
   } else {
     const task = String(args.prompt ?? '').trim()
     if (!task) return 'error: give the job in "prompt": everything the worker needs (it sees nothing of this conversation)'
-    job = { n: jobs.length + 1, kind, size: asked, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: SIZES.indexOf(asked), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '', turn: s.chat.turns.length, started: Date.now(), steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' }
+    job = { n: jobs.length + 1, kind, size: asked, levelWhy, category: WORK[kind], prompt: task, description: clip(args.description || task.split('\n')[0], 40), level: SIZES.indexOf(asked), stage: 'single', tried: new Set(), tries: [], images: Boolean(args.images?.length), imagesGiven: args.images, carry: '', turn: s.chat.turns.length, started: Date.now(), steps: 0, tok: 0, cost: 0, files: [], log: [], watch: [], thoughts: '', answer: '' }
     jobs.push(job)
   }
   s.ui.jobs?.set(job.n, job) // the live line above the input while it works
@@ -302,7 +341,7 @@ export async function runJob(s, args, signal, id) {
     // only one model can take it and its try failed: the same model twice at once, each in a copy, the better kept
     // (two fresh tries of a weak model, judged, often beat one more)
     const able = pool.filter((m) => m.tools !== false && (!job.images || m.images))
-    if (!ms.length && able.length === 1 && job.tries.length && !job.twice) (job.twice = true), (ms = [{ ...able[0] }, { ...able[0], twin: true }])
+    if (!ms.length && able.length === 1 && job.tries.some((t) => !/left out/.test(t.why)) && !job.twice) (job.twice = true), (ms = [{ ...able[0] }, { ...able[0], twin: true }])
     // no worker left (none can take it, or all failed it): the orchestrator does the job itself, with its own tools
     const me = { provider: s.client.provider, model: s.client.model, self: true, why: job.tries.length ? 'every worker failed it: done by the orchestrator' : 'no worker could take it: done by the orchestrator' }
     if (!ms.length && !job.tried.has(key(me))) ms = [me]
@@ -312,10 +351,10 @@ export async function runJob(s, args, signal, id) {
     if (!opened.done) {
       opened.done = true
       say(s, `${c.job(`▸ Job #${job.n}`)} ${c.faint('·')} ${job.kind} ${c.faint('·')} ${level} ${c.faint('—')} ${c.info(modelName(ms[0].provider, ms[0].model))}  ${c.faint(job.description)}\n  ${c.faint(`why: ${ms[0].why}`)}`)
-      event(s, { subtype: 'job_start', job: job.n, kind: job.kind, size: level, role: ms[0].self ? 'orchestrator' : 'worker', model: `${ms[0].provider}/${ms[0].model}`, why: ms[0].why, task: clip(job.prompt, 500) })
+      event(s, { subtype: 'job_start', job: job.n, kind: job.kind, size: level, ...(job.levelWhy && { level_why: job.levelWhy }), role: ms[0].self ? 'orchestrator' : 'worker', model: `${ms[0].provider}/${ms[0].model}`, why: ms[0].why, task: clip(job.prompt, 500) })
     } else if (ms.length === 1) {
       const last = job.tries.at(-1)
-      say(s, `  ${c.warn(`↻ ${modelName(ms[0].provider, ms[0].model)} takes over · ${last ? `${last.model} ${/left out/.test(last.why) ? last.why.replace(/ \(left out for now\)$/, '') : last.why}` : 'the next'}${/left out/.test(last?.why ?? '') ? ' (left out for 30 min)' : ''}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
+      say(s, `  ${c.warn(`↻ ${modelName(ms[0].provider, ms[0].model)} takes over · ${last ? `${last.model} ${/left out/.test(last.why) ? last.why.replace(/ \(left out for now\)$/, '') : last.why}` : 'the next'}${last?.out ? ` (left out for ${last.out})` : ''}`)}  ${c.faint(`why: ${ms[0].why}`)}`)
       event(s, { subtype: 'job_switch', job: job.n, role: ms[0].self ? 'orchestrator' : 'worker', from: last?.model, to: `${ms[0].provider}/${ms[0].model}`, why: last?.why, chose: ms[0].why })
     }
     let results
@@ -348,8 +387,8 @@ export async function runJob(s, args, signal, id) {
     for (const r of results) {
       job.tried.add(key(r.m))
       if (r.unavailable) {
-        out.set(key(r.m), Date.now() + OUT_MS) // no fault of its work: later in the order for a while, never out
-        job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: `${r.why} (left out for now)`, free: freeOf(r.m.provider, r.m.model) })
+        markOut(r.m, r.error) // no fault of its work: later in the order for a while, never out
+        job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: `${r.why} (left out for now)`, out: span(outFor(r.error)), free: freeOf(r.m.provider, r.m.model) })
         continue
       }
       job.tries.push({ model: r.m.model, provider: r.m.provider, chose: r.m.why, why: r.why ?? 'done', free: freeOf(r.m.provider, r.m.model) })
@@ -358,6 +397,7 @@ export async function runJob(s, args, signal, id) {
     }
     const good = results.find((r) => r.answer)
     if (good) {
+      markIn(good.m) // it runs again
       record(good.m, job.tries.filter((t) => !/left out/.test(t.why)).length > 1 ? 'retried' : 'done', job.category, job.kind)
       job.by = good.m
       if (job.kind === 'research') s.researchedTurn = s.chat.turns.length // the coding jobs of this message may go

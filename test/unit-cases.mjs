@@ -1,6 +1,7 @@
 // HeartCode's own functions, called directly: real code, real files in the sandbox, no model.
 import { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -1363,6 +1364,53 @@ test('the orchestrator\'s levels: a model no ranking knows serves Quick\'s jobs 
     const lad = ladder(['strong', 'weak', 'nobody-7b'].map((model) => ({ provider: 'p', model, tools: true })))
     assert.deepEqual(Object.fromEntries(Object.entries(lad).map(([l, ms]) => [l, ms.map((m) => m.model)])), { Unrated: ['nobody-7b'], Quick: ['weak'], Everyday: [], Build: [], Expert: ['strong'] })
   })
+})
+
+test('orchestrator: a refused key puts the whole provider later and the same level goes on; kept across a restart, expiring; Retry-After when longer', async () => {
+  const sources = { benchlm: [{ names: ['top', 'a1', 'a2', 'a3'], pct: [0.9, 0.75, 0.7, 0.65], kinds: ['overall'] }] }
+  const file = path.join(process.env.HEART_HOME, 'out.json')
+  fs.rmSync(file, { force: true })
+  await withRankings(sources, ['top', 'a1', 'a2', 'a3'], null, async () => {
+    const O = await import('../src/orchestrator.js')
+    const { cantRun } = await import('../src/client.js')
+    const pool = [['p', 'a1'], ['p', 'a3'], ['q', 'a2'], ['q', 'top']].map(([provider, model]) => ({ provider, model, tools: true }))
+    const asked = []
+    const events = []
+    const s = {
+      orchestrator: { pool: () => pool }, chat: { turns: [] }, client: { provider: 'q', model: 'main' }, ui: { print() {}, event: (e) => events.push(e) },
+      subagent: async (a) => {
+        asked.push(a.model)
+        if (a.model.startsWith('p ')) throw Object.assign(new Error('401: bad key'), { status: 401 })
+        return 'done it'
+      },
+    }
+    assert.match(await O.runJob(s, { kind: 'code', size: 'Build', prompt: 'x', level_why: 'a test shows it' }), /code, Build\) done by q a2/)
+    assert.deepEqual(asked, ['p a1', 'q a2'], 'the next one of the level, not the provider\'s other model, not a level up')
+    assert.ok(O.isOut(pool[0]) && O.isOut(pool[1]) && !O.isOut(pool[2]))
+    assert.equal(events.find((e) => e.subtype === 'job_start').level_why, 'a test shows it')
+    assert.match(s.jobs[0].tries[0].chose, /Build: a test shows it/)
+    assert.equal(s.jobs[0].tries[0].out, '30 min')
+    // only the refused provider left: still asked (later, never out)
+    asked.length = 0
+    pool.splice(2)
+    await O.runJob(s, { kind: 'code', size: 'Build', prompt: 'x' })
+    assert.deepEqual(asked.slice(0, 2), ['p a1', 'p a3'])
+
+    const restarted = () => spawnSync(process.execPath, ['--input-type=module', '-e', `const O = await import(${JSON.stringify(new URL('../src/orchestrator.js', import.meta.url).href)}); console.log(O.isOut({ provider: 'p', model: 'a3' }))`], { encoding: 'utf8' }).stdout.trim()
+    assert.equal(restarted(), 'true', 'kept across a restart')
+    fs.writeFileSync(file, JSON.stringify({ 'p/*': Date.now() - 1 }))
+    assert.equal(restarted(), 'false', 'an expired one is gone')
+    O.markOut({ provider: 'z', model: 'm' }, { status: 429 })
+    assert.ok(Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))).every((until) => until > Date.now()), 'expired entries dropped')
+
+    assert.equal(O.outFor({}), 30 * 60_000)
+    assert.equal(O.outFor({ retryAfter: '10' }), 30 * 60_000)
+    assert.equal(O.outFor({ retryAfter: '7200' }), 7_200_000)
+    assert.ok(O.outFor({ retryAfter: new Date(Date.now() + 7_200_000).toUTCString() }) > 7_000_000)
+    for (const e of [{ status: 401 }, { status: 403 }, { status: 404 }, { status: 400, message: 'Claude Code: Credit balance is too low' }, { status: 400, message: 'Codex: you have hit your usage limit' }]) assert.ok(cantRun(e), e.message ?? String(e.status))
+    for (const e of [{ status: 400, message: 'bad request' }, { status: 400, filtered: true, message: 'usage limit' }, { message: 'x is not a function' }]) assert.ok(!cantRun(e), e.message)
+  })
+  fs.rmSync(file, { force: true })
 })
 
 test('wasted time: empty looks and HeartCode\'s refusals count as finding nothing new (the stuck note at 8); a name that never came up gets a note, nothing refused', async () => {

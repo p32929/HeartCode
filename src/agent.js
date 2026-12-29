@@ -493,6 +493,7 @@ export class Session {
     let { client, profile, strat } = this
     if (this.engineFor) {
       ;({ client, profile, strat } = await this.engineFor(t))
+      client.jobWorker = Boolean(job && !job.self) // one that can't run isn't bad work: no mark on its record (client.js cantRun)
       const was = client.retryIf
       client.retryIf = (e, attempt) => attempt < 3 && e.name !== 'TimeoutError' && e.status !== 429 && e.status !== 413 && (!was || was(e, attempt)) // silent (not starting, or stopping midway: each try would wait as long again), rate-limited or too large: the next model, not another try
     }

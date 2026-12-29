@@ -542,7 +542,7 @@ function start(k, args, { cwd, signal, input, env = {}, raw = false }, each) {
 }
 
 // Another model of the same CLI may not have it: this one refused, wants payment, hit a limit or is full
-const fixable = (msg) => /selected model|model_not_found/i.test(msg) || (/model/i.test(msg) && /not found|does not exist|not exist|invalid model|unknown model|not available|unavailable|not_found_error/i.test(msg)) || /payment required|requires payment|billing|credit balance|insufficient (credit|balance|funds)|add credits|out of credits|no credits|paid plan|requires a paid|upgrade your plan|upgrade to|not (available|included) (on|in) your|subscription required|status 402|402 payment|error 402|no tokens remaining/i.test(msg) || /session limit|usage limit|weekly limit|you've hit your|rate limit|too many requests|quota exceeded|status code 429/i.test(msg) || /capacity_exhausted|capacity (is )?exhausted|no capacity|out of capacity|at capacity/i.test(msg)
+export const fixable = (msg) => /selected model|model_not_found/i.test(msg) || (/model/i.test(msg) && /not found|does not exist|not exist|invalid model|unknown model|not available|unavailable|not_found_error/i.test(msg)) || /payment required|requires payment|billing|credit balance|insufficient (credit|balance|funds)|add credits|out of credits|no credits|paid plan|requires a paid|upgrade your plan|upgrade to|not (available|included) (on|in) your|subscription required|status 402|402 payment|error 402|no tokens remaining/i.test(msg) || /session limit|usage limit|weekly limit|you've hit your|rate limit|too many requests|quota exceeded|status code 429/i.test(msg) || /capacity_exhausted|capacity (is )?exhausted|no capacity|out of capacity|at capacity/i.test(msg)
 // A failed run as an error: a sign-in its words name (401), a limit (429), anything else (400: not
 // waited out; your list moves on, if you have one)
 const failure = (id, said) => {
@@ -666,7 +666,7 @@ const DRIVERS = {
   // reads what it prints. One that can't be held back (k.full) works only with "do everything".
   async shot({ id, k, model, text, session, mode, cwd, signal, on, fresh, mcp, tmp }) {
     const all = mode === 'all' || (fresh && k.full) // a plain question: in a scratch folder
-    if (k.full && !all) throw Object.assign(new Error(`${k.title} can't be limited to asking first or reading: its headless mode always has full permission, so it works only with "do everything without asking" (Shift+Tab)`), { status: 400 })
+    if (k.full && !all) throw Object.assign(new Error(`${k.title} can't be limited to asking first or reading: its headless mode always has full permission, so it works only with "do everything without asking" (Shift+Tab)`), { status: 400, cantRun: true })
     const t = { session: null, error: '', answer: '', said: false }
     const h = { say: (x) => x && ((t.said = true), on.text(x)), step: on.step, fail: on.fail, think: on.think }
     const { args, env, input } = await k.shot.run({ model, text: text.startsWith('-') ? ` ${text}` : text, session, all, mcp, tmp })

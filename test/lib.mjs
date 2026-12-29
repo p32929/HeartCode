@@ -232,8 +232,8 @@ export const profile = async (model, set) => {
   fs.writeFileSync(profilePath(client), JSON.stringify({ version: 2, model, baseUrl: client.baseUrl, at: new Date().toISOString(), set }))
 }
 export const logText = (dir, file) => (fs.existsSync(path.join(dir, 'runs')) ? fs.readdirSync(path.join(dir, 'runs')).map((d) => fs.readFileSync(path.join(dir, 'runs', d, file), 'utf8')).join('\n') : '')
-// the fake emptied and scripted; HeartCode's record of how each model did (it orders models by it) forgotten, so a test doesn't see another's failures
-export const fresh = async (...replies) => (await fake.reset(), fs.rmSync(path.join(process.env.HEART_HOME, 'records.json'), { force: true }), replies.length && (await fake.script(replies)))
+// the fake emptied and scripted; HeartCode's record of how each model did and who can't run for now (both order models) forgotten, so a test doesn't see another's failures
+export const fresh = async (...replies) => (await fake.reset(), fs.rmSync(path.join(process.env.HEART_HOME, 'records.json'), { force: true }), fs.rmSync(path.join(process.env.HEART_HOME, 'out.json'), { force: true }), replies.length && (await fake.script(replies)))
 
 export const orchestra = (cwd, workers = ['fake-c', 'fake-b']) => {
   fs.mkdirSync(path.join(cwd, '.heartcode'), { recursive: true })

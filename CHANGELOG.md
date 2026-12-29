@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.292 (2026-12-29)
+
+The orchestrator's jobs, after Nibedita:
+
+- **Levels by what's left to figure out**, no longer by topic: nothing (Quick), known steps (Everyday), how to do it
+  (Build), what good even means (Expert). Between two: the lower when a mistake would show at once.
+- **A model that can't run isn't bad work.** A refused key, no access, no such model, no credit, a CLI not signed in or
+  at its limit: another model of the same level takes the job. Nothing goes on its track record, and no two-at-once or
+  level up follows. Before, a 401, 403 or 404 counted as failed work.
+- **It's remembered.** It comes later (never out) for 30 minutes, or as long as its provider says; a refused key puts
+  that provider's other models later too. Kept in `~/.heart/out.json`, so a restart or another tab doesn't try it first.
+- **Why that level:** the job's card and `job_start` (`level_why`) say it in the orchestrator's words.
+
 ## 0.1.291 (2026-12-29)
 
 `/select_model` redrawn as a screen of its own, easier to read and to use:

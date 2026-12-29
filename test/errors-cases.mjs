@@ -386,6 +386,42 @@ test('recovery: a model left out after it failed (unavailable) is skipped by the
   assert.equal(sys(r.out, 'job_switch').length, 1, 'one switch: the second job went straight to the next model')
 })
 
+test('orchestrator: a worker that can\'t run (401, 403, 404, not logged in, no credit) hands the job to one next model: no pair, no failed record, level_why shown', async () => {
+  const cant = { 401: () => fake.down('fake-c', 401), 403: () => fake.down('fake-c', 403), 404: () => fake.down('fake-c', 404), 'not logged in': () => fake.script('fake-c', Array(6).fill({ text: 'Error: not logged in. Run the login command first.' })), 'no credit (400)': () => fake.script('fake-c', Array(6).fill({ error: 400, body: 'Your credit balance is too low' })) } // said every time, as a real one says it
+  for (const [what, set] of Object.entries(cant)) {
+    await fresh()
+    await set()
+    await fake.script('fake-main', [{ tool: 'agent', args: { description: 'look', prompt: 'look around', kind: 'research', size: 'Everyday', level_why: 'the steps are known' } }, { text: 'done' }])
+    await fake.script('fake-b', [{ text: 'looked' }])
+    const r = await heart(['-p', '--orchestrate', ...stream, 'Look around'], { cwd: orchestra(project()) })
+    assert.equal(r.code, 0, `${what}: ${r.err.slice(-300)}`)
+    const n = (await fake.requests('fake-c')).length
+    assert.ok(/^4/.test(what) ? n === 1 : n >= 1 && n <= 6, `${what}: ${n} requests`) // a said error is retried as a server error is, a 400 without the parts it may refuse
+    const moves = sys(r.out, 'job_switch')
+    assert.equal(moves.length, 1, what)
+    assert.equal(moves[0].to, 'fake/fake-b', `${what}: one model, not two at once`)
+    assert.match(resultsOf(r.out).join('\n'), /done by fake fake-b/, what)
+    const file = path.join(process.env.HEART_HOME, 'records.json')
+    const rec = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+    assert.equal(rec['fake/fake-c'], undefined, `${what}: nothing against the model that couldn't run`)
+    const start = sys(r.out, 'job_start')[0]
+    assert.equal(start.level_why, 'the steps are known')
+    assert.match(start.why, /Everyday: the steps are known/)
+  }
+})
+
+test('orchestrator: a model that couldn\'t run is not tried first after a restart', async () => {
+  await fresh()
+  await fake.down('fake-c', 404)
+  await fake.script('fake-main', [job('look', 'research', 'look around'), { text: 'done' }, job('look', 'research', 'look again'), { text: 'done' }])
+  const cwd = orchestra(project())
+  await heart(['-p', '--orchestrate', ...stream, 'Look around'], { cwd })
+  const r = await heart(['-p', '--orchestrate', ...stream, 'Look again'], { cwd })
+  assert.equal(r.code, 0, r.err.slice(-300))
+  assert.equal((await fake.requests('fake-c')).length, 1, 'only the first run asked it')
+  assert.equal(sys(r.out, 'job_switch').length, 0)
+})
+
 // ---- errors inside helpers: the main task still finishes ----
 test('the reviewer fails (500): the main task still finishes, exit 0, the change is there', async () => {
   const cwd = manual(project(), 'fake-main', 'fake-b')

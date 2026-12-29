@@ -6,7 +6,7 @@ import { loadRankings, scoreOf, noteSpeed } from './rankings.js'
 import { byRecord, unreliable, record, failedTest } from './record.js'
 import { resultBlock } from './result.js'
 import { fetch } from './http.js' // not the built-in one: see http.js
-import { cliOf, cliModels, cliChat } from './clis.js'
+import { cliOf, cliModels, cliChat, fixable } from './clis.js'
 
 // Tokens in a text, estimated the way tokenizers split it: a word or a number is about one, a long
 // word more, every symbol one. Prose comes out near characters ÷ 4; code, CSS, JSON and SVG paths,
@@ -46,6 +46,10 @@ export function errorReply(r, messages = []) {
   const status = /rate.?limit|too many|quota|overloaded|unavailable/i.test(text) ? 429 : /key|unauthori|payment|credit|balance|funds/i.test(text) ? 401 : 502
   return Object.assign(new Error(`it answered with an error instead of a reply: "${text.replace(/\s+/g, ' ').slice(0, 160)}"`), { status, saidError: true })
 }
+
+// A failure that says nothing about the model's work: it couldn't run at all (no key or credit, not signed in, not
+// there, at a limit, busy, down, silent). A 400 in the words a CLI or a provider uses for those counts too.
+export const cantRun = (e) => [401, 402, 403, 404, 408, 429].includes(e?.status) || e?.status >= 500 || e?.name === 'TimeoutError' || Boolean(e?.cantRun) || (e?.status === 400 && !e.filtered && fixable(e.message)) || (!e?.status && /fetch failed|ECONN|ENOTFOUND|socket|network|didn't start|not answering|stalled/i.test(e?.message ?? ''))
 
 // What went wrong with a model, in a few plain words (not the raw error)
 // a finish_reason saying the provider's filter stopped the reply, however it spells it
@@ -592,7 +596,7 @@ export class Client {
       if (attempt) this.onRetry(null) // the wait is over and the retried request is starting: drop the countdown, back to the normal spinner
       try {
         const r = await this.#timed(body, { ...opts, once: true })
-        const said = this.rotation?.list.length > 1 && errorReply(r, body.messages) // one model: nobody to hand over to, so never (a mistaken match would only fail a real answer)
+        const said = (this.rotation?.list.length > 1 || (this.jobWorker && !body.messages?.some((m) => m.tool_calls))) && errorReply(r, body.messages) // one model: nobody to hand over to, so never (a mistaken match would only fail a real answer); a job's worker has others: its first reply
         if (said) opts.onRetract?.() // what was shown of it goes
         if (said) throw said // the provider's error as its words: a failure like any other (the next model, or waited on)
         // stopped by its provider's filter (content_filter, content-filter, SAFETY, refusal…: what it wrote is
@@ -612,7 +616,7 @@ export class Client {
         // its track record: refused the key, no such model, a bad request… once per request; an outage
         // (no connection, a timeout, a server error, a rate limit) isn't the model's doing
         const who = `${this.provider}/${this.model}`
-        if (!outage(e) && !e.filtered && !blamed.has(who)) blamed.add(who), record({ provider: this.provider, model: this.model }, 'no-answer') // (a filter is its provider's rule, not how the model does)
+        if (!outage(e) && !e.filtered && !(this.jobWorker && cantRun(e)) && !blamed.has(who)) blamed.add(who), record({ provider: this.provider, model: this.model }, 'no-answer') // (a filter is its provider's rule, not how the model does)
         // With a list of models, any failure makes way for the next one (another provider's first).
         // Without one, only what waiting can fix is tried again.
         if (!(this.rotation?.list.length > 1) && !outage(e)) throw e
