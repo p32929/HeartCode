@@ -56,22 +56,16 @@ test('every slash command opens and closes without an error, and keys still work
   }))
 })
 
-test('/select_model: filter, Space and Enter on a provider fold it (they once froze HeartCode)', { skip }, async () => {
+test('/select_model: typing to search, moving, picking and unpicking never freeze it or throw', { skip }, async () => {
   const t = await started()
   await t.type('/select_model' + KEY.enter, { quiet: 800 })
   const name = Object.keys(config().providers).find((p) => !config().providers[p].off)
   await t.type(name.slice(0, 5), { quiet: 500 })
-  // up to the first provider's row
-  let on = ''
-  for (let i = 0; i < 30 && !/❯ [▾▸]/.test(on); i++) on = await t.type(KEY.up, { quiet: 200 })
-  assert.match(on, /❯ ▾/, 'a provider row is chosen, open')
-  // only what changed is drawn again: the arrow
-  const shut = await t.type(' ', { quiet: 400 })
-  assert.match(shut, /▸/, 'Space shut it')
-  assert.ok(!/nothing matches/.test(shut), 'its name stays in the list when shut')
-  assert.match(await t.type(' ', { quiet: 400 }), /▾/, 'Space opened it again')
-  await t.type(KEY.enter, { quiet: 400 })
-  await t.type(KEY.down, { quiet: 300 })
+  for (let i = 0; i < 12; i++) await t.type(KEY.up, { quiet: 60 })
+  for (let i = 0; i < 6; i++) await t.type(KEY.down, { quiet: 60 })
+  await t.type(' ', { quiet: 300 }) // picked: it moves up under Picked, the cursor with it
+  assert.match(t.since() + (await t.type(' ', { quiet: 300 })), /Picked/) // and back
+  await t.type(KEY.backspace.repeat(5) + KEY.right + KEY.left, { quiet: 400 })
   await t.alive()
   await t.type(KEY.esc, { quiet: 500 })
   assert.ok(!t.all().includes(OWN_ERROR))
@@ -306,12 +300,12 @@ test('orchestrator mode: /select_model picks the orchestrator and stays in orche
   await t.close()
 })
 
-test('/workers: the /select_model screen at the Worker column; only the ticked models take jobs (filter, Alt+A ticks all it shows), per folder; none again', { skip }, async () => {
+test('/workers: the /select_model screen at the Workers tab; only the ticked models take jobs (filter, Alt+A ticks all it shows), per folder; none again', { skip }, async () => {
   const cwd = project()
   const t = await started([], { cwd })
   const folder = () => JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
-  // the screen, at the Worker column: filter "nemotron", Alt+A ticks all it shows (in that column), Enter saves
-  assert.match(await t.type('/workers' + KEY.enter, { quiet: 800 }), /\[Worker\]/)
+  // the screen, at the Workers tab: filter "nemotron", Alt+A picks all it shows (in that tab), Enter saves
+  assert.match(await t.type('/workers' + KEY.enter, { quiet: 800 }), /▸ Workers/)
   await t.type('nemotron', { quiet: 500 })
   await t.type(KEY.alt('a'), { quiet: 300 })
   await t.type(KEY.enter, { quiet: 800 })
@@ -326,7 +320,7 @@ test('/workers: the /select_model screen at the Worker column; only the ticked m
   await t.close()
 })
 
-test('/select_model: one screen for the mode, the orchestrator and the workers; Enter saves what is ticked wherever the cursor is; Alt+G every project', { skip }, async () => {
+test('/select_model: tabs for the orchestrator and the workers (manual: Models), picked first; Enter saves what is picked wherever the cursor is; Alt+G every project', { skip }, async () => {
   const cwd = project()
   const t = await started([], { cwd })
   const c0 = config()
@@ -336,17 +330,17 @@ test('/select_model: one screen for the mode, the orchestrator and the workers; 
   const keys = (l) => (Array.isArray(l) ? l.map((x) => `${x.provider}/${x.model}`) : l)
   try {
     const screen = await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    for (const said of [/Mode +● Orchestrator +○ Manual/, /\[Orchestrator\] +Worker/, /Same as every project/, /Automatic/, /Choose below/, /Saved for: ● this folder/, /Enter save/]) assert.match(screen, said)
+    for (const said of [/Mode +Orchestrator +· +Manual/, /Save for +This folder +· +Every project/, /▸ Orchestrator +Workers/, /Same as every project/, /HeartCode picks the best/, /These models/, /Picked/, /All models/, /Enter save/]) assert.match(screen, said)
     // Alt+A ticks every model in the Orchestrator column; Enter with the cursor on a choice row still saves the ticks
     await t.type(KEY.alt('a'), { quiet: 400 })
     await t.type(KEY.enter, { quiet: 900 })
     assert.equal(keys(folder().orchestrators).length, new Set(mine.map((x) => `${x.provider}/${x.model}`)).size, 'all of them, for this folder')
     assert.equal(folder().workers, undefined, "the workers' column left as every project")
     assert.match(t.since(), /✓ .*orchestrator: /)
-    // → the Worker column, a model found by typing, Space ticks it there
+    // → the Workers tab, a model found by typing, Space picks it there
     const one = mine[1]
     await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    assert.match(await t.type(KEY.right, { quiet: 400 }), /\[Worker\]/)
+    assert.match(await t.type(KEY.right, { quiet: 400 }), /▸ Workers/)
     await t.type(one.model, { quiet: 500 })
     await t.type(' ', { quiet: 400 })
     await t.type(KEY.enter, { quiet: 900 })
@@ -354,7 +348,10 @@ test('/select_model: one screen for the mode, the orchestrator and the workers; 
     assert.equal(keys(folder().orchestrators).length > 1, true, "the orchestrator's ticks kept")
     // Tab: manual mode, for this folder
     await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    assert.match(await t.type(KEY.tab, { quiet: 400 }), /○ Orchestrator +● Manual/)
+    const manual = await t.type(KEY.tab, { quiet: 400 })
+    assert.match(manual, /Models +the ones that answer/)
+    const last = manual.slice(manual.lastIndexOf('Models for')) // the frame after Tab
+    assert.ok(/Models +the ones that answer/.test(last) && !/▸ Orchestrator|Workers +←→/.test(last), `manual mode: no orchestrator, no workers tab: ${last}`)
     await t.type(KEY.enter, { quiet: 900 })
     assert.equal(folder().mode, 'manual')
     // typed: back to orchestrator mode, the workers none, the orchestrator as every project
@@ -367,7 +364,7 @@ test('/select_model: one screen for the mode, the orchestrator and the workers; 
     // Alt+G: every project (config.json); this folder's file untouched
     const before = fs.readFileSync(file, 'utf8')
     await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    assert.match(await t.type(KEY.alt('g'), { quiet: 400 }), /● every project/)
+    assert.ok(!/Same as every project/.test(await t.type(KEY.alt('g'), { quiet: 400 })), 'every project: no "same as every project" choice')
     await t.type(KEY.alt('a'), { quiet: 400 })
     await t.type(KEY.enter, { quiet: 900 })
     assert.ok(keys(config().picks?.orchestrators)?.length > 1, 'every project: in config.json')

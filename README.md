@@ -237,13 +237,13 @@ to a model of its level, and on to the next level up when that fails; a model no
 takes Quick's jobs when no Quick model can). The page shows when the project you opened it from has its own picks,
 with a button to use the global picks there too.
 
-In the terminal, `/select_model` is one screen for all of it: the mode (Tab), and per column (orchestrator mode: the
-**Orchestrator** and the **Worker**; manual mode: the models that answer) one of *Same as every project*,
-*Automatic* (the orchestrator: HeartCode picks the best of yours; workers: none, the orchestrator does everything;
-manual: your whole list) or the models ticked below (Space in the column in brackets, ←→ to switch, Alt+A/N
-all/none, type to filter). It's saved for this folder (`.heartcode/models.json`, which wins there) or, with Alt+G,
-for every project. Enter saves what's on the screen wherever the cursor is; Esc saves nothing. `/mode` and `/workers`
-open the same screen at their part. Typed: `/select_model mode manual`, `/select_model workers: a, b`,
+In the terminal, `/select_model` is one screen for all of it. On top: the mode (Tab) and where it's saved (this
+folder, in `.heartcode/models.json`, which wins there; or every project, Alt+G). Below, a tab per role (←→):
+**Orchestrator** and **Workers** in orchestrator mode, **Models** (the ones that answer) in manual mode. Each tab has
+three choices (*Same as every project*; *HeartCode picks the best*, *None: the orchestrator does every job*, or *All
+of them*; *These models*), then the models you picked, numbered in the order they take over, then all the others
+(type to search, Space picks, Alt+A/N all/none). Enter saves what's on the screen wherever the cursor is; Esc
+saves nothing. `/mode` and `/workers` open the same screen. Typed: `/select_model mode manual`, `/select_model workers: a, b`,
 `/select_model orchestrator: a`, `/select_model auto`, `/select_model global` (as every project).
 
 <img width="1440" alt="Mode and workers" src="docs/screenshots/settings-6-mode.webp" />

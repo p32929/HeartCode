@@ -1,6 +1,6 @@
 {
   "name": "heartcode",
-  "version": "0.1.286",
+  "version": "0.1.287",
   "description": "A coding CLI for any local or OpenAI-compatible model, including small models without tool calling.",
   "keywords": [
     "ai",

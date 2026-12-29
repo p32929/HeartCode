@@ -2,6 +2,19 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.287 (2026-12-29)
+
+`/select_model` redesigned: tabs, picked first. The two-column screen was hard to read.
+- On top: **Mode** (Orchestrator · Manual, Tab) and **Save for** (This folder · Every project, Alt+G), the one in
+  force lit.
+- **A tab per role** (←→): Orchestrator and Workers in orchestrator mode. Manual mode has no orchestrator or
+  workers: one list, **Models**, the ones that answer in turn.
+- Each tab: three plain choices (Same as every project, HeartCode picks the best / None / All of them, These
+  models), then **Picked**: the models picked, numbered in the order they take over. Then **All models**: the
+  rest, flat, with the provider beside each, filtered as you type. No folding, no ●○◉· columns to decode.
+- Picks keep the order you pick them in, which is the order the next takes over when one fails.
+- Typing searches the models only; the cursor no longer jumps to a choice row whose name happens to match.
+
 ## 0.1.286 (2026-12-29)
 
 `/select_model` is one screen for the mode, the orchestrator, the workers and manual mode's models, for this
