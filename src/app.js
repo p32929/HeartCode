@@ -868,7 +868,7 @@ class App {
     const models = mine.map((t, i) => ({ value: twice(t.model) || isAuto(t.model) ? `${t.provider} ${t.model}` : t.model, desc: this.modelDesc(t, i) }))
     return {
       models,
-      workers: [{ value: 'all', desc: 'none picked: the orchestrator does everything' }, { value: 'orchestrator', desc: "only the orchestrator's model(s) do the jobs" }],
+      workers: [{ value: 'orchestrator', desc: "the orchestrator's models do the jobs too" }, { value: 'all', desc: "none picked: the same, the orchestrator's models do them" }],
       auto: this.orchestrating() ? 'HeartCode picks the orchestrator: the best of yours' : 'your whole list, in its order',
     }
   }
@@ -1322,7 +1322,7 @@ class App {
     const g = cfg.picks ?? {}
     const own = this.own ?? {}
     const names = (v) => v.map((k) => k.slice(k.indexOf('/') + 1)).join(', ')
-    const says = (slot, v) => (Array.isArray(v) ? names(v) : v === 'orchestrators' ? "the orchestrator's" : { orchestrators: 'the best of yours', workers: 'none: the orchestrator does everything', session: 'your whole list' }[slot])
+    const says = (slot, v) => (Array.isArray(v) ? names(v) : v === 'orchestrators' ? "the orchestrator's models" : { orchestrators: 'the best of yours', workers: "the orchestrator's models", session: 'your whole list' }[slot])
     const used = this.inUse()
     const home = os.homedir()
     const where = home && this.root.startsWith(home) ? '~' + this.root.slice(home.length) : this.root
@@ -1350,7 +1350,7 @@ class App {
     later ? this.later.push(apply) : apply()
     // what's in force now (or from the next message), in one line
     const eff = (k) => (later ? values[k] : cfg[k])
-    const list = (v, slot) => (Array.isArray(v) && v.length ? v.map((t) => t.model).join(', ') : v === 'orchestrators' ? "the orchestrator's" : v === 'global' ? `same as every project (${says(slot, global[slot])})` : { orchestrators: 'HeartCode picks the best', workers: 'none: the orchestrator does everything', session: 'your whole list' }[slot])
+    const list = (v, slot) => (Array.isArray(v) && v.length ? v.map((t) => t.model).join(', ') : v === 'orchestrators' ? "the orchestrator's models" : v === 'global' ? `same as every project (${says(slot, global[slot])})` : { orchestrators: 'HeartCode picks the best', workers: "the orchestrator's models", session: 'your whole list' }[slot])
     const parts = r.mode === 'manual' ? [`models: ${list(eff('session'), 'session')}`] : [`orchestrator: ${list(eff('orchestrators'), 'orchestrators')}`, `workers: ${list(eff('workers'), 'workers')}`]
     ui.print(`${c.green('✓')} ${where} · ${r.mode} · ${parts.join(' · ')}${later ? c.dim(' · from the next message') : ''} ${PROJECT_ONLY}`)
     if (!later) await this.session()

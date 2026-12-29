@@ -240,7 +240,7 @@ with a button to use the global picks there too.
 In the terminal, `/select_model` is one screen for all of it, for that project only (`.heartcode/models.json`, which
 wins there); every project is this page's. On top: the mode (Tab). Below, a tab per role (←→):
 **Orchestrator** and **Workers** in orchestrator mode, **Models** (the ones that answer) in manual mode. Each tab has
-three choices (*Same as every project*; *HeartCode picks the best*, *None: the orchestrator does every job*, or *All
+three choices (*Same as every project*; *HeartCode picks the best*, *The orchestrator's models*, or *All
 of them*; *These models*), then the models you picked, numbered in the order they take over, then all the others
 (type to search, Space picks, Alt+A/N all/none). Enter saves what's on the screen wherever the cursor is; Esc
 saves nothing. `/mode` and `/workers` open the same screen. Typed: `/select_model mode manual`, `/select_model workers: a, b`,

@@ -2691,7 +2691,8 @@ export class UI {
       const was = m.items[m.sel]?.item
       const wasGroup = m.items[m.sel]?.header && m.items[m.sel].group
       m.items = pickView(m.pick.items, line, m.pick)
-      const keep = m.items.findIndex((x) => x.item && x.item === (was ?? m.pick.items.find((i) => i.current)))
+      const at = (it) => (it ? m.items.findIndex((x) => x.item && x.item === it) : -1)
+      const keep = ((k) => (k !== -1 ? k : at(m.pick.items.find((i) => i.current))))(at(was)) // the one chosen, else (its list rebuilt: another tab) the one marked current
       // typing: the first whose name matches (a filter also matches descriptions: typing "no"
       // must not leave "Yes" chosen because its description says "knows")
       const words = line.toLowerCase().split(/\s+/).filter(Boolean)
@@ -2957,7 +2958,7 @@ export class UI {
     if (!this.full) return null
     const SLOTS = { orchestrator: ['orchestrators', 'workers'], manual: ['session'] }
     const SAYS = { orchestrator: 'one plans, workers do the jobs', manual: 'your models answer in turn' }
-    const AUTO = { orchestrators: ['HeartCode picks the best', 'the best of yours; the next takes over when one fails'], workers: ['None', 'the orchestrator does every job itself'], session: ['All of them', 'your whole list, in its order'] }
+    const AUTO = { orchestrators: ['HeartCode picks the best', 'the best of yours; the next takes over when one fails'], workers: ["The orchestrator's models", ''], session: ['All of them', 'your whole list, in its order'] }
     const g = { mode: spec.mode, col: 0, choice: {}, ticks: {} }
     const load = () => {
       const sv = spec.saved
@@ -2971,7 +2972,10 @@ export class UI {
     g.cols = () => SLOTS[g.mode]
     g.role = () => g.cols()[Math.min(g.col, g.cols().length - 1)]
     g.label = (k, r) => (r === 'global' ? 'Same as every project' : r === 'auto' ? AUTO[k][0] : 'These models')
-    g.says = (k, r) => (r === 'global' ? `every project uses: ${spec.globalSays[k]}` : r === 'auto' ? AUTO[k][1] : g.ticks[k].length ? `${g.ticks[k].length} picked below` : 'pick them below (Space)')
+    // workers on "the orchestrator's models": the ones the Orchestrator tab has now, named
+    const nameOf = (key) => spec.models.find((m) => m.key === key)?.model ?? key
+    const orchNow = () => (g.choice.orchestrators === 'choose' && g.ticks.orchestrators.length ? g.ticks.orchestrators.map(nameOf).join(', ') : g.choice.orchestrators === 'global' ? spec.globalSays.orchestrators : 'HeartCode\'s pick, the best of yours')
+    g.says = (k, r) => (r === 'global' ? `every project uses: ${spec.globalSays[k]}` : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : g.ticks[k].length ? `${g.ticks[k].length} picked below` : 'pick them below (Space)')
     const items = () => [
       { label: 'global', radio: 'global' },
       { label: 'auto', radio: 'auto' },
@@ -3009,7 +3013,7 @@ export class UI {
       g.choice[k] = l.length ? 'choose' : 'auto'
     }
     g.after = () => (this.menu.pick.body = bodyOf())
-    g.result = () => ({ mode: g.mode, values: Object.fromEntries(g.cols().map((k) => [k, g.choice[k] === 'choose' ? [...g.ticks[k]] : g.choice[k]])) })
+    g.result = () => ({ mode: g.mode, values: Object.fromEntries(g.cols().map((k) => [k, g.choice[k] === 'choose' ? [...g.ticks[k]] : k === 'workers' && g.choice[k] === 'auto' ? 'orchestrators' : g.choice[k]])) }) // workers: "the orchestrator's models", said as such
     const list = items()
     aim(list)
     return this.pick(`Models for ${spec.where}`, list, { grid: g, body: bodyOf() })

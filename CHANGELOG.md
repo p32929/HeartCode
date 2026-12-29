@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.289 (2026-12-29)
+
+`/select_model`, Workers tab: **The orchestrator's models** (was "None"). The jobs go to the model(s) picked on the
+Orchestrator tab, and the line names them ("they do the jobs too: qwen4…"), following that tab as you change it.
+It's what no workers picked always meant; now it says so. After switching tabs, the cursor starts on the choice in
+force for that tab (it started on the first row).
+
 ## 0.1.288 (2026-12-29)
 
 `/select_model` (and `/mode`, `/workers`) change only the project they're typed in, never every project. The
