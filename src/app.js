@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from 'node:path'
+import os from 'node:os'
 import { Client, limitSaid, estMessages, estLater, failReason } from './client.js'
 import { loadConfig, saveConfig, readJson, writeJson, providerName, CONFIG_FILE, HOME, TEMP, AUTO_MODEL, isAuto, parseModel, takeIn, whatOf, VERSION, speedOf, jobsOf, track, outOfGit, stampOf, settingsStamp, UNWALKED } from './config.js'
 import { loadProfile, strategy, describe, profilePath, profileFrom, holdsNothing } from './probe.js'
@@ -149,7 +150,7 @@ class App {
   applyPicks() {
     const valid = (l) => (l === 'orchestrators' ? l : (Array.isArray(l) ? l : []).filter((t) => t?.provider && t?.model && this.cfg.providers[t.provider]))
     const has = (v) => v === 'orchestrators' || v.length > 0
-    const of = (k) => [this.own?.[k], this.cfg.picks?.[k]].map(valid).find(has)
+    const of = (k) => (this.own?.[k] === 'auto' ? undefined : [this.own?.[k], this.cfg.picks?.[k]].map(valid).find(has)) // 'auto': HeartCode picks in this folder, whatever the global pick
     for (const k of ['orchestrators', 'workers']) of(k) ? (this.cfg[k] = of(k)) : delete this.cfg[k]
     if (!this.cliSession && !this.cfg.pinned) {
       const v = of('session')
@@ -162,8 +163,8 @@ class App {
   saveProjectModels() {
     if (TEMP) return // --temp keeps nothing: the choice lasts for this run only
     const file = path.join(this.root, '.heartcode', 'models.json')
-    const strip = (l) => (l === 'orchestrators' ? l : l.map((t) => ({ provider: t.provider, model: t.model })))
-    const keep = Object.fromEntries(Object.entries(this.own ?? {}).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v?.length)).map(([k, v]) => [k, k === 'mode' ? v : strip(v)]))
+    const strip = (l) => (typeof l === 'string' ? l : l.map((t) => ({ provider: t.provider, model: t.model }))) // 'orchestrators', 'auto': as they are
+    const keep = Object.fromEntries(Object.entries(this.own ?? {}).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v === 'auto' || (Array.isArray(v) && v.length))).map(([k, v]) => [k, k === 'mode' ? v : strip(v)]))
     if (Object.keys(keep).length) writeJson(file, keep), outOfGit(path.dirname(file), 'models.json') // your choice here, not the project's
     else fs.rmSync(file, { force: true }) // nothing of its own: the global picks
   }
@@ -887,7 +888,7 @@ class App {
     const rotated = rot && rot.at > 0
     const name = rotated ? c.warn('↻ ' + modelName(now.provider, now.model)) : c.info(modelName(now.provider, now.model))
     const model = this.orchestrating()
-      ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked)` : '(auto)')}${cfg.workers === 'orchestrators' ? c.faint(' · workers: the orchestrator') : cfg.workers?.length ? c.faint(` · workers: ${this.workers().length} picked`) : ''}`
+      ? `${c.muted('orchestrator')} ${name} ${c.faint(cfg.orchestrators?.length ? `(${count} picked · ${Array.isArray(this.own?.orchestrators) ? 'this folder' : 'every project'})` : '(auto)')}${cfg.workers === 'orchestrators' ? c.faint(' · workers: the orchestrator') : cfg.workers?.length ? c.faint(` · workers: ${this.workers().length} picked`) : ''}`
       : count === 1 ? name : cfg.session ? `${name} ${c.faint(`(${count} chosen)`)}` : `${c.muted('auto')} ${c.faint('(')}${name}${c.faint(')')} ${c.faint(`(${count} models)`)}`
     const key = `${now.provider}/${now.model}`
     // its saved profile, else what models.dev says (or the usual guess): the context is shown before the first message too
@@ -999,7 +1000,7 @@ class App {
       const ws = this.workers()
       this.s.solo = ws.length <= 1 && (!ws.length || (ws[0].provider === client.provider && ws[0].model === client.model))
       this.s.denyTools = new Set([...this.s.userDeny, ...ORCHESTRATOR_DENY.filter((t) => !(this.s.solo && ['write_file', 'edit_file', 'apply_patch'].includes(t)))])
-      this.s.orchestrator = { pool: () => this.workers().map((t) => ({ ...t, ...this.abilities(t) })) } // workers: the ones /workers picked, else any of yours
+      this.s.orchestrator = { pool: () => this.workers().map((t) => ({ ...t, ...this.abilities(t) })) } // workers: the ones /workers picked, else the orchestrator's own model(s)
     }
     if (this.cfg.maxTurns) this.s.maxTurns = this.cfg.maxTurns
     this.s.effortChosen = Boolean(this.cfg.effort) // an effort you set (settings, --effort) is every request's; else a job's level sets it
@@ -1230,9 +1231,9 @@ class App {
       this.s = null
     }
     const msg = slot === 'workers' && list === 'orchestrators'
-      ? `${c.green('workers')} ${c.dim("· only the orchestrator's model(s) do the jobs in this folder (/workers all: any of yours)")}`
+      ? `${c.green('workers')} ${c.dim("· only the orchestrator's model(s) do the jobs in this folder (/workers none: the orchestrator does everything)")}`
       : slot === 'workers'
-      ? `${c.green('workers')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim('· only these take jobs in this folder (/workers all: any of yours)')}`
+      ? `${c.green('workers')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim('· only these take jobs in this folder (/workers none: the orchestrator does everything)')}`
       : orch
       ? `${c.green('orchestrator')} ${c.cyan(list.map((t) => t.model).join(', '))} ${c.dim(list.length === 1 ? '· for this folder (workers: any of your models)' : '· in this order, the next when one fails (workers: any of your models)')}`
       : list.length === 1 ? `${c.green('using')} ${c.cyan(list[0].model)} ${c.dim('· pinned for this folder')}` : `${c.green(`using ${list.length} models for this folder`)}: ${c.cyan(list.map((t) => t.model).join(', '))}`
@@ -1286,7 +1287,7 @@ class App {
     const picked = await ui.pick(workers ? 'Workers for this folder' : orch ? 'Orchestrator model(s) for this folder' : 'Models for this session', [auto, ...(workers ? [same] : []), ...items], { filter, multi: true, fold: { open }, body: workers ? `Only the ones you tick take the orchestrator's jobs (the best of them for each job). Type to filter ("uncensored"), Alt+A ticks all it shows. Or all.${guessed}` : orch ? `The orchestrator plans and checks; workers (any of your models) do the jobs. Tick one to use it, several for it to go on to the next when one fails, or auto.${guessed}` : `Tick several to rotate among them, one to pin it, or choose auto.${guessed}` })
     if (!picked) return
     if (picked.some((it) => it.same)) return this.setSession('orchestrators', later, slot)
-    if (picked.some((it) => it.auto)) return now ? this.auto(later, slot) : ui.print(c.dim(workers ? 'workers: none picked already (the orchestrator does everything)' : 'already on auto'))
+    if (picked.some((it) => it.auto)) return this.useAuto(later, slot)
     let list = picked.map((it) => it.t)
     // Enter on a model while others are ticked (all of them, on auto): just that one, or the ticked ones?
     const at = picked.cursor?.t
@@ -1299,16 +1300,109 @@ class App {
       if (!which) return
       if (which.just) list = [at]
     }
-    return list.length >= mine.length && slot !== 'orchestrators' ? this.auto(later, slot) : this.setSession(list, later, slot)
+    return list.length >= mine.length && slot === 'session' ? this.useAuto(later, slot) : this.setSession(list, later, slot)
   }
 
   // "/select_model a, b, c": use those models this session (one pins, several rotate). One model:
   // "model", "provider model" or "provider/model". "/select_model auto": your whole list. No
   // argument: the picker.
+  // /select_model (and /mode, /workers) on the full screen: one screen for the mode, the orchestrator's and the
+  // workers' models (manual mode: the models that answer), saved for this folder or for every project (ui.js
+  // selectModels). focus: the part the cursor starts on. Enter saves what's on the screen.
+  async selectModels(focus = null, later = false) {
+    const { ui, cfg } = this
+    const mine = this.myModels()
+    if (!mine.length) {
+      if (!Object.keys(cfg.providers).length && (await this.detectLocal())) return this.session()
+      return ui.print(NO_MODELS)
+    }
+    const key = (t) => `${t.provider}/${t.model}`
+    const ok = new Set(mine.map(key))
+    const keysOf = (v) => (v === 'auto' || v === 'orchestrators' ? v : Array.isArray(v) && v.some((t) => ok.has(key(t))) ? v.map(key).filter((k) => ok.has(k)) : null)
+    const g = cfg.picks ?? {}
+    const own = this.own ?? {}
+    const names = (v) => v.map((k) => k.slice(k.indexOf('/') + 1)).join(', ')
+    const says = (slot, v) => (Array.isArray(v) ? names(v) : v === 'orchestrators' ? "the orchestrator's" : { orchestrators: 'the best of yours', workers: 'none: the orchestrator does everything', session: 'your whole list' }[slot])
+    const used = this.inUse()
+    const home = os.homedir()
+    const where = home && this.root.startsWith(home) ? '~' + this.root.slice(home.length) : this.root
+    const global = { mode: g.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, keysOf(g[k])])) }
+    const r = await ui.selectModels({
+      where,
+      mode: this.orchestrating() ? 'orchestrator' : 'manual',
+      focus,
+      models: mine.map((t, i) => ({ key: key(t), provider: t.provider, model: t.model, desc: this.modelDesc(t, i).replace(`${t.provider} · `, ''), current: Boolean(used && key(t) === key(used)) })),
+      saved: { folder: { mode: own.mode ?? null, ...Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, keysOf(own[k])])) }, global },
+      globalSays: Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, says(k, global[k])])),
+    })
+    if (!r) return ui.print(c.dim('cancelled'))
+    const listOf = (v) => (Array.isArray(v) ? v.map((k) => mine.find((t) => key(t) === k)).filter(Boolean) : v)
+    const values = Object.fromEntries(Object.entries(r.values ?? {}).map(([k, v]) => [k, Array.isArray(v) && !v.length ? 'auto' : listOf(v)])) // "choose" with none ticked: HeartCode picks
+    const apply = () => {
+      if (r.scope === 'global') {
+        const p = { ...(cfg.picks ?? {}) }
+        for (const [k, v] of Object.entries(values)) v === 'auto' || v === 'global' ? delete p[k] : (p[k] = typeof v === 'string' ? v : v.map((t) => ({ provider: t.provider, model: t.model })))
+        r.mode === 'manual' ? (p.mode = 'manual') : delete p.mode
+        cfg.picks = p
+        saveConfig(cfg)
+      } else {
+        const o = (this.own ??= {})
+        for (const [k, v] of Object.entries(values)) v === 'global' ? delete o[k] : (o[k] = v)
+        if (r.mode !== (this.orchestrating() ? 'orchestrator' : 'manual')) o.mode = r.mode // changed here: this folder's own
+        this.saveProjectModels()
+      }
+      this.applyPicks()
+      this.s = null
+    }
+    later ? this.later.push(apply) : apply()
+    // what's in force now (or from the next message), in one line
+    const eff = (k) => (later ? values[k] : cfg[k])
+    const list = (v, slot) => (Array.isArray(v) && v.length ? v.map((t) => t.model).join(', ') : v === 'orchestrators' ? "the orchestrator's" : v === 'global' ? `same as every project (${says(slot, global[slot])})` : { orchestrators: 'HeartCode picks the best', workers: 'none: the orchestrator does everything', session: 'your whole list' }[slot])
+    const parts = r.mode === 'manual' ? [`models: ${list(eff('session'), 'session')}`] : [`orchestrator: ${list(eff('orchestrators'), 'orchestrators')}`, `workers: ${list(eff('workers'), 'workers')}`]
+    const mineHere = r.scope === 'global' && Object.keys(values).some((k) => (this.own ?? {})[k] !== undefined)
+    ui.print(`${c.green('✓')} ${r.scope === 'global' ? 'every project' : where} · ${r.mode} · ${parts.join(' · ')}${later ? c.dim(' · from the next message') : ''}${mineHere ? c.yellow(' · this folder has its own picks, which win here') : ''} ${c.dim('· /select_model to change')}`)
+    if (!later) await this.session()
+  }
+
+  // /mode orchestrator|manual (or "/select_model mode …"): this folder's mode; none given: asked
+  async setMode(v, later = false) {
+    const { ui } = this
+    v = await choose(ui, 'mode', v, 'How HeartCode works', this.orchestrating() ? 'orchestrator' : 'manual')
+    if (!v) return ui.print(c.dim('cancelled'))
+    ;(this.own ??= {}).mode = v // this project's own; the global mode is the settings page's
+    this.applyPicks()
+    this.saveProjectModels()
+    this.s = null // the next message starts in this mode
+    return ui.print(`${c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message')} ${PROJECT_ONLY}`)
+  }
+
+  // HeartCode picks for this slot in this folder, whatever the global pick (the orchestrator: the best of yours;
+  // workers: none, the orchestrator does everything; manual: your whole list)
+  async useAuto(later = false, slot = this.slot()) {
+    const apply = () => {
+      ;(this.own ??= {})[slot] = 'auto'
+      this.applyPicks()
+      this.saveProjectModels()
+      this.s = null
+    }
+    later ? this.later.push(apply) : apply()
+    this.ui.print(`${c.green(slot === 'orchestrators' ? 'orchestrator' : slot === 'workers' ? 'workers' : 'models')} ${c.dim({ orchestrators: '· HeartCode picks the best of yours', workers: '· none picked: the orchestrator does everything', session: '· your whole list, in its order' }[slot])}${later ? c.dim(' · from the next message') : ''} ${PROJECT_ONLY}`)
+    if (!later) await this.session()
+  }
+
   async pickModel(args, later = false, slot = this.slot()) {
-    if (!args.length) return this.chooseModel('', later, slot)
+    if (!args.length) return this.ui.full ? this.selectModels(slot === 'workers' ? 'workers' : null, later) : this.chooseModel('', later, slot)
+    // typed: "mode manual", "workers: a, b", "orchestrator: a", "models: a", "auto" (HeartCode picks), "global" (as every project)
+    if (/^mode$/i.test(args[0])) return this.setMode(args[1], later)
+    const lead = /^(orchestrators?|workers|models):(.*)$/i.exec(args[0]) // "workers:" (the colon: "/workers orchestrator" is a choice, not this)
+    if (lead) {
+      slot = /^o/i.test(lead[1]) ? 'orchestrators' : /^w/i.test(lead[1]) ? 'workers' : 'session'
+      args = [...(lead[2] ? [lead[2]] : []), ...args.slice(1)]
+      if (!args.length) return this.ui.full ? this.selectModels(slot, later) : this.chooseModel('', later, slot)
+    }
+    if (args.length === 1 && /^global$/i.test(args[0])) return this.auto(later, slot)
     if (slot === 'workers' && /^orchestrators?$/i.test(args.join(' ').trim())) return this.setSession('orchestrators', later, slot)
-    if (args.every((a) => isAuto(a) || a === 'all')) return this.cfg[slot] ? this.auto(later, slot) : this.ui.print(c.dim(slot === 'workers' ? 'workers: none picked already (the orchestrator does everything)' : 'already on auto'))
+    if (args.every((a) => isAuto(a) || /^(all|auto|none)$/i.test(a))) return this.useAuto(later, slot)
     const raw = args.join(' ')
     const specs = raw.includes(',') ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [raw]
     const resolve = (spec) => {
@@ -2054,16 +2148,8 @@ async function slash(app, line, working = false) {
       return app.pickModel(args, working, 'workers')
     case 'jobs':
       return app.showJobs()
-    case 'mode': {
-      const was = app.orchestrating() ? 'orchestrator' : 'manual'
-      const v = await choose(ui, 'mode', args[0], 'How HeartCode works', was)
-      if (!v) return ui.print(c.dim('cancelled'))
-      ;(app.own ??= {}).mode = v // this project's own; the global mode is the settings page's
-      app.applyPicks()
-      app.saveProjectModels()
-      app.s = null // the next message starts in this mode
-      return ui.print(`${c.dim(v === 'orchestrator' ? 'mode: orchestrator · one model plans and checks, the best of yours does each job (from the next message)' : 'mode: manual · your models answer in turn (/select_model picks them), from the next message')} ${PROJECT_ONLY}`)
-    }
+    case 'mode':
+      return !args.length && ui.full ? app.selectModels('mode', working) : app.setMode(args[0], working)
     case 'effort': {
       const v = await choose(ui, 'effort', args[0], 'Thinking effort', app.cfg.effort ?? 'default')
       if (!v) return ui.print(c.dim('cancelled'))

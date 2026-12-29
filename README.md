@@ -234,9 +234,17 @@ when you want only some, like your uncensored ones. HeartCode gives each job to 
 the tests, the rankings and the track record. **Level ranges** sets where each model's score (0 to 100, from
 the public rankings, BenchLM's overall score first) puts it on a level: Quick, Everyday, Build, Expert (a job goes
 to a model of its level, and on to the next level up when that fails; a model no ranking knows is Unrated and
-takes Quick's jobs when no Quick model can). The terminal's `/mode`, `/select_model` and `/workers` change only the
-project they're typed in (kept in its `.heartcode/models.json`, and they win there); the page shows when the
-project you opened it from has its own, with a button to use the global picks there too.
+takes Quick's jobs when no Quick model can). The page shows when the project you opened it from has its own picks,
+with a button to use the global picks there too.
+
+In the terminal, `/select_model` is one screen for all of it: the mode (Tab), and per column (orchestrator mode: the
+**Orchestrator** and the **Worker**; manual mode: the models that answer) one of *Same as every project*,
+*Automatic* (the orchestrator: HeartCode picks the best of yours; workers: none, the orchestrator does everything;
+manual: your whole list) or the models ticked below (Space in the column in brackets, ←→ to switch, Alt+A/N
+all/none, type to filter). It's saved for this folder (`.heartcode/models.json`, which wins there) or, with Alt+G,
+for every project. Enter saves what's on the screen wherever the cursor is; Esc saves nothing. `/mode` and `/workers`
+open the same screen at their part. Typed: `/select_model mode manual`, `/select_model workers: a, b`,
+`/select_model orchestrator: a`, `/select_model auto`, `/select_model global` (as every project).
 
 <img width="1440" alt="Mode and workers" src="docs/screenshots/settings-6-mode.webp" />
 <img width="1440" alt="Who does what" src="docs/screenshots/settings-7-who-does-what.webp" />

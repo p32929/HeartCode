@@ -253,6 +253,10 @@ export class RemoteUI {
     }
     return items[r.idx] ?? null
   }
+  // /select_model's one screen (ui.js selectModels): plain data there and back
+  async selectModels(spec) {
+    return (await this.req('selectModels', spec)).v
+  }
   async dictate() {
     return (await this.req('dictate')).v
   }

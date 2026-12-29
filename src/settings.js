@@ -306,11 +306,11 @@ export function startSettings({ cfg, apply = () => {}, port = 0, root = process.
   // (.heartcode/models.json), and win there: own says what the folder HeartCode was opened in has of its own.
   const FOLDER = path.join(root, '.heartcode', 'models.json')
   const PICK_KINDS = ['orchestrators', 'workers', 'session']
-  const listOf = (k, v) => (k === 'workers' && v === 'orchestrators' ? 'orchestrators' : (Array.isArray(v) ? v : []).map(({ provider, model }) => ({ provider, model }))) // workers "orchestrators": the orchestrator's model(s)
+  const listOf = (k, v) => (k === 'workers' && v === 'orchestrators' ? 'orchestrators' : v === 'auto' ? 'auto' : (Array.isArray(v) ? v : []).map(({ provider, model }) => ({ provider, model }))) // workers "orchestrators": the orchestrator's model(s); a folder's "auto": HeartCode picks there
   const folderOf = () => {
     const f = cfg.picks ?? {}
     const mine = readJson(FOLDER, null) ?? {}
-    const own = Object.fromEntries(Object.entries(mine).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v?.length)).map(([k, v]) => [k, k === 'mode' ? v : listOf(k, v)]))
+    const own = Object.fromEntries(Object.entries(mine).filter(([k, v]) => (k === 'mode' ? v : v === 'orchestrators' || v === 'auto' || (Array.isArray(v) && v.length))).map(([k, v]) => [k, k === 'mode' ? v : listOf(k, v)]))
     return { root, own: Object.keys(own).length ? own : null, mode: f.mode === 'manual' ? 'manual' : 'orchestrator', ...Object.fromEntries(PICK_KINDS.map((k) => [k, listOf(k, f[k])])) }
   }
   const setFolder = ({ mode, set, list }) => {

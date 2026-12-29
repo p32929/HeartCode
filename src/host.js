@@ -438,6 +438,8 @@ export class Host {
           const idx = got === null || got === undefined ? null : Array.isArray(got) ? got.map((x) => items.indexOf(x)) : items.indexOf(got)
           return reply({ idx, cursor: got?.cursor ? items.indexOf(got.cursor) : null, texts, autoPicked: ui.autoPicked })
         }
+        case 'selectModels':
+          return reply({ v: await inOwn(() => ui.selectModels(m.a[0])) })
         case 'dictate':
           return reply({ v: await ui.dictate() })
         case 'fullLog':

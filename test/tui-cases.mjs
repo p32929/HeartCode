@@ -301,30 +301,89 @@ test('orchestrator mode: /select_model picks the orchestrator and stays in orche
   assert.deepEqual(folder().orchestrators?.map((x) => `${x.provider}/${x.model}`), [pick], "the orchestrator's pick is kept")
   await t.type('/mode orchestrator' + KEY.enter, { quiet: 600 })
   await t.type('/select_model auto' + KEY.enter, { quiet: 800 })
-  assert.equal(folder().orchestrators, undefined, 'auto: HeartCode picks again')
+  assert.equal(folder().orchestrators, 'auto', 'auto: HeartCode picks in this folder, whatever the global pick')
   assert.deepEqual(folder().session?.map((x) => `${x.provider}/${x.model}`), [other], "manual's pick stays")
   await t.close()
 })
 
-test('/workers: only the ticked models take jobs (filter, Alt+A ticks all it shows), per folder; all goes back', { skip }, async () => {
+test('/workers: the /select_model screen at the Worker column; only the ticked models take jobs (filter, Alt+A ticks all it shows), per folder; none again', { skip }, async () => {
   const cwd = project()
   const t = await started([], { cwd })
   const folder = () => JSON.parse(fs.readFileSync(path.join(cwd, '.heartcode', 'models.json'), 'utf8'))
-  // the picker: filter "nemotron", Alt+N none, Alt+A all it shows, Enter
-  await t.type('/workers' + KEY.enter, { quiet: 800 })
+  // the screen, at the Worker column: filter "nemotron", Alt+A ticks all it shows (in that column), Enter saves
+  assert.match(await t.type('/workers' + KEY.enter, { quiet: 800 }), /\[Worker\]/)
   await t.type('nemotron', { quiet: 500 })
-  await t.type(KEY.alt('a'), { quiet: 300 }) // nothing is ticked yet: all that the filter shows
-  await t.type(KEY.enter, { quiet: 800 }) // the cursor is on the first match (a model)
-  // Enter on one while others are ticked: the ticked ones
-  if (/or the \d+ ticked/.test(t.since())) await t.type(KEY.down + KEY.enter, { quiet: 800 })
+  await t.type(KEY.alt('a'), { quiet: 300 })
+  await t.type(KEY.enter, { quiet: 800 })
   const workers = folder().workers?.map((x) => x.model) ?? []
   assert.ok(workers.length >= 2 && workers.every((m) => /nemotron/.test(m)), `only the nemotron ones: ${workers.join(', ')}`)
-  assert.match(t.all(), /workers/)
-  // by name, and all again
-  await t.type('/workers all' + KEY.enter, { quiet: 800 })
-  assert.equal(fs.existsSync(path.join(cwd, '.heartcode', 'models.json')) ? folder().workers : undefined, undefined)
+  assert.equal(folder().orchestrators, undefined, "the orchestrator's column untouched: as every project")
+  assert.match(t.all(), /workers: .*nemotron/)
+  // by name: none (the orchestrator does everything), whatever the global pick
+  await t.type('/workers none' + KEY.enter, { quiet: 800 })
+  assert.equal(folder().workers, 'auto')
   await t.alive()
   await t.close()
+})
+
+test('/select_model: one screen for the mode, the orchestrator and the workers; Enter saves what is ticked wherever the cursor is; Alt+G every project', { skip }, async () => {
+  const cwd = project()
+  const t = await started([], { cwd })
+  const c0 = config()
+  const mine = [{ provider: c0.provider, model: c0.model }, ...c0.rotation.then].filter((x) => x.model && !c0.providers[x.provider]?.off)
+  const file = path.join(cwd, '.heartcode', 'models.json')
+  const folder = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {})
+  const keys = (l) => (Array.isArray(l) ? l.map((x) => `${x.provider}/${x.model}`) : l)
+  try {
+    const screen = await t.type('/select_model' + KEY.enter, { quiet: 800 })
+    for (const said of [/Mode +● Orchestrator +○ Manual/, /\[Orchestrator\] +Worker/, /Same as every project/, /Automatic/, /Choose below/, /Saved for: ● this folder/, /Enter save/]) assert.match(screen, said)
+    // Alt+A ticks every model in the Orchestrator column; Enter with the cursor on a choice row still saves the ticks
+    await t.type(KEY.alt('a'), { quiet: 400 })
+    await t.type(KEY.enter, { quiet: 900 })
+    assert.equal(keys(folder().orchestrators).length, new Set(mine.map((x) => `${x.provider}/${x.model}`)).size, 'all of them, for this folder')
+    assert.equal(folder().workers, undefined, "the workers' column left as every project")
+    assert.match(t.since(), /✓ .*orchestrator: /)
+    // → the Worker column, a model found by typing, Space ticks it there
+    const one = mine[1]
+    await t.type('/select_model' + KEY.enter, { quiet: 800 })
+    assert.match(await t.type(KEY.right, { quiet: 400 }), /\[Worker\]/)
+    await t.type(one.model, { quiet: 500 })
+    await t.type(' ', { quiet: 400 })
+    await t.type(KEY.enter, { quiet: 900 })
+    assert.deepEqual(keys(folder().workers), [`${one.provider}/${one.model}`])
+    assert.equal(keys(folder().orchestrators).length > 1, true, "the orchestrator's ticks kept")
+    // Tab: manual mode, for this folder
+    await t.type('/select_model' + KEY.enter, { quiet: 800 })
+    assert.match(await t.type(KEY.tab, { quiet: 400 }), /○ Orchestrator +● Manual/)
+    await t.type(KEY.enter, { quiet: 900 })
+    assert.equal(folder().mode, 'manual')
+    // typed: back to orchestrator mode, the workers none, the orchestrator as every project
+    await t.type('/select_model mode orchestrator' + KEY.enter, { quiet: 800 })
+    assert.equal(folder().mode, 'orchestrator')
+    await t.type('/select_model global' + KEY.enter, { quiet: 800 })
+    assert.equal(folder().orchestrators, undefined, 'global: as every project here')
+    await t.type(`/select_model workers: ${one.provider}/${one.model}` + KEY.enter, { quiet: 800 })
+    assert.deepEqual(keys(folder().workers), [`${one.provider}/${one.model}`])
+    // Alt+G: every project (config.json); this folder's file untouched
+    const before = fs.readFileSync(file, 'utf8')
+    await t.type('/select_model' + KEY.enter, { quiet: 800 })
+    assert.match(await t.type(KEY.alt('g'), { quiet: 400 }), /● every project/)
+    await t.type(KEY.alt('a'), { quiet: 400 })
+    await t.type(KEY.enter, { quiet: 900 })
+    assert.ok(keys(config().picks?.orchestrators)?.length > 1, 'every project: in config.json')
+    assert.equal(fs.readFileSync(file, 'utf8'), before, "this folder's own picks untouched")
+    // Esc saves nothing
+    await t.type('/select_model' + KEY.enter, { quiet: 800 })
+    await t.type(KEY.alt('n') + KEY.esc, { quiet: 600 })
+    assert.equal(fs.readFileSync(file, 'utf8'), before)
+    await t.alive()
+    assert.ok(!t.all().includes(OWN_ERROR))
+  } finally {
+    const c = config()
+    c.picks = {}
+    fs.writeFileSync(path.join(process.env.HEART_HOME, 'config.json'), JSON.stringify(c, null, 2)) // the next tests start with no global picks
+    await t.close()
+  }
 })
 
 test('the settings page\'s picks are global (config.json): mode, workers; the open HeartCode takes them at once; deleting .heartcode loses nothing', { skip }, async () => {

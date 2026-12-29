@@ -2,6 +2,27 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.286 (2026-12-29)
+
+`/select_model` is one screen for the mode, the orchestrator, the workers and manual mode's models, for this
+folder or every project.
+- **The mode** at the top (Tab switches). Orchestrator mode has two columns, **Orchestrator** and **Worker**;
+  manual mode one, the models that answer. ←→ switches the column ticked with Space (shown in brackets).
+- **Per column, one of three:** *Same as every project*, *Automatic*, or *Choose below* (ticking a model chooses
+  it). *Automatic* in a folder now means HeartCode picks there even when a global orchestrator is set. Before,
+  "auto" silently went back to the global pick.
+- **Enter saves what's on the screen, wherever the cursor is.** Alt+A then Enter on the "auto" row used to throw the
+  ticks away. The "Use X, or the N ticked?" question is gone. Esc saves nothing.
+- **Alt+G: this folder or every project.** Every project writes the global choice, the same one the settings page
+  shows. Saving prints one line with what's in force, and says when the folder's own picks win over it.
+- **`/mode` and `/workers`** open the same screen at their part. Typed forms: `/select_model mode manual`,
+  `/select_model workers: a, b`, `/select_model orchestrator: a`, `/select_model auto`, `/select_model global`.
+  `/workers none` (or `all`, `auto`): no workers for this folder, whatever the global pick.
+- The status bar says where the orchestrator comes from: `(2 picked · this folder)` or `(· every project)`.
+- Truthful text: no workers picked means the orchestrator's own model(s) do every job. The `/workers` help said
+  "all (the default)" and some lines said "any of yours"; both were wrong.
+- Without the full screen (a plain terminal), the old numbered pickers stay.
+
 ## 0.1.285 (2026-12-25)
 
 A crash is always written down, and the terminal says where. Files and replies that are not the expected shape no

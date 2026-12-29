@@ -81,13 +81,13 @@ ${c.bold('in a session')}  attach an image with @path/to/shot.png · /help for c
 // [name, description, takes an argument], by section. /help and the "/" menu are built from it.
 export const SECTIONS = [
   ['providers and models', [
-    ['/select_model', 'pick the model(s) for this session: one pins it, several rotate among them, auto = the whole list', true],
+    ['/select_model', 'the mode, the orchestrator and workers (manual mode: the models that answer), for this folder or every project · typed: mode manual, workers: a, b, auto (HeartCode picks), global (as every project)', true],
   ]],
   ['settings', [
     ['/effort', 'how hard a thinking model thinks: low (the default), medium or high', true],
     ['/jobs', "the orchestrator's jobs of this message (Alt+O): each model tried and why, its steps with times, the watch's notes, its thinking and answer"],
-    ['/workers', "which of your models take the orchestrator's jobs: all (the default), or the ones you tick (type to filter, Alt+A ticks all shown)", true],
-    ['/mode', 'orchestrator (the default: one model plans and checks, the best of yours does each job) or manual (your models answer in turn, as /select_model picks them)', true],
+    ['/workers', "which of your models take the orchestrator's jobs in this folder: none (the default: the orchestrator does everything) or the ones you tick (the /select_model screen, at Worker)", true],
+    ['/mode', 'orchestrator (the default: one model plans and checks, workers do the jobs) or manual (your models answer in turn): the /select_model screen, at Mode', true],
     ['/notifications', 'a sound and/or a desktop notification when a task finishes, fails or waits for you: on or off'],
     ['/todos', 'the whole plan of the task at work, every step and its state (Alt+L)'],
     ['/voice', 'dictate a message (or Space in an empty box, once voice is set up): it shows in the box while speaking, Enter sends it, Esc cancels · with Hex, whisper-cli or OpenAI (/settings → General)'],

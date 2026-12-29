@@ -4897,7 +4897,7 @@ function sbParts() {
   const seg = (role, text) => ({ role, text })
   return {
     provider: [seg('brand', '●')],
-    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'none'}`)] : [seg('info', name)],
+    model: orch ? [seg('muted', 'orchestrator'), seg(null, ' '), seg('info', name), seg(null, ' '), seg('faint', `(${n} picked · every project)`), seg('faint', ` · workers: ${Array.isArray(F?.workers) && F.workers.length ? `${F.workers.length} picked` : 'none'}`)] : [seg('info', name)],
     mode: null, // only for a model that can't call tools
     thinking: [seg('think', `thinking${s.settings?.effort && s.settings.effort !== 'default' ? ` · ${s.settings.effort}` : ''}`)],
     images: [seg('muted', 'images')],
