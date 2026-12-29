@@ -1307,8 +1307,8 @@ class App {
   // "model", "provider model" or "provider/model". "/select_model auto": your whole list. No
   // argument: the picker.
   // /select_model (and /mode, /workers) on the full screen: one screen for the mode, the orchestrator's and the
-  // workers' models (manual mode: the models that answer), saved for this folder or for every project (ui.js
-  // selectModels). focus: the part the cursor starts on. Enter saves what's on the screen.
+  // workers' models (manual mode: the models that answer), for this project only; every project is the settings
+  // page's (ui.js selectModels). focus: the part the cursor starts on. Enter saves what's on the screen.
   async selectModels(focus = null, later = false) {
     const { ui, cfg } = this
     const mine = this.myModels()
@@ -1332,25 +1332,18 @@ class App {
       mode: this.orchestrating() ? 'orchestrator' : 'manual',
       focus,
       models: mine.map((t, i) => ({ key: key(t), provider: t.provider, model: t.model, desc: this.modelDesc(t, i).replace(`${t.provider} · `, ''), current: Boolean(used && key(t) === key(used)) })),
-      saved: { folder: { mode: own.mode ?? null, ...Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, keysOf(own[k])])) }, global },
+      saved: Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, keysOf(own[k])])),
       globalSays: Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, says(k, global[k])])),
     })
     if (!r) return ui.print(c.dim('cancelled'))
     const listOf = (v) => (Array.isArray(v) ? v.map((k) => mine.find((t) => key(t) === k)).filter(Boolean) : v)
     const values = Object.fromEntries(Object.entries(r.values ?? {}).map(([k, v]) => [k, Array.isArray(v) && !v.length ? 'auto' : listOf(v)])) // "choose" with none ticked: HeartCode picks
     const apply = () => {
-      if (r.scope === 'global') {
-        const p = { ...(cfg.picks ?? {}) }
-        for (const [k, v] of Object.entries(values)) v === 'auto' || v === 'global' ? delete p[k] : (p[k] = typeof v === 'string' ? v : v.map((t) => ({ provider: t.provider, model: t.model })))
-        r.mode === 'manual' ? (p.mode = 'manual') : delete p.mode
-        cfg.picks = p
-        saveConfig(cfg)
-      } else {
-        const o = (this.own ??= {})
-        for (const [k, v] of Object.entries(values)) v === 'global' ? delete o[k] : (o[k] = v)
-        if (r.mode !== (this.orchestrating() ? 'orchestrator' : 'manual')) o.mode = r.mode // changed here: this folder's own
-        this.saveProjectModels()
-      }
+      // this project only (every project: the settings page)
+      const o = (this.own ??= {})
+      for (const [k, v] of Object.entries(values)) v === 'global' ? delete o[k] : (o[k] = v)
+      if (r.mode !== (this.orchestrating() ? 'orchestrator' : 'manual')) o.mode = r.mode // changed here: this folder's own
+      this.saveProjectModels()
       this.applyPicks()
       this.s = null
     }
@@ -1359,8 +1352,7 @@ class App {
     const eff = (k) => (later ? values[k] : cfg[k])
     const list = (v, slot) => (Array.isArray(v) && v.length ? v.map((t) => t.model).join(', ') : v === 'orchestrators' ? "the orchestrator's" : v === 'global' ? `same as every project (${says(slot, global[slot])})` : { orchestrators: 'HeartCode picks the best', workers: 'none: the orchestrator does everything', session: 'your whole list' }[slot])
     const parts = r.mode === 'manual' ? [`models: ${list(eff('session'), 'session')}`] : [`orchestrator: ${list(eff('orchestrators'), 'orchestrators')}`, `workers: ${list(eff('workers'), 'workers')}`]
-    const mineHere = r.scope === 'global' && Object.keys(values).some((k) => (this.own ?? {})[k] !== undefined)
-    ui.print(`${c.green('✓')} ${r.scope === 'global' ? 'every project' : where} · ${r.mode} · ${parts.join(' · ')}${later ? c.dim(' · from the next message') : ''}${mineHere ? c.yellow(' · this folder has its own picks, which win here') : ''} ${c.dim('· /select_model to change')}`)
+    ui.print(`${c.green('✓')} ${where} · ${r.mode} · ${parts.join(' · ')}${later ? c.dim(' · from the next message') : ''} ${PROJECT_ONLY}`)
     if (!later) await this.session()
   }
 

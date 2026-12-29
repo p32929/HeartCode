@@ -237,8 +237,8 @@ to a model of its level, and on to the next level up when that fails; a model no
 takes Quick's jobs when no Quick model can). The page shows when the project you opened it from has its own picks,
 with a button to use the global picks there too.
 
-In the terminal, `/select_model` is one screen for all of it. On top: the mode (Tab) and where it's saved (this
-folder, in `.heartcode/models.json`, which wins there; or every project, Alt+G). Below, a tab per role (←→):
+In the terminal, `/select_model` is one screen for all of it, for that project only (`.heartcode/models.json`, which
+wins there); every project is this page's. On top: the mode (Tab). Below, a tab per role (←→):
 **Orchestrator** and **Workers** in orchestrator mode, **Models** (the ones that answer) in manual mode. Each tab has
 three choices (*Same as every project*; *HeartCode picks the best*, *None: the orchestrator does every job*, or *All
 of them*; *These models*), then the models you picked, numbered in the order they take over, then all the others

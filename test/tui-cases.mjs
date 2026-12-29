@@ -320,7 +320,7 @@ test('/workers: the /select_model screen at the Workers tab; only the ticked mod
   await t.close()
 })
 
-test('/select_model: tabs for the orchestrator and the workers (manual: Models), picked first; Enter saves what is picked wherever the cursor is; Alt+G every project', { skip }, async () => {
+test('/select_model: tabs for the orchestrator and the workers (manual: Models), picked first; Enter saves what is picked wherever the cursor is; this project only, never every project', { skip }, async () => {
   const cwd = project()
   const t = await started([], { cwd })
   const c0 = config()
@@ -330,7 +330,7 @@ test('/select_model: tabs for the orchestrator and the workers (manual: Models),
   const keys = (l) => (Array.isArray(l) ? l.map((x) => `${x.provider}/${x.model}`) : l)
   try {
     const screen = await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    for (const said of [/Mode +Orchestrator +· +Manual/, /Save for +This folder +· +Every project/, /▸ Orchestrator +Workers/, /Same as every project/, /HeartCode picks the best/, /These models/, /Picked/, /All models/, /Enter save/]) assert.match(screen, said)
+    for (const said of [/Mode +Orchestrator +· +Manual/, /For this project only/, /▸ Orchestrator +Workers/, /Same as every project/, /HeartCode picks the best/, /These models/, /Picked/, /All models/, /Enter save/]) assert.match(screen, said)
     // Alt+A ticks every model in the Orchestrator column; Enter with the cursor on a choice row still saves the ticks
     await t.type(KEY.alt('a'), { quiet: 400 })
     await t.type(KEY.enter, { quiet: 900 })
@@ -361,18 +361,18 @@ test('/select_model: tabs for the orchestrator and the workers (manual: Models),
     assert.equal(folder().orchestrators, undefined, 'global: as every project here')
     await t.type(`/select_model workers: ${one.provider}/${one.model}` + KEY.enter, { quiet: 800 })
     assert.deepEqual(keys(folder().workers), [`${one.provider}/${one.model}`])
-    // Alt+G: every project (config.json); this folder's file untouched
-    const before = fs.readFileSync(file, 'utf8')
+    // never every project from here: Alt+G does nothing, config.json's picks stay as they were
+    const picksBefore = JSON.stringify(config().picks ?? {})
     await t.type('/select_model' + KEY.enter, { quiet: 800 })
-    assert.ok(!/Same as every project/.test(await t.type(KEY.alt('g'), { quiet: 400 })), 'every project: no "same as every project" choice')
-    await t.type(KEY.alt('a'), { quiet: 400 })
+    await t.type(KEY.alt('g') + KEY.alt('a'), { quiet: 400 })
     await t.type(KEY.enter, { quiet: 900 })
-    assert.ok(keys(config().picks?.orchestrators)?.length > 1, 'every project: in config.json')
-    assert.equal(fs.readFileSync(file, 'utf8'), before, "this folder's own picks untouched")
+    assert.equal(JSON.stringify(config().picks ?? {}), picksBefore, 'nothing global from the terminal')
+    assert.ok(keys(folder().orchestrators).length > 1, 'this project only')
+    const after = fs.readFileSync(file, 'utf8')
     // Esc saves nothing
     await t.type('/select_model' + KEY.enter, { quiet: 800 })
     await t.type(KEY.alt('n') + KEY.esc, { quiet: 600 })
-    assert.equal(fs.readFileSync(file, 'utf8'), before)
+    assert.equal(fs.readFileSync(file, 'utf8'), after)
     await t.alive()
     assert.ok(!t.all().includes(OWN_ERROR))
   } finally {

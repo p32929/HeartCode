@@ -192,8 +192,8 @@ Headless is **always normal unless `--orchestrate` is given**, whatever the user
 (the full screen orchestrates by default; its `/mode manual` is the other way). The mode can't change during a run,
 and there is no control request to change it (an unknown one is answered with an error). The user's picks (the orchestrator, the workers, a set of models, the mode) are used by a headless run too, in
 either mode: the settings page's are global (`config.json` `picks`); the terminal's `/select_model` screen (and
-`/mode`, `/workers`) saves the project's own (`.heartcode/models.json`, where `"auto"` means HeartCode picks there,
-whatever the global pick) or, with Alt+G, the global ones. The project's own win in it. `-m` wins over both.
+`/mode`, `/workers`) saves only the project's own (`.heartcode/models.json`, where `"auto"` means HeartCode picks there,
+whatever the global pick), never the global ones. The project's own win in it. `-m` wins over both.
 
 Two runs at once in different modes on one project don't share a mode, a conversation or a plan: each has its own
 session, and the user's full screen being in the other mode changes nothing for them. They do share the project's

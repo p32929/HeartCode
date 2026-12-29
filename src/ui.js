@@ -2089,11 +2089,11 @@ export class UI {
       if (this.menu.pick?.ctrlC && key.ctrl && key.name === 'c') return this.cancelAsk()
       // a fixed dialog (pick(…, { fixed })): only its keys, nothing typed and no shortcuts
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
-      // /select_model's screen: Alt+A/N tick all/none shown in the column in brackets, Alt+G this folder/every project
-      if (this.menu.pick?.grid && key.meta && ['a', 'n', 'g'].includes(key.name)) {
+      // /select_model's screen: Alt+A/N pick all/none of the models shown, in the tab shown
+      if (this.menu.pick?.grid && key.meta && ['a', 'n'].includes(key.name)) {
         const gp = this.menu.pick.grid
         const shown = this.rl.line ? new Set(this.menu.items.filter((r) => r.item?.key).map((r) => r.item.key)) : null
-        key.name === 'g' ? gp.toggleScope() : gp.all(key.name === 'a', shown)
+        gp.all(key.name === 'a', shown)
         gp.after()
         return this.refreshMenu()
       }
@@ -2949,24 +2949,23 @@ export class UI {
     }
   }
 
-  // /select_model's one screen (app.js selectModels builds spec): the mode and where it's saved on top; a tab per
-  // role (orchestrator mode: Orchestrator, Workers; manual: Models), each with one of: same as every project (this
-  // folder only), automatic, or these models (the ones picked, in the order they take over). Enter saves what's
-  // shown, wherever the cursor is; Esc nothing. → { scope, mode, values: { role: 'global' | 'auto' | [keys] } }
+  // /select_model's one screen (app.js selectModels builds spec), for this project only (every project: the settings
+  // page): the mode on top; a tab per role (orchestrator mode: Orchestrator, Workers; manual: Models), each with one
+  // of: same as every project, automatic, or these models (the ones picked, in the order they take over). Enter
+  // saves what's shown, wherever the cursor is; Esc nothing. → { mode, values: { role: 'global' | 'auto' | [keys] } }
   async selectModels(spec) {
     if (!this.full) return null
     const SLOTS = { orchestrator: ['orchestrators', 'workers'], manual: ['session'] }
     const SAYS = { orchestrator: 'one plans, workers do the jobs', manual: 'your models answer in turn' }
     const AUTO = { orchestrators: ['HeartCode picks the best', 'the best of yours; the next takes over when one fails'], workers: ['None', 'the orchestrator does every job itself'], session: ['All of them', 'your whole list, in its order'] }
-    const g = { scope: 'folder', mode: spec.mode, col: 0, choice: {}, ticks: {} }
+    const g = { mode: spec.mode, col: 0, choice: {}, ticks: {} }
     const load = () => {
-      const sv = spec.saved[g.scope]
+      const sv = spec.saved
       for (const k of ['orchestrators', 'workers', 'session']) {
         const v = sv[k]
-        g.choice[k] = Array.isArray(v) ? 'choose' : v === 'auto' || v === 'orchestrators' ? 'auto' : g.scope === 'folder' ? 'global' : 'auto'
+        g.choice[k] = Array.isArray(v) ? 'choose' : v === 'auto' || v === 'orchestrators' ? 'auto' : 'global'
         g.ticks[k] = Array.isArray(v) ? [...v] : []
       }
-      g.mode = g.scope === 'folder' ? spec.mode : sv.mode
     }
     load()
     g.cols = () => SLOTS[g.mode]
@@ -2974,15 +2973,15 @@ export class UI {
     g.label = (k, r) => (r === 'global' ? 'Same as every project' : r === 'auto' ? AUTO[k][0] : 'These models')
     g.says = (k, r) => (r === 'global' ? `every project uses: ${spec.globalSays[k]}` : r === 'auto' ? AUTO[k][1] : g.ticks[k].length ? `${g.ticks[k].length} picked below` : 'pick them below (Space)')
     const items = () => [
-      ...(g.scope === 'folder' ? [{ label: 'global', radio: 'global' }] : []),
+      { label: 'global', radio: 'global' },
       { label: 'auto', radio: 'auto' },
       { label: 'choose', radio: 'choose' },
       ...spec.models.map((m) => ({ label: m.model, group: m.provider, key: m.key, desc: m.desc, using: m.current })),
     ]
     const on = (a, t) => (a ? c.accent(c.bold(t)) : t)
     const bodyOf = () => [
-      `Mode      ${on(g.mode === 'orchestrator', 'Orchestrator')}  ·  ${on(g.mode === 'manual', 'Manual')}      ${c.faint(`Tab · ${SAYS[g.mode]}`)}`,
-      `Save for  ${on(g.scope === 'folder', 'This folder')}  ·  ${on(g.scope === 'global', 'Every project')}      ${c.faint('Alt+G')}`,
+      `Mode  ${on(g.mode === 'orchestrator', 'Orchestrator')}  ·  ${on(g.mode === 'manual', 'Manual')}      ${c.faint(`Tab · ${SAYS[g.mode]}`)}`,
+      c.faint('For this project only. Every project: /settings → Mode & workers'),
     ].join('\n')
     // the cursor goes to what's in force for the tab shown
     const aim = (list) => list.forEach((x) => (x.current = Boolean(x.radio) && x.radio === g.choice[g.role()]))
@@ -2995,14 +2994,6 @@ export class UI {
     if (spec.focus === 'workers' && spec.mode === 'orchestrator') g.col = 1
     g.move = (d) => g.cols().length > 1 && ((g.col = (g.col + d + 2) % 2), redo())
     g.toggleMode = () => ((g.mode = g.mode === 'orchestrator' ? 'manual' : 'orchestrator'), (g.col = 0), redo())
-    g.toggleScope = () => {
-      const mode = g.mode
-      g.scope = g.scope === 'folder' ? 'global' : 'folder'
-      load()
-      if (g.scope === 'folder') g.mode = mode // the mode chosen on screen stays
-      g.col = Math.min(g.col, g.cols().length - 1)
-      redo()
-    }
     g.space = (it) => {
       const k = g.role()
       if (it.radio) return (g.choice[k] = it.radio)
@@ -3018,7 +3009,7 @@ export class UI {
       g.choice[k] = l.length ? 'choose' : 'auto'
     }
     g.after = () => (this.menu.pick.body = bodyOf())
-    g.result = () => ({ scope: g.scope, mode: g.mode, values: Object.fromEntries(g.cols().map((k) => [k, g.choice[k] === 'choose' ? [...g.ticks[k]] : g.choice[k]])) })
+    g.result = () => ({ mode: g.mode, values: Object.fromEntries(g.cols().map((k) => [k, g.choice[k] === 'choose' ? [...g.ticks[k]] : g.choice[k]])) })
     const list = items()
     aim(list)
     return this.pick(`Models for ${spec.where}`, list, { grid: g, body: bodyOf() })

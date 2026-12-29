@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.288 (2026-12-29)
+
+`/select_model` (and `/mode`, `/workers`) change only the project they're typed in, never every project. The
+"Save for" line and Alt+G are gone; the screen says "For this project only. Every project: /settings → Mode &
+workers". Every project is set on the settings page alone.
+
 ## 0.1.287 (2026-12-29)
 
 `/select_model` redesigned: tabs, picked first. The two-column screen was hard to read.
