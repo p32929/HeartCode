@@ -416,7 +416,7 @@ function fit(line, cols) {
 // fold): the groups shown shut, their header only (▸, with how many); typing shows every match (but
 // the ones shut while that filter is typed: pick.filterShut).
 function pickView(items, filter, pick = {}) {
-  if (pick.grid) return gridView(items, filter, pick)
+  if (pick.grid) return gridView(items, filter)
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
   const shut = pick.folded ? (words.length ? pick.filterShut : pick.folded) : null // a filter: the groups shut while it's typed
   const rows = []
@@ -436,30 +436,118 @@ function pickView(items, filter, pick = {}) {
   return rows
 }
 
-// /select_model's screen (ui.selectModels): a tab per role (orchestrator mode: Orchestrator, Workers; manual: Models),
-// its three choices, then every model in your list's order, the picked ones marked where they are (numbered where
-// the order is who takes over), filtered by what's typed. Lines that aren't choices are headers (raw: as they are)
-const GRID_NAME = { orchestrators: 'Orchestrator', workers: 'Workers', session: 'Models' }
-function gridView(items, filter, pick) {
-  const g = pick.grid
-  const k = g.role()
-  const cols = g.cols()
+// /select_model's screen (ui.selectModels): the three choices of the tab shown, then every model in your list's
+// order, filtered by what's typed (provider, name, what it can do). Picking one never moves it: gridLines marks it.
+function gridView(items, filter) {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
-  const raw = (value) => ({ header: true, raw: true, value })
-  const rows = [raw(cols.length > 1 ? cols.map((r, i) => (i === g.col ? c.accent(c.bold(`▸ ${GRID_NAME[r]}`)) : c.muted(`  ${GRID_NAME[r]}`))).join('     ') + c.faint('     ←→ switches') : `${c.accent(c.bold(GRID_NAME[k]))}${c.faint('  the ones that answer, in turn')}`), raw('')]
-  for (const it of items) if (it.radio) rows.push({ value: `${g.choice[k] === it.radio ? '●' : '○'}  ${g.label(k, it.radio)}`, desc: g.says(k, it.radio), item: it })
-  // the models where they are in your list (picking one never moves it): picked ones numbered in the order they take
-  // over (workers: ✔), the rest ·; what's typed filters them
+  return items.filter((it) => it.radio || words.every((w) => `${it.group} ${it.label} ${it.desc ?? ''}`.toLowerCase().includes(w))).map((item) => ({ value: item.label, item }))
+}
+
+// /select_model's screen drawn, w × h: the mode; the tabs (each saying what's in force there); the tab's three
+// choices; the search; the models (picked ones marked where they are: numbered in the order they take over, workers
+// ✓), a window of them around the cursor; where it saves; the keys. → { lines, field (its row), page (list rows) }
+const GRID_NAME = { orchestrators: 'Orchestrator', workers: 'Workers', session: 'Models' }
+function gridLines(g, rows, sel, typed, w, h) {
+  const k = g.role()
+  const tabs = g.cols()
   const ordered = k !== 'workers'
-  const n = g.ticks[k].length
-  rows.push(raw(''), raw(`  ${c.muted('Models')} ${c.faint([n ? `${n} picked${ordered && n > 1 ? ' · numbered in the order they take over' : ''}` : 'Space picks one', filter ? `matching "${filter}"` : 'type to search'].join(' · '))}`))
-  for (const it of items) {
-    if (!it.key) continue
-    if (!words.every((w) => `${it.group} ${it.label} ${it.desc ?? ''}`.toLowerCase().includes(w))) continue
-    const at = g.ticks[k].indexOf(it.key)
-    rows.push({ value: `${at < 0 ? ' ·' : ordered ? String(at + 1).padStart(2) : ' ✔'}  ${it.label}`, desc: `${it.group} · ${it.using ? 'answering now · ' : ''}${it.desc ?? ''}`, item: it })
+  const inForce = g.choice[k] === 'choose'
+  const ticks = g.ticks[k]
+  const vis = (t) => width(plainOf(t))
+  const pad = (t, n) => t + ' '.repeat(Math.max(0, n - vis(t)))
+  const cut = (t, n) => (width(t) <= n ? t : n < 1 ? '' : `${[...t].slice(0, n - 1).join('')}…`) // plain text
+  const right = (l, r) => (vis(l) + vis(r) + 2 <= w ? l + ' '.repeat(w - vis(l) - vis(r)) + r : l)
+  // as many of the parts as fit in n cells; more: "+k more" says how many didn't (else they just go)
+  const parts = (list, n, sep = ' · ', more = true) => {
+    let out = ''
+    for (let i = 0; i < list.length; i++) {
+      const next = out ? out + sep + list[i] : list[i]
+      const rest = list.length - i - 1
+      if (vis(next) + (more && rest ? vis(` +${rest} more`) : 0) > n) return !out ? fit(next, n) : more ? out + c.faint(` +${list.length - i} more`) : out
+      out = next
+    }
+    return out
   }
-  return rows
+  const lit = (t) => c.select(pad(t, w)) // the cursor's row, lit across
+  const radio = (on, t) => (on ? `${c.accent('●')} ${c.bright(c.bold(t))}` : `${c.faint('○')} ${c.muted(t)}`)
+  // the mode (Tab), what it means
+  const mode = right(`${c.muted('Mode')}   ${radio(g.mode === 'orchestrator', 'Orchestrator')}    ${radio(g.mode === 'manual', 'Manual')}`, c.faint('Tab switches'))
+  const means = g.mode === 'orchestrator' ? 'One model plans and checks; workers do the jobs.' : 'Your models answer in turn; the next takes over when one fails.'
+  // the tabs, each with what's in force there (the other tab's too, at a glance); the one shown underlined
+  const tabText = (r, full) => ` ${GRID_NAME[r]}${full ? `  ${g.short(r)}` : ''} `
+  const full = vis(tabs.map((r) => tabText(r, true)).join('  ')) + 6 <= w
+  let tabRow = ''
+  let under = ''
+  for (const r of tabs) {
+    const t = tabText(r, full)
+    const on = r === k
+    const name = on ? c.accent(c.bold(GRID_NAME[r])) : c.muted(GRID_NAME[r])
+    const body = ` ${name}${full ? `  ${on ? c.muted(g.short(r)) : c.faint(g.short(r))}` : ''} `
+    tabRow += (on ? c.select(body) : body) + '  '
+    under += (on ? c.accent('━'.repeat(width(t))) : c.ghost('─'.repeat(width(t)))) + c.ghost('──')
+  }
+  tabRow = right(tabRow, tabs.length > 1 ? c.faint('←→ switches') : '')
+  under = under + c.ghost('─'.repeat(Math.max(0, w - vis(under))))
+  // the three choices; the one in force ●
+  const choiceRows = rows.filter((r) => r.item.radio)
+  const lw = Math.max(...choiceRows.map((r) => width(g.label(k, r.item.radio))))
+  const choices = choiceRows.map((r) => {
+    const v = r.item.radio
+    const on = g.choice[k] === v
+    const cur = rows[sel] === r
+    const room = w - 6 - lw - 3
+    const names = ticks.map((key, i) => (ordered ? `${on ? c.accent(String(i + 1)) : c.faint(String(i + 1))} ${on ? c.text(g.nameOf(key)) : c.faint(g.nameOf(key))}` : on ? c.text(g.nameOf(key)) : c.faint(g.nameOf(key))))
+    const desc = v === 'choose' && ticks.length ? parts(names, room, ordered ? '  ' : ', ') : (on ? c.muted : c.faint)(cut(g.says(k, v), room))
+    const line = `${cur ? c.brand('❯') : ' '} ${on ? c.accent('●') : c.faint('○')} ${pad(on ? c.bright(c.bold(g.label(k, v))) : c.text(g.label(k, v)), lw)}   ${desc}`
+    return cur ? lit(line) : line
+  })
+  // the search: what's typed (or what it searches), how many match
+  const models = rows.filter((r) => !r.item.radio)
+  const count = typed ? `${models.length} of ${g.total}` : `${g.total} models${inForce && ticks.length ? ` · ${ticks.length} picked` : ''}`
+  const field = right(`${c.brand('›')} ${typed ? c.bright(cut(typed, w - vis(count) - 6)) : c.faint('Search by name, provider or what it can do')}`, c.faint(count))
+  const keys = wrapParts(`↑↓ move · Space pick${ordered && ticks.length > 1 && ticks.includes(rows[sel]?.item.key) ? ' · Alt+↑↓ order' : ''} · Alt+A/N all/none · Enter save · Esc cancel`, w).map((r) => c.faint(r))
+  const where = c.faint(cut('For this project only. Every project: /settings → Mode & workers', w))
+  // the rows around them give way first on a short screen: blank lines, then what the mode means
+  const fixed = 1 + 2 + choices.length + 2 + 1 + keys.length // mode, tabs, choices, field + rule, where, keys
+  const spare = h - fixed - 6 // at least ~6 models in sight
+  const gap = spare >= 4
+  const lines = [mode, ...(spare >= 5 ? [c.faint(`         ${cut(means, w - 9)}`)] : []), ...(gap ? [''] : []), tabRow, under, ...(gap ? [''] : []), ...choices, ...(spare >= 2 ? [''] : []), field]
+  const fieldAt = lines.length - 1
+  lines.push(c.ghost('─'.repeat(w)))
+  const tail = [...(spare >= 3 ? [''] : []), where, ...keys]
+  const room = Math.max(1, h - lines.length - tail.length)
+  // the models: a window that keeps the cursor in sight, moved only as far as it must
+  const n = models.length
+  const si = models.indexOf(rows[sel])
+  const win = (t) => Math.max(1, room - (t > 0 ? 1 : 0) - (t + room - (t > 0 ? 1 : 0) < n ? 1 : 0))
+  let first = Math.max(0, Math.min(g.top ?? 0, n - 1))
+  if (si >= 0) {
+    if (si < first) first = si
+    while (si >= first + win(first)) first++
+  }
+  while (first > 0 && first - 1 + win(first - 1) >= n) first--
+  g.top = first
+  const provW = Math.min(16, Math.max(0, ...g.models.map((m) => width(m.provider))))
+  const names = g.models.map((m) => width(m.model)).sort((a, b) => a - b)
+  const nameMax = Math.max(16, names[Math.floor(names.length * 0.9)] ?? 0) // most names whole; the few longest cut (…)
+  const nameW = Math.max(10, Math.min(nameMax, w - 6 - provW - 2 - 14))
+  const descW = w - 6 - nameW - 2 - provW - 2
+  const list = !n
+    ? [c.faint(`  Nothing matches "${typed}". Backspace to search again.`)]
+    : models.slice(first, first + win(first)).map((r) => {
+        const it = r.item
+        const at = ticks.indexOf(it.key)
+        const cur = rows[sel] === r
+        const mark = at < 0 ? '  ' : ordered ? String(at + 1).padStart(2) : ' ✓'
+        const desc = descW >= 8 ? parts([...(it.using ? [c.ok('answering now')] : []), ...String(it.desc ?? '').split(' · ').filter(Boolean).map((x) => c.faint(x))], descW, c.faint(' · '), false) : ''
+        const name = pad(at >= 0 && inForce ? c.bright(c.bold(cut(it.label, nameW))) : c.text(cut(it.label, nameW)), nameW)
+        const line = `${cur ? c.brand('❯') : ' '} ${at >= 0 ? (inForce ? c.accent(c.bold(mark)) : c.faint(mark)) : mark}  ${name}  ${pad(c.muted(cut(it.group, provW)), provW)}  ${desc}`
+        return cur ? lit(line) : line
+      })
+  if (n && first > 0) list.unshift(c.faint(`  ↑ ${first} more`))
+  if (n && first + win(first) < n) list.push(c.faint(`  ↓ ${n - first - win(first)} more`))
+  while (list.length < room) list.push('')
+  return { lines: [...lines, ...list, ...tail], field: fieldAt, page: win(first) }
 }
 
 // Splits one line into screen rows of at most `cols` cells, keeping colors across the breaks.
@@ -996,10 +1084,10 @@ export class UI {
   }
 
   // where it is: { x, y, w, h } (screen cells, from 0; the inside, without the border); 70% of the
-  // screen, 90% of a small one (a narrow one: long names on fewer rows)
-  #dialogBox(cols, rows) {
-    const w = Math.max(30, Math.floor(cols * (cols < 100 ? 0.9 : 0.7)))
-    const h = Math.max(8, Math.floor(rows * (rows < 40 ? 0.9 : 0.7)))
+  // screen, 90% of a small one (a narrow one: long names on fewer rows); wide: 90% (a screen of its own)
+  #dialogBox(cols, rows, wide = false) {
+    const w = wide ? Math.min(cols, Math.max(30, Math.floor(cols * 0.92)), 140) : Math.max(30, Math.floor(cols * (cols < 100 ? 0.9 : 0.7)))
+    const h = Math.max(8, Math.floor(rows * (wide || rows < 40 ? 0.9 : 0.7)))
     return { x: Math.floor((cols - w) / 2) + 1, y: Math.floor((rows - h) / 2) + 1, w: Math.min(w, cols) - 2, h: Math.min(h, rows) - 2 }
   }
   // d: { title, lines(w, h) → lines (at most h), fill?: always 70% tall too (a log), cursor?(w) →
@@ -1008,7 +1096,7 @@ export class UI {
   #drawDialog(cols, rows, d) {
     const PX = 2 // the margin inside: columns each side
     const PY = 1 // and rows above and below
-    const max = this.#dialogBox(cols, rows)
+    const max = this.#dialogBox(cols, rows, d.wide)
     const name = String(d.title ?? '')
     const iwMax = max.w - 2 * PX
     const w = iwMax
@@ -1043,6 +1131,27 @@ export class UI {
     return Boolean(pick && !pick.multi && pick.items.length <= 6 && !pick.items.some((x) => x.group))
   }
 
+  // /select_model's screen as a dialog (gridLines draws it): wide, always as tall (typing never resizes it), the
+  // cursor in the search
+  #gridDialog() {
+    const rl = this.rl
+    const m = this.menu
+    const g = m.pick.grid
+    let field = 0
+    return {
+      title: plainOf(rl._prompt).replace(/\s*›?\s*$/, '').trim(),
+      wide: true,
+      fill: true,
+      lines: (w, h) => {
+        const r = gridLines(g, m.items, m.sel, rl.line, w, h)
+        field = r.field
+        m.pick.page = r.page
+        return r.lines
+      },
+      cursor: () => ({ row: field, col: 2 + width(rl.line.slice(0, rl.cursor)) }),
+    }
+  }
+
   // The question being asked, as a dialog: its title; what's typed (the filter, or the answer) with the
   // cursor; a picker's choices. A short list (a few, one to choose) is shown as cards: the name, its
   // description under it. A permission (confirm) shows what just happened (the change or command it
@@ -1070,7 +1179,7 @@ export class UI {
     const own = pick?.items.some((x) => x.own) // typing goes into "Something else", not a filter
     const typingOwn = m.items[m.sel]?.item?.own && m.items[m.sel].item.text // ←/→ move in what's typed; Tab goes on
     const body = pick?.body ? String(pick.body).split('\n') : []
-    const hint = pick?.grid ? `${pick.grid.cols().length > 1 ? '←→ tab · ' : ''}↑↓ move · Space choose or pick · type to search · Alt+A/N all/none · Enter save · Esc cancel` : (pick?.nav ? (typingOwn ? 'Tab questions · ' : '←→ questions · ') : '') + (pick ? (pick.ctrlC ? 'Enter, Esc or Ctrl+C turn it off' : pick.fixed ? '↑↓ move · Enter choose · Esc close' : pick.multi ? `↑↓ move${pick.folded && !this.rl?.line ? ' · ←→ fold' : ''} · Space tick · Alt+A/N all/none · Enter take · Esc cancel · ${own ? 'type an answer' : 'type to filter'}` : `↑↓ move${pick.folded && !this.rl?.line ? ' · ←→ fold' : ''} · Enter choose · Esc cancel${own ? ' · type an answer' : cards ? '' : ' · type to filter'}`) : 'Enter send · Esc cancel')
+    const hint = (pick?.nav ? (typingOwn ? 'Tab questions · ' : '←→ questions · ') : '') + (pick ? (pick.ctrlC ? 'Enter, Esc or Ctrl+C turn it off' : pick.fixed ? '↑↓ move · Enter choose · Esc close' : pick.multi ? `↑↓ move${pick.folded && !this.rl?.line ? ' · ←→ fold' : ''} · Space tick · Alt+A/N all/none · Enter take · Esc cancel · ${own ? 'type an answer' : 'type to filter'}` : `↑↓ move${pick.folded && !this.rl?.line ? ' · ←→ fold' : ''} · Enter choose · Esc cancel${own ? ' · type an answer' : cards ? '' : ' · type to filter'}`) : 'Enter send · Esc cancel')
     const timer = this.autoLine() // on its own line, so it's seen (and not cut off with the keys)
     const long = width(title) > this.#dialogBox(cols, rows).w - 6 // too long for the border: inside instead, said once
     // at most n rows; the rest said to be there
@@ -1375,6 +1484,7 @@ export class UI {
     if (b & 64) {
       if ((b & 0xc3) !== 64 && (b & 0xc3) !== 65) return
       if (this.dialog) return this.dialog.key?.({ name: b & 1 ? 'down' : 'up', wheel: true }), this.render()
+      if (this.asking && this.menu.pick?.grid) return this.#move(b & 1 ? 1 : -1, false) // /select_model's: through the models
       if (this.asking && this.menu.pick?.textMax) return this.#scrollText(b & 1 ? 3 : -3) // a question's long text
       return this.#wheel(b & 1 ? -1 : 1) // 64 up, 65 down
     }
@@ -1986,7 +2096,7 @@ export class UI {
     let cursor
     if (this.dialog || asked) {
       this.regions = new Map()
-      const [box, cur] = this.#drawDialog(cols, rows, this.dialog ? { title: this.dialog.title, fill: this.dialog.fill, lines: (w, h) => this.dialog.draw(w, h) } : this.#question(cols, rows))
+      const [box, cur] = this.#drawDialog(cols, rows, this.dialog ? { title: this.dialog.title, fill: this.dialog.fill, lines: (w, h) => this.dialog.draw(w, h) } : this.menu.pick?.grid ? this.#gridDialog() : this.#question(cols, rows))
       const rect = JSON.stringify(this.dialogAt)
       if (rect !== this.frameRect) s = every // it moved, grew or shrank: the rows it no longer covers again
       this.frameRect = rect
@@ -2089,12 +2199,13 @@ export class UI {
       if (this.menu.pick?.ctrlC && key.ctrl && key.name === 'c') return this.cancelAsk()
       // a fixed dialog (pick(…, { fixed })): only its keys, nothing typed and no shortcuts
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
-      // /select_model's screen: Alt+A/N pick all/none of the models shown, in the tab shown
-      if (this.menu.pick?.grid && key.meta && ['a', 'n'].includes(key.name)) {
+      // /select_model's screen: Alt+A/N pick all/none of the models shown, in the tab shown; Alt+↑↓ a picked one
+      // earlier or later in the order (before Alt+A sends, Alt+N switches tabs, Alt+↑↓ scroll)
+      if (this.menu.pick?.grid && key.meta && ['a', 'n', 'up', 'down'].includes(key.name)) {
         const gp = this.menu.pick.grid
         const shown = this.rl.line ? new Set(this.menu.items.filter((r) => r.item?.key).map((r) => r.item.key)) : null
-        gp.all(key.name === 'a', shown)
-        gp.after()
+        if (key.name === 'up' || key.name === 'down') gp.order(this.menu.items[this.menu.sel]?.item, key.name === 'up' ? -1 : 1)
+        else gp.all(key.name === 'a', shown)
         return this.refreshMenu()
       }
       // In a multi-select: Alt+A ticks all, Alt+N unticks all (before Alt+A sends and Alt+N switches tabs)
@@ -2130,6 +2241,7 @@ export class UI {
           return this.render()
         }
       }
+      if ((key.name === 'pageup' || key.name === 'pagedown') && this.menu.pick?.grid) return this.#move((key.name === 'pageup' ? -1 : 1) * (this.menu.pick.page || 10), false)
       if ((key.name === 'pageup' || key.name === 'pagedown') && this.menu.pick?.textMax) return this.#scrollText(key.name === 'pageup' ? -this.menu.pick.textPage : this.menu.pick.textPage)
       if (key.name === 'pageup' || key.name === 'pagedown') return this.scrollBy(key.name === 'pageup' ? this.page() : -this.page())
       const m = this.menu
@@ -2166,11 +2278,17 @@ export class UI {
       }
       if (m.pick?.grid) {
         // /select_model's screen: ←→ the tab, Tab the mode, Space chooses or picks, Enter saves what's on the screen
-        // wherever the cursor is
+        // wherever the cursor is. Switching: the cursor stays on the model it's on (on a choice: the one in force there)
         const gp = m.pick.grid
-        if (key.name === 'left' || key.name === 'right') return gp.move(key.name === 'left' ? -1 : 1), this.refreshMenu()
-        if (key.name === 'tab' && !key.shift) return gp.toggleMode(), this.refreshMenu()
-        if (key.name === 'space' && it?.item) return gp.space(it.item), gp.after(), this.refreshMenu()
+        const other = (f) => {
+          f()
+          this.refreshMenu()
+          if (it?.item?.radio) (m.sel = Math.max(0, m.items.findIndex((x) => x.item.current))), this.render()
+        }
+        if (key.name === 'left' || key.name === 'right') return other(() => gp.move(key.name === 'left' ? -1 : 1))
+        if (key.name === 'tab' && !key.shift) return other(() => gp.toggleMode())
+        if (key.name === 'space' && it?.item) return gp.space(it.item), this.refreshMenu()
+        if (key.name === 'up' || key.name === 'down') return this.#move(key.name === 'up' ? -1 : 1, false) // stops at the ends: ↑ on the first choice never lands on model #148
         if (key.name === 'return' || key.name === 'enter') {
           m.pick.chosen = gp.result()
           rl.line = ''
@@ -2672,9 +2790,10 @@ export class UI {
     this.refreshMenu()
   }
 
-  // Picker: move the highlight, skipping group headers.
-  #move(d) {
+  // Picker: move the highlight, skipping group headers. wrap false: stops at the ends (no headers: /select_model's)
+  #move(d, wrap = true) {
     const m = this.menu
+    if (!wrap) return (m.sel = Math.max(0, Math.min(m.items.length - 1, m.sel + d))), this.render()
     for (let i = 0, n = m.items.length; i < n; i++) {
       m.sel = (m.sel + d + n) % n
       if (!m.items[m.sel].header || m.items[m.sel].fold) break
@@ -2696,10 +2815,16 @@ export class UI {
       // typing: the first whose name matches (a filter also matches descriptions: typing "no"
       // must not leave "Yes" chosen because its description says "knows")
       const words = line.toLowerCase().split(/\s+/).filter(Boolean)
-      const named = words.length && line !== m.pick.typed ? m.items.findIndex((x) => x.item && !x.item.radio && words.every((w) => x.item.label.toLowerCase().includes(w))) : -1 // (not /select_model's choices: typing searches the models)
+      // /select_model's: what's typed shortened, the cursor stays on its model (one a search hid: back on it)
+      const shorter = m.pick.grid && line.length < (m.pick.typed ?? '').length
+      if (m.pick.grid && was?.key && at(was) === -1) m.pick.lost ??= was
+      const back = shorter && m.pick.lost ? at(m.pick.lost) : -1
+      const widened = shorter && (back !== -1 || at(was) !== -1)
+      const named = words.length && line !== m.pick.typed && !widened ? m.items.findIndex((x) => x.item && !x.item.radio && words.every((w) => x.item.label.toLowerCase().includes(w))) : -1 // (not /select_model's choices: typing searches the models)
       m.pick.typed = line
       const header = wasGroup ? m.items.findIndex((x) => x.header && x.group === wasGroup) : -1 // a group folded or opened: still on its header
-      m.sel = named !== -1 ? named : header !== -1 ? header : keep !== -1 ? keep : Math.max(0, m.items.findIndex((x) => !x.header || x.fold))
+      m.sel = back !== -1 ? back : named !== -1 ? named : header !== -1 ? header : keep !== -1 ? keep : Math.max(0, m.items.findIndex((x) => !x.header || x.fold))
+      if (m.items[m.sel]?.item?.key) m.pick.lost = null
       return this.render()
     }
     const items = m.off === line ? [] : (this.suggest?.(line, this.rl.cursor) ?? [])
@@ -2951,72 +3076,66 @@ export class UI {
   }
 
   // /select_model's one screen (app.js selectModels builds spec), for this project only (every project: the settings
-  // page): the mode on top; a tab per role (orchestrator mode: Orchestrator, Workers; manual: Models), each with one
+  // page): the mode (Tab); a tab per role (orchestrator mode: Orchestrator, Workers; manual: Models), each with one
   // of: same as every project, automatic, or these models (the ones picked, in the order they take over). Enter
   // saves what's shown, wherever the cursor is; Esc nothing. → { mode, values: { role: 'global' | 'auto' | [keys] } }
   async selectModels(spec) {
     if (!this.full) return null
     const SLOTS = { orchestrator: ['orchestrators', 'workers'], manual: ['session'] }
-    const SAYS = { orchestrator: 'one plans, workers do the jobs', manual: 'your models answer in turn' }
-    const AUTO = { orchestrators: ['HeartCode picks the best', 'the best of yours; the next takes over when one fails'], workers: ["The orchestrator's models", ''], session: ['All of them', 'your whole list, in its order'] }
-    const g = { mode: spec.mode, col: 0, choice: {}, ticks: {} }
-    const load = () => {
-      const sv = spec.saved
-      for (const k of ['orchestrators', 'workers', 'session']) {
-        const v = sv[k]
-        g.choice[k] = Array.isArray(v) ? 'choose' : v === 'auto' || v === 'orchestrators' ? 'auto' : 'global'
-        g.ticks[k] = Array.isArray(v) ? [...v] : []
-      }
+    const AUTO = { orchestrators: ['HeartCode picks the best', 'the best of yours; the next takes over when one fails'], workers: ["The orchestrator's models"], session: ['All of them, in list order', 'the next takes over when one fails'] }
+    const SHORT = { global: 'as every project', auto: { orchestrators: 'HeartCode picks', workers: "orchestrator's", session: 'all of them' } }
+    const g = { mode: spec.mode, col: 0, choice: {}, ticks: {}, was: {}, models: spec.models, total: spec.models.length }
+    for (const k of ['orchestrators', 'workers', 'session']) {
+      const v = spec.saved[k]
+      g.choice[k] = Array.isArray(v) ? 'choose' : v === 'auto' || v === 'orchestrators' ? 'auto' : 'global'
+      g.ticks[k] = Array.isArray(v) ? [...v] : []
     }
-    load()
     g.cols = () => SLOTS[g.mode]
     g.role = () => g.cols()[Math.min(g.col, g.cols().length - 1)]
+    const twice = new Set(spec.models.map((m) => m.model).filter((x, i, l) => l.indexOf(x) !== i))
+    g.nameOf = (key) => ((m) => (!m ? key : twice.has(m.model) ? key : m.model))(spec.models.find((m) => m.key === key)) // a name two providers have: provider/model
     g.label = (k, r) => (r === 'global' ? 'Same as every project' : r === 'auto' ? AUTO[k][0] : 'These models')
+    g.short = (k) => (g.choice[k] === 'choose' ? (g.ticks[k].length ? `${g.ticks[k].length} picked` : 'none picked') : g.choice[k] === 'global' ? SHORT.global : SHORT.auto[k])
     // workers on "the orchestrator's models": the ones the Orchestrator tab has now, named
-    const nameOf = (key) => spec.models.find((m) => m.key === key)?.model ?? key
-    const orchNow = () => (g.choice.orchestrators === 'choose' && g.ticks.orchestrators.length ? g.ticks.orchestrators.map(nameOf).join(', ') : g.choice.orchestrators === 'global' ? spec.globalSays.orchestrators : 'HeartCode\'s pick, the best of yours')
-    g.says = (k, r) => (r === 'global' ? `every project uses: ${spec.globalSays[k]}` : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : g.ticks[k].length ? g.ticks[k].map(nameOf).join(', ') : 'pick them below (Space)')
-    const items = () => [
-      { label: 'global', radio: 'global' },
-      { label: 'auto', radio: 'auto' },
-      { label: 'choose', radio: 'choose' },
-      ...spec.models.map((m) => ({ label: m.model, group: m.provider, key: m.key, desc: m.desc, using: m.current })),
-    ]
-    const on = (a, t) => (a ? c.accent(c.bold(t)) : t)
-    const bodyOf = () => [
-      `Mode  ${on(g.mode === 'orchestrator', 'Orchestrator')}  ·  ${on(g.mode === 'manual', 'Manual')}      ${c.faint(`Tab · ${SAYS[g.mode]}`)}`,
-      c.faint('For this project only. Every project: /settings → Mode & workers'),
-    ].join('\n')
-    // the cursor goes to what's in force for the tab shown
-    const aim = (list) => list.forEach((x) => (x.current = Boolean(x.radio) && x.radio === g.choice[g.role()]))
-    const redo = () => {
-      const pick = this.menu.pick
-      pick.items = items()
-      aim(pick.items)
-      pick.body = bodyOf()
-    }
+    const orchNow = () => (g.choice.orchestrators === 'choose' && g.ticks.orchestrators.length ? g.ticks.orchestrators.map(g.nameOf).join(', ') : g.choice.orchestrators === 'global' ? spec.globalSays.orchestrators : "HeartCode's pick, the best of yours")
+    g.says = (k, r) => (r === 'global' ? spec.globalSays[k] : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : 'none yet: Space on a model below')
+    const items = [{ label: 'global', radio: 'global' }, { label: 'auto', radio: 'auto' }, { label: 'choose', radio: 'choose' }, ...spec.models.map((m) => ({ label: m.model, group: m.provider, key: m.key, desc: m.desc, using: m.current }))]
+    // the choice in force is "current": where the cursor starts (and goes, from a choice, on another tab)
+    g.aim = () => items.forEach((x) => (x.current = Boolean(x.radio) && x.radio === g.choice[g.role()]))
     if (spec.focus === 'workers' && spec.mode === 'orchestrator') g.col = 1
-    g.move = (d) => g.cols().length > 1 && ((g.col = (g.col + d + 2) % 2), redo())
-    g.toggleMode = () => ((g.mode = g.mode === 'orchestrator' ? 'manual' : 'orchestrator'), (g.col = 0), redo())
+    g.move = (d) => g.cols().length > 1 && ((g.col = (g.col + d + 2) % 2), g.aim())
+    g.toggleMode = () => ((g.mode = g.mode === 'orchestrator' ? 'manual' : 'orchestrator'), (g.col = 0), g.aim())
+    // picks: the first one picked makes them the choice; the last one unpicked brings back the choice before
+    const picked = (k) => {
+      const l = g.ticks[k]
+      if (l.length && g.choice[k] !== 'choose') (g.was[k] = g.choice[k]), (g.choice[k] = 'choose')
+      else if (!l.length && g.choice[k] === 'choose') g.choice[k] = g.was[k] ?? 'auto'
+      g.aim()
+    }
     g.space = (it) => {
       const k = g.role()
-      if (it.radio) return (g.choice[k] = it.radio)
+      if (it.radio) return (g.choice[k] = it.radio), delete g.was[k], g.aim()
       if (!it.key) return
       const l = g.ticks[k]
       l.includes(it.key) ? l.splice(l.indexOf(it.key), 1) : l.push(it.key) // picked: last in the order
-      g.choice[k] = l.length ? 'choose' : 'auto'
+      picked(k)
     }
     g.all = (yes, shown) => {
       const k = g.role()
       const l = g.ticks[k]
       for (const m of spec.models) if (!shown || shown.has(m.key)) yes ? !l.includes(m.key) && l.push(m.key) : l.includes(m.key) && l.splice(l.indexOf(m.key), 1)
-      g.choice[k] = l.length ? 'choose' : 'auto'
+      picked(k)
     }
-    g.after = () => (this.menu.pick.body = bodyOf())
+    // Alt+↑↓ on a picked model: earlier or later in the order they take over (the row stays where it is)
+    g.order = (it, d) => {
+      const l = g.ticks[g.role()]
+      const at = l.indexOf(it?.key)
+      if (g.role() === 'workers' || at < 0 || at + d < 0 || at + d >= l.length) return
+      ;[l[at], l[at + d]] = [l[at + d], l[at]]
+    }
     g.result = () => ({ mode: g.mode, values: Object.fromEntries(g.cols().map((k) => [k, g.choice[k] === 'choose' ? [...g.ticks[k]] : k === 'workers' && g.choice[k] === 'auto' ? 'orchestrators' : g.choice[k]])) }) // workers: "the orchestrator's models", said as such
-    const list = items()
-    aim(list)
-    return this.pick(`Models for ${spec.where}`, list, { grid: g, body: bodyOf() })
+    g.aim()
+    return this.pick(`Models for ${spec.where}`, items, { grid: g })
   }
 
   // The wait of a pick with auto, from now: a key starts it again (debounced); at its end the item is chosen.

@@ -2,6 +2,27 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.291 (2026-12-29)
+
+`/select_model` redrawn as a screen of its own, easier to read and to use:
+
+- **Clearer layout.** The mode sits on top, with what it means. Each tab says what's in force there, so you see the
+  other tab's state without switching. The tab shown is underlined, and the three choices show ● for the one in
+  force. The search sits right above the models, since it only searches them. The box is wider and stays the same
+  height while you type.
+- **Models in columns:** name, provider, what it can do. The model answering now says so, and a name two providers
+  share shows as provider/model. Picked models stay where they are: the number (workers ✓) and the name stand out.
+  When another choice is in force, the picks are kept but shown faint, so nothing on screen claims they're in use.
+- **Order.** "These models" lists the picked ones in order. Alt+↑↓ on a picked model moves it earlier or later in the
+  order they take over, and the row doesn't move.
+- **The cursor doesn't jump.** It stays on its model when you clear a search, when a search briefly hid that model,
+  and when you switch tab or mode. ↑↓ stop at the ends: ↑ on the first choice no longer lands on the last model.
+  PgUp/PgDn and the mouse wheel move through the list.
+- **Unpicking the last model** brings back the choice you had before (it used to switch to automatic).
+- **Shorter keys line.** The ←→ and Tab hints sit beside what they change. "Nothing matches" says how to search again.
+- **One-line save message:** "✓ Saved for this project · orchestrator: … · workers: …". It names at most three
+  models, then "+N more".
+
 ## 0.1.290 (2026-12-29)
 
 `/select_model`: picking a model no longer moves it out of the list. Every model stays where it is in your list; the

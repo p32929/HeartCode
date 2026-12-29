@@ -1331,7 +1331,7 @@ class App {
       where,
       mode: this.orchestrating() ? 'orchestrator' : 'manual',
       focus,
-      models: mine.map((t, i) => ({ key: key(t), provider: t.provider, model: t.model, desc: this.modelDesc(t, i).replace(`${t.provider} · `, ''), current: Boolean(used && key(t) === key(used)) })),
+      models: mine.map((t) => ({ key: key(t), provider: t.provider, model: t.model, desc: this.canText(t), current: Boolean(used && key(t) === key(used)) })),
       saved: Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, keysOf(own[k])])),
       globalSays: Object.fromEntries(['orchestrators', 'workers', 'session'].map((k) => [k, says(k, global[k])])),
     })
@@ -1350,9 +1350,10 @@ class App {
     later ? this.later.push(apply) : apply()
     // what's in force now (or from the next message), in one line
     const eff = (k) => (later ? values[k] : cfg[k])
-    const list = (v, slot) => (Array.isArray(v) && v.length ? v.map((t) => t.model).join(', ') : v === 'orchestrators' ? "the orchestrator's models" : v === 'global' ? `same as every project (${says(slot, global[slot])})` : { orchestrators: 'HeartCode picks the best', workers: "the orchestrator's models", session: 'your whole list' }[slot])
-    const parts = r.mode === 'manual' ? [`models: ${list(eff('session'), 'session')}`] : [`orchestrator: ${list(eff('orchestrators'), 'orchestrators')}`, `workers: ${list(eff('workers'), 'workers')}`]
-    ui.print(`${c.green('✓')} ${where} · ${r.mode} · ${parts.join(' · ')}${later ? c.dim(' · from the next message') : ''} ${PROJECT_ONLY}`)
+    const few = (l) => (l.length > 4 ? `${l.slice(0, 3).join(', ')} +${l.length - 3} more` : l.join(', ')) // all 148 picked: not 148 names
+    const list = (v, slot) => (Array.isArray(v) && v.length ? few(v.map((t) => t.model)) : v === 'orchestrators' ? "the orchestrator's models" : v === 'global' ? `same as every project (${says(slot, global[slot])})` : { orchestrators: 'HeartCode picks the best', workers: "the orchestrator's models", session: 'your whole list' }[slot])
+    const parts = r.mode === 'manual' ? ['manual mode', `models: ${list(eff('session'), 'session')}`] : [`orchestrator: ${list(eff('orchestrators'), 'orchestrators')}`, `workers: ${list(eff('workers'), 'workers')}`] // orchestrator mode: said by its parts
+    ui.print(`${c.green('✓')} Saved for this project · ${parts.join(' · ')}${later ? c.dim(' · from the next message') : ''}`)
     if (!later) await this.session()
   }
 
