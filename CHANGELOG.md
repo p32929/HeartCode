@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.294 (2026-12-31)
+
+Settings page, **Who does what** with workers set to "orchestrator": the Worker switches were all off and couldn't be
+turned on. They now show the orchestrator's picks, faint, with a line saying why. Changing one (or the column head)
+makes a workers list of your own, starting from those picks.
+
 ## 0.1.293 (2026-12-31)
 
 Settings page, **Who does what**: each column head (Orchestrator, Worker, Answers) now has a checkbox that turns the

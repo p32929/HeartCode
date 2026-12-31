@@ -104,7 +104,7 @@
   .pm-acts { display: flex; gap: 10px; align-items: center; } .pm-del { color: var(--red, #f87171) !important; padding: 2px 8px; }
   .cat-kind select { width: auto; min-width: 0; } #fold-all { display: none !important; }
   .cat-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
-  .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .md-cols > label { align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
+  .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .md-cols .inh { opacity: .45; } #md-note { margin: 0 0 8px; } .md-cols > label { align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
   .catalog section > .rows { display: none; } /* a provider's models: in its dialog */
   section.page.on ~ section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); } /* every section a page shows after its first, whatever hidden ones sit between them */
   .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
@@ -1334,6 +1334,7 @@
 <dialog id="md" class="pm" aria-labelledby="md-title">
   <div class="pm-h"><div><h2 id="md-title" style="margin:0"></h2><p class="sub" id="md-sub" style="margin:4px 0 0"></p></div></div>
   <div class="pm-bar"><input type="search" id="md-q" placeholder="Search your models…" autocomplete="off"><label class="muted" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="md-only"> Picked only</label></div>
+  <p class="sub" id="md-note" hidden></p>
   <div class="pm-list" id="md-list"></div>
   <div class="pm-foot"><span style="flex:1"></span><button class="small" id="md-close" type="button">Dismiss</button></div>
 </dialog>
@@ -1828,31 +1829,33 @@ let MD = null // the Mode page's model switches: what its dialog shows
 function openMD() { $('md-q').value = ''; drawMD(); $('md').showModal(); setTimeout(() => $('md-q').focus(), 0) }
 function drawMD() {
   if (!MD) return
-  const { F, order, cols, has, flip } = MD
+  const { F, order, cols, has, base, flip, inherits } = MD
   const q = $('md-q').value.trim().toLowerCase()
   const seen = new Set()
   const all = [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) // the picked first
   const shown = all.filter((t) => (!q || `${t.provider}/${t.model}`.toLowerCase().includes(q)) && (!$('md-only').checked || cols.some(([k]) => has(k, t))))
   const MAX = 200
   // a column's head: on or off for every row the search and "Picked only" leave, past the drawn ones too, in one save
-  const head = ([k, label, what, dis]) => {
+  const head = ([k, label, what]) => {
     const can = shown.filter((t) => has(k, t) || placeOf(t.provider, t.model) !== undefined) // one that isn't in your list can't be added
     const n = can.filter((t) => has(k, t)).length
     const all = n > 0 && n === can.length
     const tip = `${all ? 'none' : 'all'} of the ${can.length} shown: ${label}`
-    return h('label', { className: 'muted', title: tip }, h('input', { type: 'checkbox', 'aria-label': tip, checked: all, indeterminate: n > 0 && !all, disabled: !can.length || (dis ? dis() : false), onchange: () => {
+    return h('label', { className: inherits(k) ? 'muted inh' : 'muted', title: tip }, h('input', { type: 'checkbox', 'aria-label': tip, checked: all, indeterminate: n > 0 && !all, disabled: !can.length, onchange: () => {
       const these = new Set(can.map(keyOf))
-      const list = Array.isArray(F[k]) ? F[k] : []
+      const list = base(k)
       const next = all ? list.filter((x) => !these.has(keyOf(x))) : [...list, ...can.filter((t) => !has(k, t)).map(({ provider, model }) => ({ provider, model }))]
       act('/api/folder', { set: k, list: next }, `${all ? can.length : can.length - n} model${(all ? can.length : can.length - n) === 1 ? '' : 's'}: ${all ? 'not ' : ''}${what}`)
     } }), label)
   }
   $('md-title').textContent = MD.title
   $('md-sub').textContent = MD.about
+  $('md-note').hidden = !cols.some(([k]) => inherits(k))
+  $('md-note').textContent = `Workers: same as orchestrator${F.orchestrators.length ? '' : ' (none picked: HeartCode picks it)'}. Change any Worker toggle to set your own list.`
   put($('md-list'), h('div', { className: 'pm-row md-h' }, h('span'), h('span', { className: 'muted', textContent: `${shown.length} model${shown.length === 1 ? '' : 's'}${shown.length > MAX ? `, the first ${MAX} shown: search to find others` : ''}` }), h('span', { className: 'md-cols' }, ...cols.map(head))),
     ...shown.slice(0, MAX).map((t) => h('div', { className: 'pm-row', style: 'cursor:default' }, h('span'),
       h('span', { className: 'nm', title: `${t.provider}/${t.model}` }, t.model, ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
-      h('span', { className: 'md-cols' }, ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) }))))),
+      h('span', { className: 'md-cols' }, ...cols.map(([k, , what]) => { const el = sw({ checked: has(k, t), onchange: (e) => flip(k, t, e.target.checked, what) }); if (inherits(k)) el.classList.add('inh'); return el })))),
     shown.length ? null : h('div', { className: 'pm-empty', textContent: q ? `No model matches "${q}".` : 'None.' }))
 }
 addEventListener('DOMContentLoaded', () => {
@@ -3662,12 +3665,17 @@ function drawMine(s) {
       : [h('p', { className: 'sub', textContent: 'Add models first (on Providers: open a provider, tick its models).' })])
     // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
     if (F && order.length) {
-      const has = (k, t) => Array.isArray(F[k]) && F[k].some((x) => keyOf(x) === keyOf(t))
-      const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...(Array.isArray(F[k]) ? F[k] : []), { provider: t.provider, model: t.model }] : (F[k] ?? []).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
+      // workers "orchestrators": the Worker column is the orchestrator's list; a change there starts the workers' own from it
+      const same = () => F.workers === 'orchestrators'
+      const listed = (k) => { const v = F[k === 'workers' && same() ? 'orchestrators' : k]; return Array.isArray(v) ? v : [] }
+      // the server refuses a model that isn't in your list: none goes into the new workers' list
+      const base = (k) => (k === 'workers' && same() ? listed(k).filter((t) => placeOf(t.provider, t.model) !== undefined) : listed(k))
+      const has = (k, t) => listed(k).some((x) => keyOf(x) === keyOf(t))
+      const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...base(k), { provider: t.provider, model: t.model }] : base(k).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
       // the switches per model are in a dialog (a list can have thousands of models): search, and only what matches is drawn
-      const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker', () => F.workers === 'orchestrators']] : [['session', 'Answers', 'answering'], ['workers', 'Worker', 'a worker']]
-      const picked = cols.map(([k, label]) => { const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'}` }).join(' · ')
-      MD = { F, order, cols, has, flip, title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none picked: the orchestrator does everything).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none picked: the models that answer do them; one model: it does everything).' }
+      const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker']] : [['session', 'Answers', 'answering'], ['workers', 'Worker', 'a worker']]
+      const picked = cols.map(([k, label]) => { if (k === 'workers' && same()) return 'workers same as orchestrator'; const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'}` }).join(' · ')
+      MD = { F, order, cols, has, base, flip, inherits: (k) => k === 'workers' && same(), title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none picked: the orchestrator does everything).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none picked: the models that answer do them; one model: it does everything).' }
       $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
         h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked} picked. ${MD.about}` })),
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
