@@ -240,13 +240,14 @@ another of the same level takes the job, and it comes later for 30 minutes or as
 with a button to use the global picks there too.
 
 In the terminal, `/select_model` is one screen for all of it, for that project only (`.heartcode/models.json`, which
-wins there); every project is this page's. On top: the mode (Tab). Below, a tab per role (←→), each saying what's in
+wins there); every project is this page's. On top: the mode (Alt+M). Below, a tab per role (Tab or ←→), each saying what's in
 force there: **Orchestrator** and **Workers** in orchestrator mode, **Models** (the ones that answer) in manual mode.
 Each tab has three choices (*Same as every project*; *HeartCode picks the best*, *The orchestrator's models*, or *All
 of them, in list order*; *These models*, which names the picked ones in order), then a search (name, provider or
-what it can do) and every model in your list's order. Space picks one where it is, marked with its place in the order
-they take over (workers ✓); Alt+↑↓ moves a picked one earlier or later; Alt+A/N picks all/none of those shown. Enter
-saves what's on the screen wherever the cursor is; Esc saves nothing. `/mode` and `/workers` open the same screen.
+what it can do; typing always searches, spaces too) and every model in your list's order. Enter picks one where it
+is, marked with its place in the order they take over (workers ✓); Alt+↑↓ moves a picked one earlier or later; Alt+A/N
+picks all/none of those shown. Alt+S saves what's on the screen; Esc clears the search, then closes, saving nothing.
+The bottom lines say what each key does on the row the cursor is on. `/mode` and `/workers` open the same screen.
 Typed: `/select_model mode manual`, `/select_model workers: a, b`, `/select_model orchestrator: a`,
 `/select_model auto`, `/select_model global` (as every project).
 

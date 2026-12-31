@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.296 (2026-12-31)
+
+**/select_model** keys that do what they look like: **Tab** (or ←→) goes to the other tab, even with a search typed
+(it used to switch the mode); typing always searches, spaces too; **Enter** picks or unpicks the model under the cursor
+(or chooses the row); **Alt+S** saves; **Alt+M** switches the mode; **Esc** clears the search first, then closes. The
+bottom lines say what each key does right where the cursor is ("Enter pick nemotron-lite", "Tab Workers tab", "Alt+S
+save changes", "Esc clear search"), and wrap on a narrow terminal instead of being cut.
+
 ## 0.1.295 (2026-12-31)
 
 Settings page, Mode & workers: hovering "N picked" or the Workers dropdown no longer pops up a list of every

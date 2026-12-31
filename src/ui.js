@@ -471,7 +471,8 @@ function gridLines(g, rows, sel, typed, w, h) {
   const lit = (t) => c.select(pad(t, w)) // the cursor's row, lit across
   const radio = (on, t) => (on ? `${c.accent('●')} ${c.bright(c.bold(t))}` : `${c.faint('○')} ${c.muted(t)}`)
   // the mode (Tab), what it means
-  const mode = right(`${c.muted('Mode')}   ${radio(g.mode === 'orchestrator', 'Orchestrator')}    ${radio(g.mode === 'manual', 'Manual')}`, c.faint('Tab switches'))
+  const key = (t) => c.accent(c.bold(t)) // a key named on screen
+  const mode = right(`${c.muted('Mode')}   ${radio(g.mode === 'orchestrator', 'Orchestrator')}    ${radio(g.mode === 'manual', 'Manual')}`, `${key('Alt+M')} ${c.faint('switches')}`)
   const means = g.mode === 'orchestrator' ? 'One model plans and checks; workers do the jobs.' : 'Your models answer in turn; the next takes over when one fails.'
   // the tabs, each with what's in force there (the other tab's too, at a glance); the one shown underlined
   const tabText = (r, full) => ` ${GRID_NAME[r]}${full ? `  ${g.short(r)}` : ''} `
@@ -486,7 +487,7 @@ function gridLines(g, rows, sel, typed, w, h) {
     tabRow += (on ? c.select(body) : body) + '  '
     under += (on ? c.accent('━'.repeat(width(t))) : c.ghost('─'.repeat(width(t)))) + c.ghost('──')
   }
-  tabRow = right(tabRow, tabs.length > 1 ? c.faint('←→ switches') : '')
+  tabRow = right(tabRow, tabs.length > 1 ? `${key('Tab')} ${c.faint('switches')}` : '')
   under = under + c.ghost('─'.repeat(Math.max(0, w - vis(under))))
   // the three choices; the one in force ●
   const choiceRows = rows.filter((r) => r.item.radio)
@@ -504,8 +505,28 @@ function gridLines(g, rows, sel, typed, w, h) {
   // the search: what's typed (or what it searches), how many match
   const models = rows.filter((r) => !r.item.radio)
   const count = typed ? `${models.length} of ${g.total}` : `${g.total} models${inForce && ticks.length ? ` · ${ticks.length} picked` : ''}`
-  const field = right(`${c.brand('›')} ${typed ? c.bright(cut(typed, w - vis(count) - 6)) : c.faint('Search by name, provider or what it can do')}`, c.faint(count))
-  const keys = wrapParts(`↑↓ move · Space pick${ordered && ticks.length > 1 && ticks.includes(rows[sel]?.item.key) ? ' · Alt+↑↓ order' : ''} · Alt+A/N all/none · Enter save · Esc cancel`, w).map((r) => c.faint(r))
+  const field = right(`${c.brand('›')} ${typed ? c.bright(cut(typed, w - vis(count) - 6)) : c.faint('Type to search: name, provider or what it can do')}`, c.faint(count))
+  // the keys, said for the row the cursor is on (line 1: this row and the models shown; line 2: the screen)
+  const it = rows[sel]?.item
+  const at = it?.key ? ticks.indexOf(it.key) : -1
+  const kv = (k2, t) => `${key(k2)} ${c.faint(t)}`
+  const other = tabs.length > 1 ? tabs.find((r) => r !== k) : null
+  const dirty = g.dirty()
+  const pack = (list) => list.reduce((out, x) => (out.length && vis(out.at(-1) + '   ' + x) <= w ? (out[out.length - 1] += '   ' + x) : out.push(vis(x) > w ? fit(x, w) : x), out), []) // as many to a row as fit, the rest on the next
+  const keys = [
+    ...pack([
+      ...(it?.radio ? (g.choice[k] === it.radio ? [c.faint('↑↓ move')] : [kv('Enter', `choose "${g.label(k, it.radio)}"`)]) : it?.key ? [`${key('Enter')} ${c.faint(at >= 0 ? 'unpick' : 'pick')} ${c.text(cut(it.label, 28))}`] : []),
+      ...(ordered && at >= 0 && ticks.length > 1 ? [kv('Alt+↑↓', 'earlier/later')] : []),
+      kv('Alt+A', `pick all ${typed ? `${models.length} shown` : g.total}`),
+      kv('Alt+N', `unpick all${typed ? ' shown' : ''}`),
+    ]),
+    ...pack([
+      ...(other ? [kv('Tab', `${GRID_NAME[other]} tab`)] : []),
+      kv('Alt+M', `${g.mode === 'orchestrator' ? 'manual' : 'orchestrator'} mode`),
+      kv('Alt+S', dirty ? 'save changes' : 'save'),
+      kv('Esc', typed ? 'clear search' : dirty ? 'discard changes' : 'close'),
+    ]),
+  ]
   const where = c.faint(cut('For this project only. Every project: /settings → Mode & workers', w))
   // the rows around them give way first on a short screen: blank lines, then what the mode means
   const fixed = 1 + 2 + choices.length + 2 + 1 + keys.length // mode, tabs, choices, field + rule, where, keys
@@ -2200,11 +2221,27 @@ export class UI {
       // a fixed dialog (pick(…, { fixed })): only its keys, nothing typed and no shortcuts
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
       // /select_model's screen: Alt+A/N pick all/none of the models shown, in the tab shown; Alt+↑↓ a picked one
-      // earlier or later in the order (before Alt+A sends, Alt+N switches tabs, Alt+↑↓ scroll)
-      if (this.menu.pick?.grid && key.meta && ['a', 'n', 'up', 'down'].includes(key.name)) {
-        const gp = this.menu.pick.grid
-        const shown = this.rl.line ? new Set(this.menu.items.filter((r) => r.item?.key).map((r) => r.item.key)) : null
-        if (key.name === 'up' || key.name === 'down') gp.order(this.menu.items[this.menu.sel]?.item, key.name === 'up' ? -1 : 1)
+      // earlier or later in the order; Alt+S saves; Alt+M the mode (before Alt+A sends, Alt+N switches tabs, Alt+↑↓ scroll)
+      // Tab / Shift+Tab: the other tab (before Shift+Tab's permission mode)
+      if (this.menu.pick?.grid && ((key.meta && ['a', 'n', 'up', 'down', 's', 'm'].includes(key.name)) || (key.name === 'tab' && !key.meta && !key.ctrl))) {
+        const m = this.menu
+        const gp = m.pick.grid
+        const it = m.items[m.sel]
+        const other = (f) => {
+          f()
+          this.refreshMenu()
+          if (it?.item?.radio) (m.sel = Math.max(0, m.items.findIndex((x) => x.item.current))), this.render() // on a choice: the one in force there
+        }
+        if (key.name === 'tab') return other(() => gp.move(key.shift ? -1 : 1))
+        if (key.name === 'm') return other(() => gp.toggleMode())
+        if (key.name === 's') {
+          m.pick.chosen = gp.result()
+          this.rl.line = ''
+          this.rl.cursor = 0
+          return write('\r', { name: 'return' })
+        }
+        const shown = this.rl.line ? new Set(m.items.filter((r) => r.item?.key).map((r) => r.item.key)) : null
+        if (key.name === 'up' || key.name === 'down') gp.order(it?.item, key.name === 'up' ? -1 : 1)
         else gp.all(key.name === 'a', shown)
         return this.refreshMenu()
       }
@@ -2277,24 +2314,18 @@ export class UI {
         return
       }
       if (m.pick?.grid) {
-        // /select_model's screen: ←→ the tab, Tab the mode, Space chooses or picks, Enter saves what's on the screen
-        // wherever the cursor is. Switching: the cursor stays on the model it's on (on a choice: the one in force there)
+        // /select_model's screen: ←→ the tab (as Tab), Enter picks or chooses the row, typing (spaces too) searches,
+        // Esc clears the search first. Switching: the cursor stays on the model it's on (on a choice: the one in force there)
         const gp = m.pick.grid
         const other = (f) => {
           f()
           this.refreshMenu()
           if (it?.item?.radio) (m.sel = Math.max(0, m.items.findIndex((x) => x.item.current))), this.render()
         }
-        if (key.name === 'left' || key.name === 'right') return other(() => gp.move(key.name === 'left' ? -1 : 1))
-        if (key.name === 'tab' && !key.shift) return other(() => gp.toggleMode())
-        if (key.name === 'space' && it?.item) return gp.space(it.item), this.refreshMenu()
+        if ((key.name === 'left' || key.name === 'right') && !key.meta) return other(() => gp.move(key.name === 'left' ? -1 : 1))
         if (key.name === 'up' || key.name === 'down') return this.#move(key.name === 'up' ? -1 : 1, false) // stops at the ends: ↑ on the first choice never lands on model #148
-        if (key.name === 'return' || key.name === 'enter') {
-          m.pick.chosen = gp.result()
-          rl.line = ''
-          rl.cursor = 0
-          return write('\r', { name: 'return' })
-        }
+        if (key.name === 'return' || key.name === 'enter') return it?.item && gp.space(it.item), this.refreshMenu()
+        if (key.name === 'escape' && rl.line) return (rl.line = ''), (rl.cursor = 0), this.refreshMenu()
       }
       if (m.pick) {
         // groups that fold (pick's fold): Enter or Space on a header opens or shuts it, → opens, ← shuts
@@ -3077,8 +3108,9 @@ export class UI {
 
   // /select_model's one screen (app.js selectModels builds spec), for this project only (every project: the settings
   // page): the mode (Tab); a tab per role (orchestrator mode: Orchestrator, Workers; manual: Models), each with one
-  // of: same as every project, automatic, or these models (the ones picked, in the order they take over). Enter
-  // saves what's shown, wherever the cursor is; Esc nothing. → { mode, values: { role: 'global' | 'auto' | [keys] } }
+  // of: same as every project, automatic, or these models (the ones picked, in the order they take over). Typing
+  // searches; Enter picks (or chooses) the row; Alt+S saves what's shown; Esc clears the search, then closes unsaved.
+  // → { mode, values: { role: 'global' | 'auto' | [keys] } }
   async selectModels(spec) {
     if (!this.full) return null
     const SLOTS = { orchestrator: ['orchestrators', 'workers'], manual: ['session'] }
@@ -3098,7 +3130,7 @@ export class UI {
     g.short = (k) => (g.choice[k] === 'choose' ? (g.ticks[k].length ? `${g.ticks[k].length} picked` : 'none picked') : g.choice[k] === 'global' ? SHORT.global : SHORT.auto[k])
     // workers on "the orchestrator's models": the ones the Orchestrator tab has now, named
     const orchNow = () => (g.choice.orchestrators === 'choose' && g.ticks.orchestrators.length ? g.ticks.orchestrators.map(g.nameOf).join(', ') : g.choice.orchestrators === 'global' ? spec.globalSays.orchestrators : "HeartCode's pick, the best of yours")
-    g.says = (k, r) => (r === 'global' ? spec.globalSays[k] : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : 'none yet: Space on a model below')
+    g.says = (k, r) => (r === 'global' ? spec.globalSays[k] : r === 'auto' ? (k === 'workers' ? `they do the jobs too: ${orchNow()}` : AUTO[k][1]) : 'none yet: Enter on a model below picks it')
     const items = [{ label: 'global', radio: 'global' }, { label: 'auto', radio: 'auto' }, { label: 'choose', radio: 'choose' }, ...spec.models.map((m) => ({ label: m.model, group: m.provider, key: m.key, desc: m.desc, using: m.current }))]
     // the choice in force is "current": where the cursor starts (and goes, from a choice, on another tab)
     g.aim = () => items.forEach((x) => (x.current = Boolean(x.radio) && x.radio === g.choice[g.role()]))
@@ -3135,6 +3167,8 @@ export class UI {
     }
     g.result = () => ({ mode: g.mode, values: Object.fromEntries(g.cols().map((k) => [k, g.choice[k] === 'choose' ? [...g.ticks[k]] : k === 'workers' && g.choice[k] === 'auto' ? 'orchestrators' : g.choice[k]])) }) // workers: "the orchestrator's models", said as such
     g.aim()
+    const start = JSON.stringify(g.result())
+    g.dirty = () => JSON.stringify(g.result()) !== start // something changed since it opened: Alt+S saves it, Esc drops it
     return this.pick(`Models for ${spec.where}`, items, { grid: g })
   }
 
