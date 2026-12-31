@@ -1851,7 +1851,7 @@ function drawMD() {
   $('md-title').textContent = MD.title
   $('md-sub').textContent = MD.about
   $('md-note').hidden = !cols.some(([k]) => inherits(k))
-  $('md-note').textContent = `Workers: same as orchestrator${F.orchestrators.length ? '' : ' (none picked: HeartCode picks it)'}. Change any Worker toggle to set your own list.`
+  $('md-note').textContent = `No separate workers: the orchestrator models do the jobs themselves${F.orchestrators.length ? '' : ' (no orchestrator picked: the one HeartCode picks)'}, shown faint. Switch any Worker on or off to pick your own workers.`
   put($('md-list'), h('div', { className: 'pm-row md-h' }, h('span'), h('span', { className: 'muted', textContent: `${shown.length} model${shown.length === 1 ? '' : 's'}${shown.length > MAX ? `, the first ${MAX} shown: search to find others` : ''}` }), h('span', { className: 'md-cols' }, ...cols.map(head))),
     ...shown.slice(0, MAX).map((t) => h('div', { className: 'pm-row', style: 'cursor:default' }, h('span'),
       h('span', { className: 'nm', title: `${t.provider}/${t.model}` }, t.model, ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
@@ -3553,9 +3553,9 @@ function drawMine(s) {
         [['orchestrator', 'orchestrator'], ['manual', 'manual']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (orch ? 'orchestrator' : 'manual') === v })))),
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
-         cell('tool', 'Workers', "The models that take its jobs.\nNone picked: the orchestrator does everything itself, helpers and side jobs too.\nOrchestrator: the same, set on purpose.\nPicked: the ones you ticked (the Worker switches below).",
-           h('select', { onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: none picked (the orchestrator does everything)') },
-             [['all', 'none picked'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
+         cell('tool', 'Workers', `The models that do the orchestrator's jobs (and the side jobs: a screenshot to look at, a review).\nThe orchestrator's models: no separate workers, so the orchestrator models plan, check and do every job themselves (the same when none are picked).\nPicked: only the ones you switched on as Worker do the jobs; the orchestrator plans and checks.\nNow: ${Array.isArray(F.workers) && F.workers.length ? `${F.workers.length} picked worker${F.workers.length === 1 ? '' : 's'} do the jobs` : F.orchestrators?.length ? `the ${F.orchestrators.length} orchestrator model${F.orchestrators.length === 1 ? '' : 's'} do the jobs too (${F.orchestrators.slice(0, 3).map((t) => t.model).join(', ')}${F.orchestrators.length > 3 ? ` +${F.orchestrators.length - 3} more` : ''})` : "the model HeartCode picks as orchestrator does the jobs too"}.`,
+           h('select', { onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: 'orchestrators' }, "workers: the orchestrator's models") },
+             [['same', "the orchestrator's models"], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (Array.isArray(F.workers) && F.workers.length ? 'picked' : 'same') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
     h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
   ]
@@ -3665,7 +3665,7 @@ function drawMine(s) {
     // who does what, a switch per model (the folder's picks): orchestrator and worker, or the ones that answer
     if (F && order.length) {
       // workers "orchestrators": the Worker column is the orchestrator's list; a change there starts the workers' own from it
-      const same = () => F.workers === 'orchestrators'
+      const same = () => F.workers === 'orchestrators' || (orch && !(Array.isArray(F.workers) && F.workers.length)) // orchestrator mode, no workers picked: the orchestrator's models do the jobs
       const listed = (k) => { const v = F[k === 'workers' && same() ? 'orchestrators' : k]; return Array.isArray(v) ? v : [] }
       // the server refuses a model that isn't in your list: none goes into the new workers' list
       const base = (k) => (k === 'workers' && same() ? listed(k).filter((t) => placeOf(t.provider, t.model) !== undefined) : listed(k))
@@ -3673,10 +3673,10 @@ function drawMine(s) {
       const flip = (k, t, on, what) => act('/api/folder', { set: k, list: on ? [...base(k), { provider: t.provider, model: t.model }] : base(k).filter((x) => keyOf(x) !== keyOf(t)) }, `${t.model}: ${on ? '' : 'not '}${what}`)
       // the switches per model are in a dialog (a list can have thousands of models): search, and only what matches is drawn
       const cols = orch ? [['orchestrators', 'Orchestrator', 'orchestrator'], ['workers', 'Worker', 'a worker']] : [['session', 'Answers', 'answering'], ['workers', 'Worker', 'a worker']]
-      const picked = cols.map(([k, label]) => { if (k === 'workers' && same()) return 'workers same as orchestrator'; const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'}` }).join(' · ')
-      MD = { F, order, cols, has, base, flip, inherits: (k) => k === 'workers' && same(), title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: takes its jobs (none picked: the orchestrator does everything).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none picked: the models that answer do them; one model: it does everything).' }
+      const picked = cols.map(([k, label]) => { if (k === 'workers' && same()) return "workers: the orchestrator's models"; const n = Array.isArray(F[k]) ? F[k].length : 0; return label === 'Answers' ? `${n} answering` : `${n} ${label.toLowerCase()}${n === 1 ? '' : 's'} picked` }).join(' · ')
+      MD = { F, order, cols, has, base, flip, inherits: (k) => k === 'workers' && same(), title: 'Who does what', about: orch ? 'Orchestrator: plans and checks (several: the next takes over when one fails; none: HeartCode picks the best of yours). Worker: does its jobs (none picked: the orchestrator models do the jobs themselves).' : 'Answers: the models that answer, in turn (none: the whole list, in order). Worker: takes #1\'s side jobs (none picked: the models that answer do them; one model: it does everything).' }
       $('mode-card').append(h('div', { className: 'setting', style: 'margin-top:6px' },
-        h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked} picked. ${MD.about}` })),
+        h('div', { className: 't' }, h('b', { textContent: MD.title }), h('span', { textContent: `${picked}. ${MD.about}` })),
         h('button', { type: 'button', className: 'small primary', textContent: 'Choose models…', onclick: openMD })))
       if ($('md').open) drawMD()
     }

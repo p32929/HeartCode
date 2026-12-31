@@ -2,6 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.298 (2026-12-31)
+
+Settings page, **Mode & workers** says who does the jobs: with no workers picked, the orchestrator models do every job
+themselves, and the Workers row now says so, naming them ("Now: the 3 orchestrator models do the jobs too (…)").
+"none picked" and "orchestrator" did the same thing, so the Workers dropdown has one choice for it: **the
+orchestrator's models** (or the workers you picked). In **Who does what** the Worker column shows them faint in both
+cases, with a line saying why.
+
 ## 0.1.297 (2026-12-31)
 
 **/select_model**: Alt+S says **✓ Saved for this project** on the screen itself, in green, for a moment before it
