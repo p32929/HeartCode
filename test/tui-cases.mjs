@@ -80,6 +80,19 @@ test('/select_model: typing to search, moving, picking and unpicking never freez
   await t.close()
 })
 
+test('Ctrl+C clears what is typed, and ↑ brings it back to edit', { skip }, async () => {
+  const t = await started()
+  await t.type('a draft I want back', { quiet: 300 })
+  const cleared = await t.type(KEY.ctrlC, { quiet: 400 })
+  assert.ok(!/a draft I want back/.test(cleared.split('\n').slice(-6).join('\n')), 'the input is empty')
+  const back = await t.type(KEY.up, { quiet: 400 })
+  assert.match(back, /a draft I want back/, 'it comes back with ↑')
+  await t.type(' more', { quiet: 300 })
+  assert.match(t.since(), /more/)
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
 test('the wheel on a short conversation shows no "lines below"', { skip }, async () => {
   const t = await started()
   t.mark()

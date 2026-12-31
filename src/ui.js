@@ -2303,8 +2303,7 @@ export class UI {
         const twice = key.sequence === '\x1b\x1b' || Date.now() - (this.lastEscape ?? 0) < 800 // a lone Esc also comes with meta set
         this.lastEscape = twice ? 0 : Date.now()
         if (twice) {
-          this.remember(rl.line) // wiped, not lost: ↑ brings it back
-          this.clearInput()
+          this.clearInput() // wiped, not lost: ↑ brings it back
           return this.refreshMenu()
         }
         // the first Esc still closes the suggestion menu (below)
@@ -2917,9 +2916,11 @@ export class UI {
     this.render()
   }
 
-  // Empties the input (Ctrl+C or Esc Esc with text in it).
+  // Empties the input (Ctrl+C or Esc Esc with text in it). A message being typed is wiped, not lost: ↑ brings it
+  // back (into history, as if sent). Not an answer to a question (a key, a name): those never go into history.
   clearInput() {
     if (!this.rl) return
+    if (!this.asking || this.histOn) this.remember(this.rl.line)
     this.rl.line = ''
     this.rl.cursor = 0
     this.histAt = -1

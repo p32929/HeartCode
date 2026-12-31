@@ -2,9 +2,14 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.300 (2026-12-31)
+
+**Ctrl+C** with text in the input still clears it, but it's no longer lost: **↑** brings it back to carry on typing
+(as Esc Esc already did). An answer to a question (a key, a name) is never kept.
+
 ## 0.1.299 (2026-12-31)
 
-Settings page spacing, every page checked (light measured on desktop, laptop and phone widths):
+Settings page spacing, every page checked (measured at desktop, laptop and phone widths):
 - **Tests**: Test all and the link beside it no longer touch (every row of buttons and links keeps a gap).
 - **Skills**: a long skill name is cut with … so its tag ("typed + model") always shows whole.
 - **Models**: the Works? result keeps a little room before the row's buttons.
