@@ -513,7 +513,7 @@ function gridLines(g, rows, sel, typed, w, h) {
   const other = tabs.length > 1 ? tabs.find((r) => r !== k) : null
   const dirty = g.dirty()
   const pack = (list) => list.reduce((out, x) => (out.length && vis(out.at(-1) + '   ' + x) <= w ? (out[out.length - 1] += '   ' + x) : out.push(vis(x) > w ? fit(x, w) : x), out), []) // as many to a row as fit, the rest on the next
-  const keys = [
+  const keys = g.saved ? [c.ok(c.bold('✓ Saved for this project')), ''] : [
     ...pack([
       ...(it?.radio ? (g.choice[k] === it.radio ? [c.faint('↑↓ move')] : [kv('Enter', `choose "${g.label(k, it.radio)}"`)]) : it?.key ? [`${key('Enter')} ${c.faint(at >= 0 ? 'unpick' : 'pick')} ${c.text(cut(it.label, 28))}`] : []),
       ...(ordered && at >= 0 && ticks.length > 1 ? [kv('Alt+↑↓', 'earlier/later')] : []),
@@ -2218,6 +2218,7 @@ export class UI {
         }
       }
       if (this.menu.pick?.ctrlC && key.ctrl && key.name === 'c') return this.cancelAsk()
+      if (this.menu.pick?.grid?.saved && !(key.ctrl && key.name === 'c')) return // saved, closing: keys wait
       // a fixed dialog (pick(…, { fixed })): only its keys, nothing typed and no shortcuts
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
       // /select_model's screen: Alt+A/N pick all/none of the models shown, in the tab shown; Alt+↑↓ a picked one
@@ -2235,10 +2236,16 @@ export class UI {
         if (key.name === 'tab') return other(() => gp.move(key.shift ? -1 : 1))
         if (key.name === 'm') return other(() => gp.toggleMode())
         if (key.name === 's') {
+          // saved: said on the screen itself for a moment (where you're looking), then it closes
           m.pick.chosen = gp.result()
-          this.rl.line = ''
-          this.rl.cursor = 0
-          return write('\r', { name: 'return' })
+          gp.saved = true
+          this.render()
+          return setTimeout(() => {
+            if (this.menu.pick?.grid !== gp) return
+            this.rl.line = ''
+            this.rl.cursor = 0
+            write('\r', { name: 'return' })
+          }, 700)
         }
         const shown = this.rl.line ? new Set(m.items.filter((r) => r.item?.key).map((r) => r.item.key)) : null
         if (key.name === 'up' || key.name === 'down') gp.order(it?.item, key.name === 'up' ? -1 : 1)

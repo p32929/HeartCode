@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.297 (2026-12-31)
+
+**/select_model**: Alt+S says **✓ Saved for this project** on the screen itself, in green, for a moment before it
+closes (then the one-line summary of what's in force stays above the input).
+
 ## 0.1.296 (2026-12-31)
 
 **/select_model** keys that do what they look like: **Tab** (or ←→) goes to the other tab, even with a search typed
