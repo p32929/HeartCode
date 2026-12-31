@@ -2,6 +2,12 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.293 (2026-12-31)
+
+Settings page, **Who does what**: each column head (Orchestrator, Worker, Answers) now has a checkbox that turns the
+column on for every model shown, or off when all of them are on. Search "free" or tick "Picked only" first to act on
+just those. One save; picks already there keep their order, new ones go after them.
+
 ## 0.1.292 (2026-12-29)
 
 The orchestrator's jobs, after Nibedita:

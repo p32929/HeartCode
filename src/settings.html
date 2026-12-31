@@ -104,7 +104,7 @@
   .pm-acts { display: flex; gap: 10px; align-items: center; } .pm-del { color: var(--red, #f87171) !important; padding: 2px 8px; }
   .cat-kind select { width: auto; min-width: 0; } #fold-all { display: none !important; }
   .cat-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
-  .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
+  .md-cols { display: flex; gap: 24px; } .md-cols > * { width: 92px; display: flex; justify-content: center; } .md-cols > label { align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; } .pm-row.md-h { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
   .catalog section > .rows { display: none; } /* a provider's models: in its dialog */
   section.page.on ~ section.page.on { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); } /* every section a page shows after its first, whatever hidden ones sit between them */
   .pick-table { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: 520px; }
@@ -1834,9 +1834,22 @@ function drawMD() {
   const all = [...cols.flatMap(([k]) => (Array.isArray(F[k]) ? F[k] : [])), ...order.filter((t) => !isOff(t.provider))].filter((t) => !seen.has(keyOf(t)) && seen.add(keyOf(t))) // the picked first
   const shown = all.filter((t) => (!q || `${t.provider}/${t.model}`.toLowerCase().includes(q)) && (!$('md-only').checked || cols.some(([k]) => has(k, t))))
   const MAX = 200
+  // a column's head: on or off for every row the search and "Picked only" leave, past the drawn ones too, in one save
+  const head = ([k, label, what, dis]) => {
+    const can = shown.filter((t) => has(k, t) || placeOf(t.provider, t.model) !== undefined) // one that isn't in your list can't be added
+    const n = can.filter((t) => has(k, t)).length
+    const all = n > 0 && n === can.length
+    const tip = `${all ? 'none' : 'all'} of the ${can.length} shown: ${label}`
+    return h('label', { className: 'muted', title: tip }, h('input', { type: 'checkbox', 'aria-label': tip, checked: all, indeterminate: n > 0 && !all, disabled: !can.length || (dis ? dis() : false), onchange: () => {
+      const these = new Set(can.map(keyOf))
+      const list = Array.isArray(F[k]) ? F[k] : []
+      const next = all ? list.filter((x) => !these.has(keyOf(x))) : [...list, ...can.filter((t) => !has(k, t)).map(({ provider, model }) => ({ provider, model }))]
+      act('/api/folder', { set: k, list: next }, `${all ? can.length : can.length - n} model${(all ? can.length : can.length - n) === 1 ? '' : 's'}: ${all ? 'not ' : ''}${what}`)
+    } }), label)
+  }
   $('md-title').textContent = MD.title
   $('md-sub').textContent = MD.about
-  put($('md-list'), h('div', { className: 'pm-row md-h' }, h('span'), h('span', { className: 'muted', textContent: `${shown.length} model${shown.length === 1 ? '' : 's'}${shown.length > MAX ? `, the first ${MAX} shown: search to find others` : ''}` }), h('span', { className: 'md-cols' }, ...cols.map(([, label]) => h('span', { className: 'muted', textContent: label })))),
+  put($('md-list'), h('div', { className: 'pm-row md-h' }, h('span'), h('span', { className: 'muted', textContent: `${shown.length} model${shown.length === 1 ? '' : 's'}${shown.length > MAX ? `, the first ${MAX} shown: search to find others` : ''}` }), h('span', { className: 'md-cols' }, ...cols.map(head))),
     ...shown.slice(0, MAX).map((t) => h('div', { className: 'pm-row', style: 'cursor:default' }, h('span'),
       h('span', { className: 'nm', title: `${t.provider}/${t.model}` }, t.model, ' ', h('span', { className: 'muted', textContent: t.provider + (placeOf(t.provider, t.model) === undefined ? ' · not in your list' : '') })),
       h('span', { className: 'md-cols' }, ...cols.map(([k, , what, dis]) => sw({ checked: has(k, t), disabled: dis ? dis() : false, onchange: (e) => flip(k, t, e.target.checked, what) }))))),
