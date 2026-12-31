@@ -555,9 +555,9 @@
   .pill .again:hover:not(:disabled) { color: var(--text); }
   .pill.on { border-color: var(--accent); background: var(--accent-soft); }
   .pill.on .again { border-left-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 28px minmax(120px, 1fr) 100px 52px 40px 46px 40px 46px 40px 50px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
+  .mt-h, .mtable li { display: grid; grid-template-columns: 14px 16px 36px minmax(120px, 1fr) 100px 52px 40px 46px 40px 46px 40px 50px 74px 104px; /* the last: Test · Request · Edit · ✕, as wide as they are */ align-items: center; column-gap: 4px; padding: 8px 12px; }
   .mt-h button.mid, .mtable .mid { text-align: center; }
-  @media (min-width: 861px) and (max-width: 1400px) { .mt-h, .mtable li { padding-left: 6px; padding-right: 6px; } .mt, .mt-h.mt-hpick { min-width: 1012px; } } /* a small laptop (1280): narrower rows */
+  @media (min-width: 861px) and (max-width: 1400px) { .mt-h, .mtable li { padding-left: 6px; padding-right: 6px; } .mt, .mt-h.mt-hpick { min-width: 1020px; } } /* a small laptop (1280): narrower rows */
   .mt-h > :nth-child(15), .mtable .try { padding-left: 8px; } /* Works?: a little room after the right-aligned price */
   .mtable .try { padding-right: 8px; } /* and before the row's buttons */
   .mtable li .acts { justify-content: flex-start; }
@@ -751,7 +751,7 @@
   .mtable .tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
   .mtable button.tag:hover { background: var(--hover); }
   .mtable .price { white-space: nowrap; font-size: 12.5px; }
-  .mtable .acts { display: flex; justify-content: flex-end; gap: 4px; }
+  .mtable .acts { display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: 4px; } /* the row's buttons on one line, always */
   .mtable li .acts button { padding-left: 8px; padding-right: 8px; background: transparent; border-color: transparent; color: var(--muted); }
   .mtable li .acts button:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); color: var(--text); }
   .mtable li .acts button.danger:hover:not(:disabled) { color: var(--err); }

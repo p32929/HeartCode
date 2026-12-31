@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.301 (2027-01-01)
+
+Settings page, **Models**: each row's buttons (Test, Request, Edit, ✕) are on one line again; 0.1.299's spacing let
+them wrap, so a row's ✕ sat over the next row's buttons. A three-digit place (#149) no longer runs into the name.
+
 ## 0.1.300 (2026-12-31)
 
 **Ctrl+C** with text in the input still clears it, but it's no longer lost: **↑** brings it back to carry on typing
