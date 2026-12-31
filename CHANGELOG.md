@@ -2,6 +2,21 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.299 (2026-12-31)
+
+Settings page spacing, every page checked (light measured on desktop, laptop and phone widths):
+- **Tests**: Test all and the link beside it no longer touch (every row of buttons and links keeps a gap).
+- **Skills**: a long skill name is cut with … so its tag ("typed + model") always shows whole.
+- **Models**: the Works? result keeps a little room before the row's buttons.
+- **Each page's title**: its buttons (Reset to defaults…) line up with the cards' right edge.
+- **Logs**: the size on disk sits on the right, by Reset, not in the middle of the title.
+- **When a model fails**: "Learn from each model's track record" is a row like the ones above it (a line, the same
+  room). **Export**: "Include API keys" has its line and room again.
+- A card's first row right under its title (no description between) gets some room.
+- **Settings files**: "Start from the example" no longer sits on the text before it.
+- **Phone**: each provider's buttons go under its name instead of over it; toolbars wrap instead of running off the
+  screen; the theme button no longer covers the tabs.
+
 ## 0.1.298 (2026-12-31)
 
 Settings page, **Mode & workers** says who does the jobs: with no workers picked, the orchestrator models do every job
