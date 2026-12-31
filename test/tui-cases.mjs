@@ -93,6 +93,48 @@ test('Ctrl+C clears what is typed, and ↑ brings it back to edit', { skip }, as
   await t.close()
 })
 
+test('Alt+←/→ (and Option+←/→ sent as Alt+B/F) jump a word and show it at once', { skip }, async () => {
+  const t = await started()
+  for (const [back, on] of [['\x1bb', '\x1bf'], ['\x1b[1;3D', '\x1b[1;3C']]) {
+    await t.type('hello world foo', { quiet: 300 })
+    t.mark()
+    t.send(back)
+    await t.settle({ quiet: 300 })
+    assert.ok(t.raw.length > 0 && t.since().length > 0, 'the screen is drawn again after the jump')
+    await t.type('X', { quiet: 300 })
+    await t.type(back + back + back + on, { quiet: 300 }) // back over "Xfoo", "world", "hello"; on to after "hello"
+    const shown = await t.type('Y', { quiet: 300 })
+    assert.match(shown, /helloY world Xfoo/, `the cursor went where the words are: ${shown.slice(-300)}`)
+    await t.type(KEY.ctrlU, { quiet: 200 })
+    await t.type(KEY.ctrlC, { quiet: 300 })
+  }
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
+test('↑ goes message by message (a long one too); after ←/→ inside one, ↑/↓ go by its lines, then on to the older one', { skip }, async () => {
+  const t = await started()
+  const last = (s) => s.split('\n').slice(-12).join('\n')
+  await t.type('older message', { quiet: 300 })
+  await t.type(KEY.ctrlC, { quiet: 300 }) // kept in history, as if sent
+  await t.type('first line', { quiet: 200 })
+  await t.type('\x1b\r', { quiet: 200 }) // a new line
+  await t.type('second line', { quiet: 300 })
+  await t.type(KEY.ctrlC, { quiet: 300 })
+  assert.match(last(await t.type(KEY.up, { quiet: 400 })), /second line/, 'the newest: the two-line one')
+  assert.match(last(await t.type(KEY.up, { quiet: 400 })), /older message/, 'the next ↑: the message before it, not its first line')
+  assert.match(last(await t.type(KEY.down, { quiet: 400 })), /second line/, '↓: back to the newer one')
+  // ↓ lands on its first line; ← moves inside it: ↓/↑ go by its lines now, not to another message
+  await t.type(KEY.left, { quiet: 200 })
+  await t.type(KEY.down, { quiet: 400 })
+  const down = last(await t.type('Z', { quiet: 400 }))
+  assert.match(down, /second liZne/, `↓ moved to its second line, still the same message: ${down}`)
+  await t.type(KEY.up, { quiet: 400 }) // its first line
+  assert.match(last(await t.type(KEY.up, { quiet: 400 })), /older message/, 'past its first line: on to the older message')
+  assert.ok(!t.all().includes(OWN_ERROR))
+  await t.close()
+})
+
 test('the wheel on a short conversation shows no "lines below"', { skip }, async () => {
   const t = await started()
   t.mark()

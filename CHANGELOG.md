@@ -2,6 +2,13 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.302 (2027-01-01)
+
+- **Alt+←/→** jump a word back or on, and the cursor shows there at once. Option+←/→ (sent as Alt+B/F by many
+  terminals) moved without the screen showing it; Alt+← sent as an arrow didn't move at all.
+- **↑/↓ through earlier messages** go one message a press, a long one too (not line by line through it). Once you move
+  inside a recalled message (←/→ or typing), ↑/↓ go by its lines, and past its first line on to the message before it.
+
 ## 0.1.301 (2027-01-01)
 
 Settings page, **Models**: each row's buttons (Test, Request, Edit, ✕) are on one line again; 0.1.299's spacing let

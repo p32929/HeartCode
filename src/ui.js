@@ -2219,6 +2219,23 @@ export class UI {
       }
       if (this.menu.pick?.ctrlC && key.ctrl && key.name === 'c') return this.cancelAsk()
       if (this.menu.pick?.grid?.saved && !(key.ctrl && key.name === 'c')) return // saved, closing: keys wait
+      // Alt+←/→ (and Option+←/→, which many terminals send as Alt+B/F): a word back or on, shown at once. Readline
+      // moves for Alt+B/F only, and draws nothing; for Alt+← sent as an arrow it doesn't move at all
+      if (key.meta && !key.ctrl && ['left', 'right', 'b', 'f'].includes(key.name) && this.rl.line && !this.menu.pick?.fixed) {
+        const l = this.rl.line
+        const w = (ch) => /[\p{L}\p{N}_]/u.test(ch ?? '')
+        let i = this.rl.cursor
+        if (key.name === 'left' || key.name === 'b') {
+          while (i > 0 && !w(l[i - 1])) i--
+          while (i > 0 && w(l[i - 1])) i--
+        } else {
+          while (i < l.length && !w(l[i])) i++
+          while (i < l.length && w(l[i])) i++
+        }
+        this.rl.cursor = i
+        if (this.histAt >= 0) (this.histFrom = this.histAt), (this.histAt = -1) // moving inside a recalled message: ↑/↓ go by its lines now
+        return this.render()
+      }
       // a fixed dialog (pick(…, { fixed })): only its keys, nothing typed and no shortcuts
       if (this.menu.pick?.fixed && !['up', 'down', 'return', 'escape'].includes(key.name) && !(key.ctrl && key.name === 'c')) return
       // /select_model's screen: Alt+A/N pick all/none of the models shown, in the tab shown; Alt+↑↓ a picked one
@@ -2259,9 +2276,6 @@ export class UI {
         for (const x of this.menu.pick.items) if (!x.only && (!shown || shown.has(x))) x.checked = key.name === 'a'
         return this.refreshMenu()
       }
-      // Option+← sends what Alt+B does in many terminals (Esc b): with text in the box, it's the word jump
-      if (bound === 'background_log' && this.rl.line) return write(s, key)
-
       if (bound) return this.#action(bound, write)
       // Space in an empty box starts voice straight away — no /voice needed (only when it's set up,
       // and not in a menu or a mid-task yes/no question, where Space types a space as usual)
@@ -2385,14 +2399,15 @@ export class UI {
         write(s, key)
         return this.refreshMenu()
       }
-      // ↑/↓: between the lines of a multi-line input, then through earlier messages (unless the
-      // suggestion menu is open and the user hasn't started going through history).
+      // ↑/↓: through earlier messages, one a press (a long one too); between the lines of what's typed, or of a recalled
+      // message once ←/→ or a key moved inside it, then on through the messages (unless the suggestion menu is open and
+      // the user hasn't started going through history).
       if ((key.name === 'up' || key.name === 'down') && this.histOn && !key.ctrl && !key.meta && (!it || this.histAt >= 0)) {
-        if (this.#moveLine(key.name === 'up' ? -1 : 1)) return this.render()
+        if (this.histAt < 0 && this.#moveLine(key.name === 'up' ? -1 : 1)) return this.render() // going through earlier messages: one a press; moved inside one (←/→, typing): its lines first
         this.#browse(key.name === 'up' ? 1 : -1)
         return this.refreshMenu()
       }
-      if (key.name !== 'up' && key.name !== 'down') this.histAt = -1 // typing ends the browsing
+      if (key.name !== 'up' && key.name !== 'down' && this.histAt >= 0) (this.histFrom = this.histAt), (this.histAt = -1) // typing ends the browsing (↑ past its first line goes on from there)
       if (it && (key.name === 'up' || key.name === 'down')) {
         m.sel = (m.sel + (key.name === 'up' ? m.items.length - 1 : 1)) % m.items.length
         return this.render()
@@ -2497,10 +2512,10 @@ export class UI {
     }
     // ↑/↓: between the lines of what's typed, then through earlier messages, as at the prompt
     if ((key.name === 'up' || key.name === 'down') && !key.ctrl && !key.meta) {
-      if (!this.#moveLine(key.name === 'up' ? -1 : 1)) this.#browse(key.name === 'up' ? 1 : -1), (m.off = rl.line), (m.items = []) // a recalled "/command" doesn't open the menu
+      if (this.histAt >= 0 || !this.#moveLine(key.name === 'up' ? -1 : 1)) this.#browse(key.name === 'up' ? 1 : -1), (m.off = rl.line), (m.items = []) // a recalled "/command" doesn't open the menu
       return this.render()
     }
-    if (key.name !== 'up' && key.name !== 'down') this.histAt = -1 // typing ends the browsing
+    if (key.name !== 'up' && key.name !== 'down' && this.histAt >= 0) (this.histFrom = this.histAt), (this.histAt = -1) // typing ends the browsing (↑ past its first line goes on from there)
     if (m.on && key.name === 'tab') {
       if (it) (this.#accept(it), (m.off = rl.line))
       return this.#suggestWhileWorking()
@@ -2924,6 +2939,7 @@ export class UI {
     this.rl.line = ''
     this.rl.cursor = 0
     this.histAt = -1
+    this.histFrom = null
     this.render()
   }
 
@@ -2947,7 +2963,9 @@ export class UI {
   #browse(d) {
     const rl = this.rl
     const h = this.history()
-    const at = Math.max(-1, Math.min(h.length - 1, this.histAt + d))
+    const from = this.histAt === -1 && this.histFrom != null ? this.histFrom : this.histAt // edited a recalled one: on from where it was
+    this.histFrom = null
+    const at = Math.max(-1, Math.min(h.length - 1, from + d))
     if (at === this.histAt) return
     if (this.histAt === -1) this.draft = rl.line
     this.histAt = at
@@ -3026,7 +3044,7 @@ export class UI {
     if (this.busySince && this.busyTask && !history && !ownAsk.getStore()) this.onWaiting?.(prompt) // asked mid-task: you may be away (a notification, Telegram); a command you just ran (rewind's list…): you're right here
     this.menu.on = Boolean(suggest && (this.suggest || this.menu.pick) && this.full)
     this.histOn = history
-    if (!(history && rl.line && this.histAt >= 0)) (this.histAt = -1), (this.draft = '') // going through them while it worked: still there, what you'd typed too
+    if (!(history && rl.line && this.histAt >= 0)) (this.histAt = -1), (this.draft = ''), (this.histFrom = null) // going through them while it worked: still there, what you'd typed too
     if (this.full) {
       this.asking = true
       this.askedAt = Date.now()
