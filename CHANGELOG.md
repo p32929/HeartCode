@@ -2,6 +2,11 @@
 
 What changed in each version of HeartCode, newest first.
 
+## 0.1.295 (2026-12-31)
+
+Settings page, Mode & workers: hovering "N picked" or the Workers dropdown no longer pops up a list of every
+picked model.
+
 ## 0.1.294 (2026-12-31)
 
 Settings page, **Who does what** with workers set to "orchestrator": the Worker switches were all off and couldn't be

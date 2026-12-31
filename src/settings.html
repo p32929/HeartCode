@@ -3540,10 +3540,9 @@ function drawMine(s) {
   // who does what, for every project (global, like the whole page): orchestrator or manual, the picks; every open
   // HeartCode takes a change at once, unless its project has its own picks (the terminal's /mode, /select_model, /workers)
   const F = S.folder
-  const short = (l) => l.map((t) => `${t.model} (${t.provider})`).join('\n')
   const picks = (key, none, what) => {
     const l = F?.[key] ?? []
-    return h('span', { className: 'mt-pick', title: l.length ? `${what}:\n${short(l)}\n\nTick models in the table and press the button above it to change; × for ${none} again.` : `${none}. Tick models in the table and press the button above it to pick some.` },
+    return h('span', { className: 'mt-pick' },
       h('b', { textContent: l.length ? `${l.length} picked` : none }),
       l.length ? h('button', { type: 'button', className: 'small ghost', textContent: '×', 'aria-label': `${none} again`, onclick: () => act('/api/folder', { set: key, list: [] }, `${what}: ${none}`) }) : null)
   }
@@ -3555,7 +3554,7 @@ function drawMine(s) {
     ...(orch
       ? [cell('cpu', 'Orchestrator', 'The model that plans and checks (several: the next takes over when one fails). Auto: HeartCode picks the best of yours.', picks('orchestrators', 'auto', 'Orchestrator')),
          cell('tool', 'Workers', "The models that take its jobs.\nNone picked: the orchestrator does everything itself, helpers and side jobs too.\nOrchestrator: the same, set on purpose.\nPicked: the ones you ticked (the Worker switches below).",
-           h('select', { title: Array.isArray(F.workers) && F.workers.length ? `Picked:\n${short(F.workers)}` : '', onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: none picked (the orchestrator does everything)') },
+           h('select', { onchange: (e) => e.target.value !== 'picked' && act('/api/folder', { set: 'workers', list: e.target.value === 'same' ? 'orchestrators' : [] }, e.target.value === 'same' ? "workers: only the orchestrator's model(s)" : 'workers: none picked (the orchestrator does everything)') },
              [['all', 'none picked'], ['same', 'orchestrator'], ...(Array.isArray(F.workers) && F.workers.length ? [['picked', `${F.workers.length} picked`]] : [])].map(([v, t]) => h('option', { value: v, textContent: t, selected: (F.workers === 'orchestrators' ? 'same' : Array.isArray(F.workers) && F.workers.length ? 'picked' : 'all') === v }))))]
       : [cell('list', 'Models', 'The models that answer, in turn. Whole list: all of yours, in order.', picks('session', 'whole list', 'Models'))]),
     h('span', { className: 'mt-div', 'aria-hidden': 'true' }),
